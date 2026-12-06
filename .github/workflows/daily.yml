@@ -42,6 +42,8 @@ jobs:
       # production is chosen. Production's credentials enter the environment only on a production run, and a
       # missing DEV_ secret leaves its variable empty (the run then stops), never falling back to production's.
       FT_TARGET: ${{ (github.event_name == 'schedule' || inputs.target == 'production') && 'production' || 'dev' }}
+    outputs:
+      dev-writer-ended-at: ${{ steps.write.outputs.dev-writer-ended-at }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1, pinned by SHA
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884   # v10.3.0, pinned by SHA (setup-uv publishes no v8+ major tags)
@@ -50,7 +52,12 @@ jobs:
           cache-dependency-glob: py/uv.lock
       - run: uv sync --locked --extra jobs
       - name: Run
-        run: uv run --locked python -m ft.jobs.run --workflow daily --target "$FT_TARGET" --runner github --github-run-id ${{ github.run_id }} --git-sha ${{ github.sha }}
+        id: write
+        run: |
+          if [[ "$FT_TARGET" == dev ]]; then
+            trap 'printf "dev-writer-ended-at=%s\n" "$(date -u +%FT%T.%3NZ)" >> "$GITHUB_OUTPUT"' EXIT
+          fi
+          uv run --locked python -m ft.jobs.run --workflow daily --target "$FT_TARGET" --runner github --github-run-id ${{ github.run_id }} --git-sha ${{ github.sha }}
         env:
           JOB_DATABASE_URL: ${{ env.FT_TARGET == 'production' && secrets.JOB_DATABASE_URL || env.FT_TARGET == 'dev' && secrets.DEV_JOB_DATABASE_URL || '' }}
           STORAGE_ENDPOINT: ${{ env.FT_TARGET == 'production' && secrets.STORAGE_ENDPOINT || env.FT_TARGET == 'dev' && secrets.DEV_STORAGE_ENDPOINT || '' }}
@@ -83,3 +90,9 @@ jobs:
           curl -fsS -m 10 --retry 3 "$HEALTHCHECKS_PING_URL" > /dev/null
         env:
           HEALTHCHECKS_PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
+  calls-preview:
+    needs: run
+    if: ${{ !cancelled() && needs.run.outputs.dev-writer-ended-at != '' }}
+    uses: ./.github/workflows/calls-preview.yml
+    with:
+      writer-ended-at: ${{ needs.run.outputs.dev-writer-ended-at }}

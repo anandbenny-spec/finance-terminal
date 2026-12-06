@@ -35,7 +35,7 @@ jobs:
       - name: Enable the scheduled workflows again
         run: |
           failed=0
-          for wf in keep-alive.yml daily.yml weekly.yml watch.yml keepalive-db.yml; do
+          for wf in keep-alive.yml daily.yml weekly.yml watch.yml keepalive-db.yml calls-preview.yml; do
             if ! state=$(gh api "repos/${GH_REPO}/actions/workflows/${wf}" --jq .state); then
               echo "::error title=keep-alive::could not read ${wf}"
               failed=1

@@ -26,8 +26,14 @@ export async function startRenderer(buildId) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const port = server.address().port;
-  const app = next({ dir: process.cwd(), dev: false, hostname: "127.0.0.1", port, httpServer: server });
-  await app.prepare();
+  let app;
+  try {
+    app = next({ dir: process.cwd(), dev: false, hostname: "127.0.0.1", port, httpServer: server });
+    await app.prepare();
+  } catch (error) {
+    server.close();
+    throw error;
+  }
   const handle = app.getRequestHandler();
   server.on("request", (req, res) => {
     if (req.method !== "GET" || req.headers["x-calls-prepare"] !== secret) {

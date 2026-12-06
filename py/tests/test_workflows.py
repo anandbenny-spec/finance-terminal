@@ -79,6 +79,10 @@ def evaluate(expr, ctx):
         assert kind == "id", f"unexpected {val!r}"
         if val in ("true", "false", "null"):
             return {"true": True, "false": False, "null": None}[val]
+        if val == "cancelled" and peek() == ("op", "("):
+            take()
+            assert take() == ("op", ")")
+            return ctx.get("cancelled", False)
         root, *path = val.split(".")
         v = ctx[root]
         for p in path:
@@ -340,9 +344,12 @@ def scheduled_workflows():
     return out
 
 
-def job_runs(name, event, variables):
+def job_runs(name, event, variables, *, ref_name="main"):
     """Which of the workflow's jobs GitHub would start, for this event and these repository variables."""
-    ctx = {"github": {"event_name": event}, "vars": variables, "inputs": {}, "secrets": {}, "env": {}}
+    ctx = {
+        "github": {"event_name": event, "ref_name": ref_name, "event": {"repository": {"default_branch": "main"}}},
+        "vars": variables, "inputs": {}, "secrets": {}, "env": {}, "needs": {},
+    }
     out = {}
     for job_id, job in load(name)["jobs"].items():
         cond = str(job.get("if", "true")).strip()
@@ -353,16 +360,18 @@ def job_runs(name, event, variables):
 
 def test_the_scheduled_workflows_are_the_known_ones():
     # The keep-alive joined the list with #142; it carries the same guard, so every guard test below covers it too.
-    assert scheduled_workflows() == sorted((*SCHEDULED, *KEEP_ALIVE))
+    assert scheduled_workflows() == sorted((*SCHEDULED, *KEEP_ALIVE, "calls-preview"))
 
 
-@pytest.mark.parametrize("name", scheduled_workflows())
+@pytest.mark.parametrize("name", [name for name in scheduled_workflows() if name != "calls-preview"])
 def test_every_job_of_a_scheduled_workflow_carries_the_guard(name):
     for job_id, job in load(name)["jobs"].items():
+        if name == "daily" and job_id == "calls-preview":
+            continue  # the dedicated dev-only test below evaluates this condition
         assert str(job.get("if", "")).strip() == GUARD, f"{name}.yml job {job_id!r} lacks the schedule guard"
 
 
-@pytest.mark.parametrize("name", scheduled_workflows())
+@pytest.mark.parametrize("name", [name for name in scheduled_workflows() if name != "calls-preview"])
 @pytest.mark.parametrize("variables", [{}, {"PRODUCTION_SCHEDULES": ""}, {"PRODUCTION_SCHEDULES": "off"},
                                        {"PRODUCTION_SCHEDULES": "true"}, {"PRODUCTION_SCHEDULES": "1"},
                                        {"OTHER": "on"}])
@@ -370,15 +379,18 @@ def test_a_scheduled_run_does_nothing_unless_production_schedules_is_on(name, va
     assert not any(job_runs(name, "schedule", variables).values())
 
 
-@pytest.mark.parametrize("name", scheduled_workflows())
+@pytest.mark.parametrize("name", [name for name in scheduled_workflows() if name != "calls-preview"])
 def test_a_scheduled_run_starts_when_production_schedules_is_on(name):
-    assert all(job_runs(name, "schedule", {"PRODUCTION_SCHEDULES": "on"}).values())
+    jobs = job_runs(name, "schedule", {"PRODUCTION_SCHEDULES": "on"})
+    assert all(start for job, start in jobs.items() if job != "calls-preview")
+    assert not jobs.get("calls-preview", False)
 
 
-@pytest.mark.parametrize("name", scheduled_workflows())
+@pytest.mark.parametrize("name", [name for name in scheduled_workflows() if name != "calls-preview"])
 @pytest.mark.parametrize("variables", [{}, {"PRODUCTION_SCHEDULES": "off"}, {"PRODUCTION_SCHEDULES": "on"}])
 def test_a_manual_run_is_unaffected_by_the_guard(name, variables):
-    assert all(job_runs(name, "workflow_dispatch", variables).values())
+    jobs = job_runs(name, "workflow_dispatch", variables)
+    assert all(start for job, start in jobs.items() if job != "calls-preview")
 
 
 def test_the_guard_check_catches_an_unguarded_job():
@@ -386,6 +398,71 @@ def test_the_guard_check_catches_an_unguarded_job():
     assert evaluate("vars.PRODUCTION_SCHEDULES", ctx) == ""                    # a missing variable is ''
     assert _truthy(evaluate("true", ctx))                                       # no `if:` means the job runs
     assert not _truthy(evaluate(GUARD, ctx))
+
+
+# ---------------------------------------------------------------- protected Calls preparation (issue #620)
+
+
+def test_preview_sweep_requires_its_own_opt_in_on_the_default_branch():
+    preview = load("calls-preview")
+    assert preview["on"]["schedule"] == [{"cron": "7,22,37,52 * * * *"}]
+    assert "workflow_dispatch" in preview["on"]
+    assert not job_runs("calls-preview", "schedule", {})["drain"]
+    assert not job_runs("calls-preview", "schedule", {"PRODUCTION_SCHEDULES": "on"})["drain"]
+    opted_in = {"CALLS_PREVIEW_SWEEP": "on", "PRODUCTION_SCHEDULES": "off"}
+    assert job_runs("calls-preview", "schedule", opted_in)["drain"]
+    assert not job_runs("calls-preview", "schedule", opted_in, ref_name="other")["drain"]
+    assert job_runs("calls-preview", "workflow_dispatch", {})["drain"]
+
+
+def test_calls_preview_serializes_all_entries_and_gives_the_database_secret_only_to_the_worker():
+    preview = load("calls-preview")
+    job = preview["jobs"]["drain"]
+    assert preview["permissions"] == {"contents": "read"}
+    assert job["environment"] == "calls-preview"
+    assert job["concurrency"] == {"group": "calls-preview-drain", "cancel-in-progress": False}
+    assert job["runs-on"] == "ubuntu-24.04"
+    steps = job["steps"]
+    download = next(step for step in steps if step.get("name", "").startswith("Download immutable"))
+    restore = next(step for step in steps if step.get("name", "").startswith("Verify and restore"))
+    worker = steps[-1]
+    assert steps.index(download) < steps.index(restore) < steps.index(worker)
+    assert '== private' in download["run"]
+    assert worker["run"] == "node ops/calls-delivery/worker.mjs --drain"
+    assert worker["env"]["CALLS_WORKER_DATABASE_URL"] == "${{ secrets.DEV_CALLS_PREVIEW_WORKER_DATABASE_URL }}"
+    secret_refs = re.findall(r"secrets\.([A-Z0-9_]+)", (WORKFLOWS / "calls-preview.yml").read_text())
+    assert secret_refs and all(name.startswith("DEV_CALLS_PREVIEW_") for name in secret_refs)
+    assert sum("CALLS_WORKER_DATABASE_URL" in step.get("env", {}) for step in steps) == 1
+    assert "CALLS_WORKER_DATABASE_URL" not in job["env"]
+
+
+@pytest.mark.parametrize("target, exit_code, expects_dispatch",
+                         [("dev", 0, True), ("dev", 1, True), ("production", 0, False), ("production", 1, False)])
+def test_daily_invokes_preview_even_after_a_partial_dev_failure(tmp_path, target, exit_code, expects_dispatch):
+    daily = load("daily")
+    job = daily["jobs"]["run"]
+    followup = daily["jobs"]["calls-preview"]
+    writer = next(step for step in job["steps"] if step.get("id") == "write")
+    output = tmp_path / "output"
+    output.touch()
+    uv = tmp_path / "uv"
+    uv.write_text(f"#!/bin/sh\nexit {exit_code}\n")
+    uv.chmod(0o755)
+    process = subprocess.run(["bash", "-e", "-c", writer["run"].replace("${{ github.run_id }}", "1")
+                              .replace("${{ github.sha }}", "deadbeef")],
+                             env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                                  "GITHUB_OUTPUT": str(output), "FT_TARGET": target}, check=False)
+    assert process.returncode == exit_code
+    assert output.read_text().startswith("dev-writer-ended-at=") is expects_dispatch
+    assert job["outputs"]["dev-writer-ended-at"] == "${{ steps.write.outputs.dev-writer-ended-at }}"
+    assert followup["needs"] == "run"
+    guard = followup["if"][3:-2]
+    needs = {"run": {"outputs": {"dev-writer-ended-at": output.read_text().partition("=")[2]}}}
+    assert _truthy(evaluate(guard, {"needs": needs})) is expects_dispatch
+    assert not _truthy(evaluate(guard, {"needs": needs, "cancelled": True}))
+    assert followup["uses"] == "./.github/workflows/calls-preview.yml"
+    assert followup["with"] == {"writer-ended-at": "${{ needs.run.outputs.dev-writer-ended-at }}"}
+    assert "secrets" not in followup
 
 
 # ---------------------------------------------------------------- the freshness drill (Prompt 01 D4)
@@ -424,7 +501,7 @@ def test_the_coingecko_demo_key_reaches_the_daily_and_refresh_runs_for_both_targ
 
 # ---------------------------------------------------------------- the keep-alive (#142)
 
-KEPT_ALIVE = ["keep-alive.yml", "daily.yml", "weekly.yml", "watch.yml", "keepalive-db.yml"]   # the order the script visits them
+KEPT_ALIVE = ["keep-alive.yml", "daily.yml", "weekly.yml", "watch.yml", "keepalive-db.yml", "calls-preview.yml"]   # the order the script visits them
 
 
 def _run_keep_alive(tmp_path, states, put_fails=()):
@@ -481,14 +558,14 @@ def test_the_keep_alive_enables_a_workflow_that_is_active_or_was_switched_off_fo
 def test_the_keep_alive_leaves_a_workflow_disabled_by_hand_alone(tmp_path):
     states = dict.fromkeys(KEPT_ALIVE, "active") | {"watch.yml": "disabled_manually", "daily.yml": "disabled_manually"}
     code, out, enabled = _run_keep_alive(tmp_path, states)
-    assert code == 0 and enabled == ["keep-alive.yml", "weekly.yml", "keepalive-db.yml"]
+    assert code == 0 and enabled == ["keep-alive.yml", "weekly.yml", "keepalive-db.yml", "calls-preview.yml"]
     assert "daily.yml: disabled_manually, left alone" in out
 
 
 def test_the_keep_alive_fails_when_it_cannot_read_a_workflow_and_still_handles_the_others(tmp_path):
     code, out, enabled = _run_keep_alive(tmp_path, dict.fromkeys(KEPT_ALIVE, "active") | {"weekly.yml": None})
     assert code == 1 and "::error title=keep-alive::could not read weekly.yml" in out
-    assert enabled == ["keep-alive.yml", "daily.yml", "watch.yml", "keepalive-db.yml"]
+    assert enabled == ["keep-alive.yml", "daily.yml", "watch.yml", "keepalive-db.yml", "calls-preview.yml"]
 
 
 def test_the_keep_alive_fails_when_github_refuses_to_enable_a_workflow(tmp_path):

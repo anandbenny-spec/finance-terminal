@@ -1,0 +1,97 @@
+name: calls-preview
+on:
+  workflow_dispatch: {}
+  workflow_call:
+    inputs:
+      writer-ended-at:
+        type: string
+        required: true
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+jobs:
+  drain:
+    if: >-
+      github.event_name != 'schedule' ||
+      (vars.CALLS_PREVIEW_SWEEP == 'on' &&
+       github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: calls-preview
+    concurrency:
+      group: calls-preview-drain
+      cancel-in-progress: false
+    env:
+      CALLS_PREVIEW_DEPLOYMENT_ID: ${{ vars.CALLS_PREVIEW_DEPLOYMENT_ID }}
+      CALLS_PREVIEW_VERCEL_PROJECT_ID: ${{ vars.CALLS_PREVIEW_VERCEL_PROJECT_ID }}
+      CALLS_PREVIEW_SOURCE_SHA: ${{ vars.CALLS_PREVIEW_SOURCE_SHA }}
+      CALLS_PREVIEW_ARCHIVE_SHA256: ${{ vars.CALLS_PREVIEW_ARCHIVE_SHA256 }}
+    steps:
+      - name: Record runner start and check preview capacity
+        env:
+          CALLS_PREVIEW_ZERO_OVERAGE: ${{ vars.CALLS_PREVIEW_ZERO_OVERAGE }}
+          WRITER_ENDED_AT: ${{ inputs.writer-ended-at }}
+        run: |
+          echo "runner-start $(date -u +%FT%T.%3NZ) event=$GITHUB_EVENT_NAME run=$GITHUB_RUN_ID"
+          if [[ -n "$WRITER_ENDED_AT" ]]; then echo "dev-writer-end $WRITER_ENDED_AT"; fi
+          [[ "$CALLS_PREVIEW_ZERO_OVERAGE" == 'approved' ]]
+          [[ "$CALLS_PREVIEW_DEPLOYMENT_ID" =~ ^dpl_[a-zA-Z0-9]+$ ]]
+          [[ "$CALLS_PREVIEW_VERCEL_PROJECT_ID" =~ ^prj_[a-zA-Z0-9]+$ ]]
+          [[ "$CALLS_PREVIEW_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CALLS_PREVIEW_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check out reviewed deployment source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CALLS_PREVIEW_SOURCE_SHA }}
+          path: reviewed-preview
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Download immutable build from private release storage
+        env:
+          GH_TOKEN: ${{ secrets.DEV_CALLS_PREVIEW_ASSET_TOKEN }}
+          ASSET_REPO: ${{ vars.CALLS_PREVIEW_ASSET_REPO }}
+        run: |
+          [[ "${GITHUB_SERVER_URL}" == https://github.com && -n "$GH_TOKEN" ]]
+          [[ "$ASSET_REPO" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]]
+          [[ "$(gh api "repos/$ASSET_REPO" --jq .visibility)" == private ]]
+          name="$CALLS_PREVIEW_DEPLOYMENT_ID.tar.gz"
+          asset="$(gh api "repos/$ASSET_REPO/releases/tags/$CALLS_PREVIEW_DEPLOYMENT_ID" |
+            jq -er --arg name "$name" --arg digest "sha256:$CALLS_PREVIEW_ARCHIVE_SHA256" '
+              select(.draft == false) |
+              [.assets[] | select(.name == $name and .digest == $digest and
+                                  .state == "uploaded" and .size > 0 and .size <= 536870912)] |
+              if length == 1 then .[0].id else error("missing reviewed asset") end')"
+          [[ "$asset" =~ ^[0-9]+$ ]]
+          gh api "repos/$ASSET_REPO/releases/assets/$asset" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/$name"
+      - name: Install reviewed locked dependencies
+        working-directory: reviewed-preview/web
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$CALLS_PREVIEW_SOURCE_SHA" && "$(node -v)" == v24.22.0 ]]
+          [[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]]
+          npm ci --ignore-scripts --include=optional --os=linux --cpu=x64 --libc=glibc --no-audit --no-fund
+          node -e 'require("next"); require("@next/swc-linux-x64-gnu"); require("pg")'
+      - name: Verify and restore reviewed preview build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.CALLS_PREVIEW_ANON_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.DEV_CALLS_PREVIEW_ANON_KEY }}
+        run: |
+          build="$(python3 ops/calls-delivery/preview-bundle.py restore reviewed-preview "$RUNNER_TEMP/$CALLS_PREVIEW_DEPLOYMENT_ID.tar.gz")"
+          printf 'CALLS_BUILD_ID=%s\n' "$build" >> "$GITHUB_ENV"
+          echo "restore $(date -u +%FT%T.%3NZ) deployment=$CALLS_PREVIEW_DEPLOYMENT_ID build=$build"
+      - name: Drain preview revisions
+        working-directory: reviewed-preview/web
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.CALLS_PREVIEW_ANON_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.DEV_CALLS_PREVIEW_ANON_KEY }}
+          CALLS_WORKER_DATABASE_URL: ${{ secrets.DEV_CALLS_PREVIEW_WORKER_DATABASE_URL }}
+          CALLS_PREVIEW_DB_CA: ${{ secrets.DEV_CALLS_PREVIEW_DB_CA }}
+          CALLS_DRAIN_TIMEOUT_MS: '180000'
+        run: node ops/calls-delivery/worker.mjs --drain
