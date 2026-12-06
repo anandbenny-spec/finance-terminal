@@ -1,0 +1,22 @@
+name: Calls 620 asset credential preflight
+on:
+  push:
+    branches: [codex/calls620-protected-preview-trial-20261206]
+    paths: [.github/workflows/calls620-asset-proof-20261207.yml]
+permissions: {}
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: calls-preview
+    steps:
+      - name: Verify private release access
+        env:
+          GH_TOKEN: ${{ secrets.DEV_CALLS_PREVIEW_ASSET_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          repo=anandbenny-spec/finance-terminal-calls-preview
+          test "$(gh api "repos/$repo" --jq '.full_name + " " + .visibility')" = "$repo private"
+          test "$(gh api "repos/$repo/releases" --jq 'type')" = array
+          echo "Scoped environment credential can read the private release listing."

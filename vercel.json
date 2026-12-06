@@ -1,14 +1,37 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
-    "web": { "root": "web/" },
-    "api": { "root": "py/", "entrypoint": "main:app" }
+    "web": {
+      "root": "web/"
+    },
+    "api": {
+      "root": "py/",
+      "entrypoint": "main:app"
+    }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": { "service": "api" } },
-    { "source": "/(.*)", "destination": { "service": "web" } }
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "web"
+      }
+    }
   ],
   "crons": [
-    { "path": "/api/cron/keepalive", "schedule": "17 3 * * *" }
-  ]
+    {
+      "path": "/api/cron/keepalive",
+      "schedule": "17 3 * * *"
+    }
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "codex/calls620-protected-preview-trial-20261206": false
+    }
+  }
 }
