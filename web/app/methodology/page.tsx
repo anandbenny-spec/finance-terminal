@@ -2,7 +2,7 @@
 // and traced, what the site can't do, and who is accountable, written with SEBI's consultation paper on responsible AI/ML
 // use in mind (human oversight, accountability, source traceability). Static text: it shows no market figures, so the
 // accuracy rule has nothing to check here, and every claim below is one the shipped code backs (the issue's stop rule:
-// a claim that can't be checked leaves the page). It describes module 1 (the Fed vs RBI tracker) and, since the 1 Nov
+// a claim that can't be checked leaves the page). It describes module 1 (the RBI and Fed tracker) and, since the 1 Nov
 // 2026 extension, module 2's shipped pages (the Nifty 50 screener and company pages) and, since 5 Nov 2026, the earnings-call lines (the calls tab and
 // /earnings); and, since 5 Nov 2026, the guidance record's line; and, since the US slice went live on 14 Nov 2026, the
 // Dow 30's section (US-09, #408), naming its judge by model, never Anand (Plan 05 §5). RBI is named, never linked
@@ -40,7 +40,7 @@ const BLOCKS: Block[] = [
     panel: "Sources and ownership",
     paragraphs: [
       <>
-        The Fed vs RBI policy tracker&apos;s documents come from the Federal Reserve Board and the Reserve Bank of India, its rates
+        The RBI and Fed policy tracker&apos;s documents come from the Federal Reserve Board and the Reserve Bank of India, its rates
         and exchange rate from the data owners named on each figure, and its index levels from the index owners, each with the source line and copyright
         line its owner asks for. The full list, with the source lines, is on the <Link prefetch={false} className="underline" href="/about#sources">About and privacy</Link> page.
       </>,

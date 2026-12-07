@@ -1,4 +1,4 @@
-// The Fed vs RBI page's sections (#147): one list for the page and the menu, so a link can't outlive its section.
+// The RBI and Fed page's sections (#147): one list for the page and the menu, so a link can't outlive its section.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

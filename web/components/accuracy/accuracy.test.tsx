@@ -48,7 +48,7 @@ describe("AccuracyView", () => {
   it("asks its question and shows one section per module, with every panel", () => {
     const out = text(html(data()));
     expect(out).toContain("How often does this site hold something back, and do its checks work?");
-    expect(out).toContain("Fed vs RBI policy tracker");
+    expect(out).toContain("RBI and Fed policy tracker");
     for (const panel of ["AI outputs", "Loads", "Freshness", "Drills", "Evaluation gates", "Fields held back", "Passing evaluation runs"]) {
       expect(out).toContain(panel);
     }
@@ -97,7 +97,7 @@ describe("AccuracyView", () => {
   it("adds a section for each further module, module 1 first", () => {
     const rows = [...rowsFor("equity", "30d", 5), ...rowsFor("policy", "30d", 100)];
     const out = text(html(data({ quality: { ok: true, rows } })));
-    expect(out.indexOf("Fed vs RBI policy tracker")).toBeLessThan(out.indexOf("Equity screener and valuation"));
+    expect(out.indexOf("RBI and Fed policy tracker")).toBeLessThan(out.indexOf("Equity screener and valuation"));
   });
 
   it("has an empty state with no rows for the period, and an error state when a read failed", () => {

@@ -15,7 +15,7 @@ import { Section } from "@/components/data/SectionHeading";
 export const metadata: Metadata = {
   title: "About and privacy · Finance Terminal",
   description:
-    "Every piece of data on Finance Terminal belongs to its owner, named on each figure. The project is non-commercial. What is logged, and the sources behind the Fed vs RBI tracker.",
+    "Every piece of data on Finance Terminal belongs to its owner, named on each figure. The project is non-commercial. What is logged, and the sources behind the RBI and Fed tracker.",
 };
 
 type Source = { name: string; line: string; used: ReactNode };
@@ -55,7 +55,7 @@ export default function AboutPage() {
       <PageHeader
         crumbs={["About", "About and privacy"]}
         title="About and privacy"
-        description="Who owns the data, what this site logs, and where the Fed vs RBI tracker gets its figures."
+        description="Who owns the data, what this site logs, and where the RBI and Fed tracker gets its figures."
       />
 
       <Section id="ownership" title="Who owns the data">
@@ -99,7 +99,7 @@ export default function AboutPage() {
         </PanelGrid>
       </Section>
 
-      <Section id="sources" title="Where the figures come from" note="Fed vs RBI policy tracker">
+      <Section id="sources" title="Where the figures come from" note="RBI and Fed policy tracker">
         <PanelGrid>
           <Panel title="Sources" titleId="sources-title" variant="columns">
             <p className="mb-3 text-ink-2">

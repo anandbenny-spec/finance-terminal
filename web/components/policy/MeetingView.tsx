@@ -603,7 +603,7 @@ function Header({ ctx, tab, tabs }: { ctx: Ctx; tab: TabId; tabs: ReactNode }) {
   return (
     <>
       <PageHeader
-        crumbs={["Macro and policy", { label: "Fed vs RBI", href: "/policy" }, bank === "Fed" ? "FOMC" : "MPC"]}
+        crumbs={["Macro and policy", { label: "RBI and Fed", href: "/policy" }, bank === "Fed" ? "FOMC" : "MPC"]}
         title={meetingTitle(m)}
         description={
           <div className="flex flex-col gap-1.5">

@@ -216,7 +216,7 @@ export function hitOf(row: SearchRow): SearchHit | null {
   const href = pageHref(row);
   if (!href) return null;
   const key = `${row.item_type}:${row.slug}`;
-  if (row.subtype === "central_bank") return { key, group: "Pages", title: row.title, detail: "Fed vs RBI", href };
+  if (row.subtype === "central_bank") return { key, group: "Pages", title: row.title, detail: "RBI and Fed", href };
   if (row.subtype === "company") return { key, group: "Companies", title: row.title, detail: null, href };
   if (row.subtype === "policy_meeting") {
     const date = MEETING_DATE.exec(row.slug)![1];
@@ -232,7 +232,8 @@ export function pageHits(term: string | null): SearchHit[] {
   const out: SearchHit[] = [];
   for (const group of visibleGroups(false, NAV)) {
     for (const item of group.items) {
-      if (item.label.toLowerCase().includes(t)) {
+      const matchesFormerLabel = item.href === "/policy" && "fed vs rbi".includes(t);
+      if (item.label.toLowerCase().includes(t) || matchesFormerLabel) {
         out.push({ key: `page:${item.href}`, group: "Pages", title: item.label, detail: group.heading, href: item.href });
       }
       for (const s of item.sections ?? []) {
@@ -302,7 +303,7 @@ const STATES: readonly AnswerState[] = ["answered", "page", "cant_answer", "not_
 const KINDS: readonly ColumnKind[] = ["number", "date", "timestamp", "boolean", "text"];
 /** The pages offered when the bar can't answer and the stream gave none (the route's own list: ft.cmdbar.route). */
 export const SUGGESTED_PAGES: readonly PageLink[] = [
-  { href: "/policy", title: "Fed vs RBI" },
+  { href: "/policy", title: "RBI and Fed" },
   { href: "/screener", title: "Screener" },
   { href: "/earnings", title: "Earnings calls" },
 ];

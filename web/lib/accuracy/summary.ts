@@ -30,7 +30,7 @@ export function periodLabel(period: Period): string {
 
 // Module keys to their names on the site (the modules of py/config/quality.yaml). The first module shown is module 1's.
 const MODULE_LABELS: Record<string, string> = {
-  policy: "Fed vs RBI policy tracker",
+  policy: "RBI and Fed policy tracker",
   equity: "Equity screener and valuation",
 };
 

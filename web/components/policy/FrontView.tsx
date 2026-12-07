@@ -59,7 +59,7 @@ function Hero({ year }: { year: string }) {
       </ul>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button asChild size="lg">
-          <Link prefetch={false} href="/policy">Open the Fed vs RBI tracker</Link>
+          <Link prefetch={false} href="/policy">Open the RBI and Fed tracker</Link>
         </Button>
         <Button asChild size="lg" variant="outline">
           <Link prefetch={false} href="/policy#history">Every decision since {year}</Link>
@@ -252,7 +252,7 @@ export function FrontView({ front }: { front: Front }) {
               <>
                 {foot([fedSource, rbiSource], FEEDS.policyRatesStand, latestOf(fed?.meeting?.decision_date, rbi?.meeting?.decision_date), DAILY_TASKS)}
                 <Link prefetch={false} href="/policy" className="text-ink-1 underline">
-                  Open the Fed vs RBI tracker →
+                  Open the RBI and Fed tracker →
                 </Link>
               </>
             }

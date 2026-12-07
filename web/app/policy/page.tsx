@@ -1,4 +1,4 @@
-// /policy: the Fed vs RBI overview (C3; Spec 01 §4.2, the S rows; Design 01 §5.2). Where rates stand (StatRow and
+// /policy: the RBI and Fed overview (C3; Spec 01 §4.2, the S rows; Design 01 §5.2). Where rates stand (StatRow and
 // the rates chart), the latest decisions (a PolicyCard per bank: D13) and every decision since 2019. Every figure is
 // a row an `api` view returned with the browser key (lib/queries/overview.ts), formatted by lib/format.ts; every
 // panel says the question it answers and carries SourceLine and Freshness; no panel is ever blank (StateNote).
@@ -34,7 +34,7 @@ import { readLanguageTimeline } from "@/lib/queries/timeline";
 import { panelFreshness } from "@/lib/shell/freshness";
 
 export const metadata: Metadata = {
-  title: "Fed vs RBI policy tracker · Finance Terminal",
+  title: "RBI and Fed policy tracker · Finance Terminal",
   description:
     "Every FOMC and MPC decision since 2019: what each bank decided, what changed in its statement and how its members voted. Informational only, not investment advice.",
 };
@@ -66,8 +66,8 @@ export default async function PolicyPage() {
   return (
     <>
       <PageHeader
-        crumbs={["Macro and policy", "Fed vs RBI"]}
-        title="Fed vs RBI policy tracker"
+        crumbs={["Macro and policy", "RBI and Fed"]}
+        title="RBI and Fed policy tracker"
         description="Every FOMC and MPC decision since 2019: what each bank decided, what changed in its statement and how its members voted."
         meta={
           <>
