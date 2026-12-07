@@ -77,3 +77,12 @@ jobs:
           build="$(python3 reviewed-preview/ops/calls-delivery/preview-bundle.py restore reviewed-preview "$RUNNER_TEMP/$CALLS_PREVIEW_DEPLOYMENT_ID.tar.gz")"
           printf 'CALLS_BUILD_ID=%s\n' "$build" >> "$GITHUB_ENV"
           echo "restore $(date -u +%FT%T.%3NZ) deployment=$CALLS_PREVIEW_DEPLOYMENT_ID build=$build"
+      - name: Drain preview revisions
+        working-directory: reviewed-preview/web
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: 'https://dnfulsczzpedutbmaxao.supabase.co'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.CALLS620_BASELINE_BUILD_ANON_20261207 }}
+          CALLS_WORKER_DATABASE_URL: ${{ secrets.CALLS620_BASELINE_WORKER_20261207 }}
+          CALLS_PREVIEW_DB_CA: ${{ secrets.CALLS620_BASELINE_CA_20261207 }}
+          CALLS_DRAIN_TIMEOUT_MS: '180000'
+        run: node ops/calls-delivery/worker.mjs --drain
