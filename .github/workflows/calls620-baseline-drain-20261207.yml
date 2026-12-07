@@ -1,0 +1,79 @@
+name: Verify and prepare Calls baseline
+on:
+  push:
+    branches: [codex/calls620-protected-preview-trial-20261206]
+    paths: [.github/workflows/calls620-baseline-drain-20261207.yml]
+permissions:
+  contents: read
+jobs:
+  drain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: calls-preview
+    concurrency:
+      group: calls-preview-drain
+      cancel-in-progress: false
+    env:
+      CALLS_PREVIEW_DEPLOYMENT_ID: 'dpl_3BxtYbZpvWRisq7qxdBUU7pdH7BY'
+      CALLS_PREVIEW_VERCEL_PROJECT_ID: 'prj_uVOESZHZqPHMtQUI1IPHB6hlC5sP'
+      CALLS_PREVIEW_SOURCE_SHA: '6e51759ca8d519e83ec8d80e895cfd65a6a264ab'
+      CALLS_PREVIEW_ARCHIVE_SHA256: '4e7c0850b5b95fbc3defcfb8d5555bf906b653915990c3caf7ec6b1eea78de2b'
+    steps:
+      - name: Record runner start and check preview capacity
+        env:
+          CALLS_PREVIEW_ZERO_OVERAGE: 'approved'
+          WRITER_ENDED_AT: ''
+        run: |
+          echo "runner-start $(date -u +%FT%T.%3NZ) event=$GITHUB_EVENT_NAME run=$GITHUB_RUN_ID"
+          if [[ -n "$WRITER_ENDED_AT" ]]; then echo "dev-writer-end $WRITER_ENDED_AT"; fi
+          [[ "$CALLS_PREVIEW_ZERO_OVERAGE" == 'approved' ]]
+          [[ "$CALLS_PREVIEW_DEPLOYMENT_ID" =~ ^dpl_[a-zA-Z0-9]+$ ]]
+          [[ "$CALLS_PREVIEW_VERCEL_PROJECT_ID" =~ ^prj_[a-zA-Z0-9]+$ ]]
+          [[ "$CALLS_PREVIEW_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CALLS_PREVIEW_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check out reviewed deployment source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CALLS_PREVIEW_SOURCE_SHA }}
+          path: reviewed-preview
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Download immutable build from private release storage
+        env:
+          GH_TOKEN: ${{ secrets.DEV_CALLS_PREVIEW_ASSET_TOKEN }}
+          ASSET_REPO: 'anandbenny-spec/finance-terminal-calls-preview'
+        run: |
+          [[ "${GITHUB_SERVER_URL}" == https://github.com && -n "$GH_TOKEN" ]]
+          [[ "$ASSET_REPO" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]]
+          [[ "$(gh api "repos/$ASSET_REPO" --jq .visibility)" == private ]]
+          name="$CALLS_PREVIEW_DEPLOYMENT_ID.tar.gz"
+          asset="$(gh api "repos/$ASSET_REPO/releases/tags/$CALLS_PREVIEW_DEPLOYMENT_ID" |
+            jq -er --arg name "$name" --arg digest "sha256:$CALLS_PREVIEW_ARCHIVE_SHA256" '
+              select(.draft == false) |
+              [.assets[] | select(.name == $name and .digest == $digest and
+                                  .state == "uploaded" and .size > 0 and .size <= 536870912)] |
+              if length == 1 then .[0].id else error("missing reviewed asset") end')"
+          [[ "$asset" =~ ^[0-9]+$ ]]
+          gh api "repos/$ASSET_REPO/releases/assets/$asset" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/$name"
+      - name: Install reviewed locked dependencies
+        working-directory: reviewed-preview/web
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$CALLS_PREVIEW_SOURCE_SHA" && "$(node -v)" == v24.22.0 ]]
+          [[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]]
+          npm ci --ignore-scripts --include=optional --os=linux --cpu=x64 --libc=glibc --no-audit --no-fund
+          node -e 'require("next"); require("@next/swc-linux-x64-gnu"); require("pg")'
+      - name: Verify and restore reviewed preview build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: 'https://dnfulsczzpedutbmaxao.supabase.co'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.CALLS620_BASELINE_BUILD_ANON_20261207 }}
+        run: |
+          build="$(python3 reviewed-preview/ops/calls-delivery/preview-bundle.py restore reviewed-preview "$RUNNER_TEMP/$CALLS_PREVIEW_DEPLOYMENT_ID.tar.gz")"
+          printf 'CALLS_BUILD_ID=%s\n' "$build" >> "$GITHUB_ENV"
+          echo "restore $(date -u +%FT%T.%3NZ) deployment=$CALLS_PREVIEW_DEPLOYMENT_ID build=$build"
