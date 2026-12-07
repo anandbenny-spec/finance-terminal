@@ -1,0 +1,59 @@
+name: Build attested Calls preview
+on:
+  push:
+    branches: ['codex/calls620-protected-preview-trial-20261206']
+    paths: ['.github/workflows/calls620-baseline-builder-20261207.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    environment: calls-preview
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: '6e51759ca8d519e83ec8d80e895cfd65a6a264ab'
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.0'
+          architecture: x64
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: false
+      - name: Build and encrypt the exact prebuilt output
+        env:
+          CALLS_PREVIEW_SOURCE_SHA: '6e51759ca8d519e83ec8d80e895cfd65a6a264ab'
+          NEXT_PUBLIC_SUPABASE_URL: https://dnfulsczzpedutbmaxao.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.CALLS620_BASELINE_BUILD_ANON_20261207 }}
+          PROJECT_CONFIG: 'eyJvcmdJZCI6InRlYW1fUHhvREtoT3FkRUQ4RndoYzhaSmlDZ0FVIiwicHJvamVjdElkIjoicHJqX3VWT0VTWkhacVBITXRRVUkxSVBIQjZobEM1c1AiLCJwcm9qZWN0TmFtZSI6ImZpbmFuY2UtdGVybWluYWwtY2FsbHMtYmFzZWxpbmUtMjAyNjEyMDciLCJzZXR0aW5ncyI6eyJub2RlVmVyc2lvbiI6IjI0LngifX0K'
+          OPERATOR_CERT: 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVIRENDQW9TZ0F3SUJBZ0lVTlMyZ0lVcWRPRk1MajZNUTdmTGpNVVNLU1Qwd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0xqRXNNQ29HQTFVRUF3d2pRMkZzYkhNZ05qSXdJSE5sYzNOcGIyNGdOeUJpZFdsc1pDQjBjbUZ1YzNCdgpjblF3SGhjTk1qWXhNakEzTURjME9UQXhXaGNOTWpZeE1qQTRNRGMwT1RBeFdqQXVNU3d3S2dZRFZRUUREQ05ECllXeHNjeUEyTWpBZ2MyVnpjMmx2YmlBM0lHSjFhV3hrSUhSeVlXNXpjRzl5ZERDQ0FhSXdEUVlKS29aSWh2Y04KQVFFQkJRQURnZ0dQQURDQ0FZb0NnZ0dCQUpzQVBEZ2NiTEd2WldhdHFoUWJkcWZiWEpxdy9VYURDcjB2RWJ5OApqOU5QVUtjMU5oZDVaV0ZsazNSd1lvMlhhNWNrSFpwbHZvR3JXZTJDSGo4TU5DcGs4RkVDeWkrSWI3VTdyZ3VUCm4vSU45M1FzdHJCb1MrVEJINWc0aWYrUm5aSlcvY2pud29XQndjc2hWWTlsdDRzQzh4MHBRVVFxQ1JrcUdaVjkKQks4TStMbFVMMld5ckFhUjNuOUE3SDcwcHJYUllxaERxZXZ5OWpKcDRJOEY0ak5jVXVzenZVUnRWcmQ1NUlXaQpRRlZPSkIzUmdRdkNtQ0UycFdvZ2NIQk9NRkZERFdNSHkvS3VRY0pGMHh0U1pQWFE1cHREbzZLcUpBRlhuUmoyCkh1cWpRT3pBU2lTaWExZUFkVW1UMWhmZzNRR1ZnTThDdnpyWVd4ZEhsbDZHZ1hLNzlpZG41a3BEUmY1SXh5cVoKRFA4K3pCSE9RL05sVmpvR0dSa3BLT051QnVWTFRqenVzRjBBSkVOSjM2SHZ5WDhoLzJLU1VmWStHUEc3WTlTNwo5OXpNUFJ6K2M5YUpJM3kwYTZQSlB4blBrRldyVysyTFRyazcwekJBOHZjYkZvYW1sTFFFSGNGZHhmSytOcE4wCm4xbmpqSVRXVnpsdVhsQ201NWYvc1N2S293SURBUUFCb3pJd01EQWRCZ05WSFE0RUZnUVVzZEtvOVlGbHZwMkEKYy8vcjYwTWtyeHlmVHdrd0R3WURWUjBUQVFIL0JBVXdBd0VCL3pBTkJna3Foa2lHOXcwQkFRc0ZBQU9DQVlFQQpJMWJUTWc3ekZZTFE4SGRrdnVRZmo2VXRVS2d5SlNQb1A2MTNZQ3dDcmUxWEF1aEZjUTg5SXU2Unh6R0dNaUpJCllDNll2a21OQUkyVFFNQkFVcWtETDJDZjJxNGZvWFFObXVUSit1N1hCSE5tZzFMWjErYUc5K1pHMmd4UWtzeHoKdXVCZWMwTDRQNHBwdGdJMkNsc0NWckRwZjlJY2xndmxud1A5OVBPSnJiOG9RbmZ2T2ZrOXdWMkZjSUlMbm4zdQpkYk1oQnBYMG5rRy9lTi9IYzE0bWpWNE1uQjRyNFMwbmdCM2dHc3Zad1lLcktaTm1OWExSTGlGeUt3eTFWOVFrCi9TVExwUjRPaEpEdGMvU0Z4UE5QaEx4Q2ozalBHbHVFVkxWT05vTFpRbFFQU3BlQVhNUGVQU0NzZDhzb1NXRWsKMktlUHB0ZElndGREeEcwV3RYTmE1Y2pWK1pObGsvSEJOL0FVVEdIR3Vxd0NJWThZT1lmNDM2aDVXNmpUaW53KwpaN2lsNjg1RlhJU2xUK3lwS25HTEhpL1JRWXVZaDFNTG05bEpWY2EwU28vZjd0TzFLcWFoaVBEeCs4QzQvRXJnCkxPTlZMUWdKLzdFblUvdEpCV0ZGZ0svV0dZYUFxVm9XN1dQdkxVYjlhUzcwOXZOcFVDRkFndUlwTlVBejZUdUoKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo='
+          VERCEL_TELEMETRY_DISABLED: '1'
+          CI: '1'
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$CALLS_PREVIEW_SOURCE_SHA" && "$(node -v)" == v24.22.0 ]]
+          [[ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]]
+          [[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]]
+          export CALLS_BUILD_ID="calls620-preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir .vercel
+          printf '%s' "$PROJECT_CONFIG" | base64 -d > .vercel/project.json
+          printf '%s' "$OPERATOR_CERT" | base64 -d > "$RUNNER_TEMP/transport.crt"
+          (cd web && npm ci --ignore-scripts --include=optional --os=linux --cpu=x64 --libc=glibc --no-audit --no-fund)
+          npx --yes --package=vercel@65.1.0 vercel build --environment preview --standalone --non-interactive
+          test -s .vercel/output/config.json
+          python3 ops/calls-delivery/preview-bundle.py fingerprint . > "$RUNNER_TEMP/fingerprint.json"
+          tar --exclude=web/.next/cache -czf "$RUNNER_TEMP/prebuilt.tar.gz" .vercel/output web/.next -C "$RUNNER_TEMP" fingerprint.json
+          [[ "$(stat --format=%s "$RUNNER_TEMP/prebuilt.tar.gz")" -le 314572800 ]]
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$RUNNER_TEMP/prebuilt.tar.gz" -out "$RUNNER_TEMP/prebuilt.cms" "$RUNNER_TEMP/transport.crt"
+          sha256sum "$RUNNER_TEMP/prebuilt.cms"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: calls620-session7-encrypted-prebuilt
+          path: ${{ runner.temp }}/prebuilt.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
