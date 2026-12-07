@@ -34,7 +34,7 @@ describe("/methodology", () => {
   });
 
   it("shows no figures: no digit except the allowed constants", () => {
-    const stripped = text.replace(/400 characters|20 June 2025|August 2026|10-year|Fed vs RBI|Nifty 50|against 30 passages|Dow 30|10-K|10-Q|S&P 500|rate is 25%|Claude Opus 5\.5/g, "");
+    const stripped = text.replace(/400 characters|20 June 2025|August 2026|10-year|RBI and Fed|Nifty 50|against 30 passages|Dow 30|10-K|10-Q|S&P 500|rate is 25%|Claude Opus 5\.5/g, "");
     expect(stripped).not.toMatch(/\d/);
   });
 

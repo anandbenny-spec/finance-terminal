@@ -38,7 +38,7 @@ describe("moduleSections", () => {
     expect(moduleSections(rows, "all")).toEqual([]);
   });
   it("names modules in the site's words, and an unknown one in plain words", () => {
-    expect(moduleLabel("policy")).toBe("Fed vs RBI policy tracker");
+    expect(moduleLabel("policy")).toBe("RBI and Fed policy tracker");
     expect(moduleLabel("crypto_x")).toBe("Crypto x");
   });
   it("shows a count grouped, and a measure with no row as not available, never 0", () => {

@@ -119,7 +119,7 @@ export function AdminHome() {
             </Link>
             <span className="text-ink-2">: check each example answer once before the box shows it.</span>
           </li>
-          <li className="text-ink-2">Refresh: the refresh button in each Fed vs RBI panel&apos;s header.</li>
+          <li className="text-ink-2">Refresh: the refresh button in each RBI and Fed panel&apos;s header.</li>
         </ul>
         <div>
           <button type="button" onClick={signOut} className="h-8 rounded-md border border-line-input px-3 text-ui text-ink-1 hover:bg-active">

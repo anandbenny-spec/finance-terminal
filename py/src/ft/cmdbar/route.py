@@ -59,7 +59,7 @@ PAUSED_TEXT = "AI questions are paused for now; search still works."
 CANT_TEXT = "That isn't in this site's data."
 NOT_FOUND_TEXT = "Not found in the stored Fed and RBI documents."
 UNDERSTANDING, WRITING_SQL, SEARCHING = "Understanding the question…", "Writing SQL…", "Searching documents…"
-SUGGESTED_PAGES = ({"href": "/policy", "title": "Fed vs RBI"}, {"href": "/screener", "title": "Screener"},
+SUGGESTED_PAGES = ({"href": "/policy", "title": "RBI and Fed"}, {"href": "/screener", "title": "Screener"},
                    {"href": "/earnings", "title": "Earnings calls"})          # live pages (web/lib/shell/nav.ts)
 STATES = ("answered", "page", "cant_answer", "not_found", "paused", "limit")
 FINAL_KEYS = ("route", "summary", "columns", "rows", "sql", "citations", "documents", "view", "sources", "pages", "ms",

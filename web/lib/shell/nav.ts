@@ -3,7 +3,7 @@
 // and How it's built (stage 2) join then. About (#86) is live: the data ownership statement and privacy note. The admin group shows only to the logged-in admin (C6 builds the login).
 //
 // An item may carry section links (`sections`, #147): indented rows under it, no icon, never marked current. A
-// section link needs a live target like an item does: Fed vs RBI's six are its page's sections
+// section link needs a live target like an item does: RBI and Fed's six are its page's sections
 // (lib/policy/sections.ts, so a rename can't break them) and its two "what changed" links are the /latest routes,
 // which forward to the newest held meeting. Screener's one is the sector rate-decision page (#575; Anand, 15 Nov 2026,
 // 17:18 IST), reached before only from a link in /policy's decision-day moves panel. Later jobs (#90) add their items in
@@ -35,7 +35,7 @@ export const NAV: readonly NavGroup[] = [
     items: [
       {
         href: "/policy",
-        label: "Fed vs RBI",
+        label: "RBI and Fed",
         icon: "policy",
         sections: [
           ...POLICY_SECTION_LIST.map((s) => ({ href: policySectionHref(s), label: policySectionLabel(s) })),
@@ -83,7 +83,7 @@ export function visibleGroups(isAdmin: boolean, nav: readonly NavGroup[] = NAV):
 
 /**
  * The item a path belongs to: the longest href that is the path or a parent of it, so /policy/fed/2026-10-28
- * marks Fed vs RBI, and /admin/health marks Health rather than Admin. Null when none matches. Top-level items only:
+ * marks RBI and Fed, and /admin/health marks Health rather than Admin. Null when none matches. Top-level items only:
  * a section link is never current (no scroll tracking).
  */
 export function activeHref(pathname: string | null, nav: readonly NavGroup[] = NAV): string | null {

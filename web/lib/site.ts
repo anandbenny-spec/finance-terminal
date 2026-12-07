@@ -11,7 +11,7 @@ export const SITE_TAGLINE = "An AI research terminal for Indian and US markets a
 export const SITE_DESCRIPTION = `${SITE_TAGLINE} Informational only, not investment advice.`;
 
 /** The line under the name on the preview image: what this link shows today (module 1). */
-export const SITE_CARD_SUBTITLE = "Fed vs RBI policy tracker";
+export const SITE_CARD_SUBTITLE = "RBI and Fed policy tracker";
 
 type Env = Record<string, string | undefined>;
 
