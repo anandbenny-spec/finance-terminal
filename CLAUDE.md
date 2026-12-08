@@ -34,7 +34,7 @@ or use currency-neutral ratios (margins, growth, multiples).
 
 **NSE posture (Brief §6.2).** A non-commercial student project. Every NSE-derived figure says "Source: NSE".
 No raw-data export of any kind (no download, API, repo file or release asset). Low-frequency, cached jobs only
-(weekly; daily only while an IPO is open). The browser never calls NSE, or any data source: it talks only to
+(weekly, except closing prices and corporate actions, daily: Anand, 8 Dec 2026; daily also while an IPO is open). The browser never calls NSE, or any data source: it talks only to
 the site and Supabase. Anything NSE objects to is removed at once (`core.source.is_suppressed`), with BSE as
 the fallback. NSE tasks are never visitor-refreshable.
 
