@@ -109,8 +109,9 @@ Fed documents come from the Federal Reserve Board; RBI documents from the Reserv
 and press-release number rather than linked); rates and exchange rates from the Treasury, the Federal Reserve Board and
 OECD via FRED; index levels from their index owners via Yahoo Finance, end-of-day only; Nifty 50 prices and company
 data from NSE (every NSE-derived figure says "Source: NSE") and company filings. The full list, with each source line,
-is on the site's **About and privacy** page. This is a non-commercial student project: NSE data is fetched weekly at
-most, cached, never exported, and removed at once if NSE objects.
+is on the site's **About and privacy** page. This is a non-commercial student project: NSE closing prices and
+corporate actions are fetched daily and other NSE data weekly at most; it is cached, never exported, and removed at
+once if NSE objects.
 
 ## Limitations
 

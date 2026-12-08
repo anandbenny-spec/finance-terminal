@@ -1,7 +1,7 @@
 """us.prices: the Dow 30's daily prices from Yahoo Finance (Spec 02A.1 §5.3; job US-03, #402).
 
-The US tasks are module `us` (decided on #400), so the hidden slice moves no count on /accuracy. Weekly (`every 6
-days`, after `us.universe`); its first run on a project is a backfill (`equity_due`).
+The US tasks are module `us` (decided on #400), so the hidden slice moves no count on /accuracy. Daily (`every 16
+hours`, with `weekly` as the fallback); its first run on a project is a backfill (`equity_due`).
 
 Fetch, per US company (`market = 'US'`; India's companies are never read): one chart request to Yahoo's chart API for
 its current ticker (`ft.equity.us_prices`), through the shared HTTP client with Chrome's fingerprint and Yahoo's crumb,

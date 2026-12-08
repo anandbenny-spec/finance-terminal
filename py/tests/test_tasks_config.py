@@ -165,3 +165,13 @@ def test_blank_workflow_inputs_mean_not_given(capsys):
         main(["--workflow", "watch", "--as-of", "", "--request-id", "", "--git-sha", "", "--github-run-id", ""],
              env={}, registry={})
     assert "JOB_DATABASE_URL is not set" in capsys.readouterr().err
+
+
+def test_only_prices_and_corporate_actions_run_daily_among_the_company_tasks():
+    """Anand, 8 Dec 2026: closing prices and corporate actions daily (weekly as the fallback); the rest stays weekly."""
+    tasks = config.load()
+    daily = {"equity.prices", "equity.corporate_actions", "us.prices", "us.corporate_actions"}
+    assert {k for k, t in tasks.items() if k.startswith(("equity.", "us.")) and "daily" in t.rules} == daily
+    for k in daily:
+        assert tasks[k].rules == {"daily": "every 16 hours", "weekly": "every 6 days"}
+        assert tasks[k].overdue_after.days == 3

@@ -264,7 +264,7 @@ def test_the_tasks_are_wired_as_module_us_after_the_universe():
     tasks = config.load()
     assert tasks["us.prices"].module == "us" and tasks["us.prices"].run_after == ("us.universe",)
     assert tasks["us.corporate_actions"].run_after == ("us.prices",)
-    assert all(tasks[k].rules == {"weekly": "every 6 days"} and not tasks[k].uses_nse
+    assert all(tasks[k].rules == {"daily": "every 16 hours", "weekly": "every 6 days"} and not tasks[k].uses_nse
                for k in ("us.prices", "us.corporate_actions"))
     assert registry()["us.prices"] is UsPrices and registry()["us.corporate_actions"] is UsCorporateActions
     assert UsPrices.slug_like == UsCorporateActions.slug_like == "us-%"
