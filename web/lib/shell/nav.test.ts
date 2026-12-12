@@ -1,5 +1,5 @@
 // The sidebar (C2, #147; Design 01 §1.11): live pages only, the admin group for the admin only, the right item marked
-// for nested routes, and section links under Fed vs RBI that each have a live target.
+// for nested routes, and section links under RBI and Fed that each have a live target.
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -24,17 +24,17 @@ const SCREENER_SECTIONS = [{ href: "/screener/rate-decisions", label: "Sectors o
 const allLinks = NAV.flatMap((g) => g.items.flatMap((i) => [i.href, ...(i.sections ?? []).map((s) => s.href)]));
 
 describe("sidebar", () => {
-  it("lists Macro and policy › Fed vs RBI for visitors, and adds the admin group for the admin", () => {
+  it("lists Macro and policy › RBI and Fed for visitors, and adds the admin group for the admin", () => {
     expect(visibleGroups(false).map((g) => [g.heading, g.items.map((i) => i.label)])).toEqual([
       ["Overview", ["Start here"]],
-      ["Macro and policy", ["Fed vs RBI"]],
+      ["Macro and policy", ["RBI and Fed"]],
       ["Company research", ["Screener", "Earnings calls"]],
       ["Workspace", ["Policy Day"]],
       ["About", ["About and privacy", "Accuracy"]],
     ]);
     expect(visibleGroups(true).map((g) => [g.heading, g.items.map((i) => i.label)])).toEqual([
       ["Overview", ["Start here"]],
-      ["Macro and policy", ["Fed vs RBI"]],
+      ["Macro and policy", ["RBI and Fed"]],
       ["Company research", ["Screener", "Earnings calls"]],
       ["Workspace", ["Policy Day"]],
       ["About", ["About and privacy", "Accuracy"]],
@@ -42,7 +42,7 @@ describe("sidebar", () => {
     ]);
   });
 
-  it("gives Fed vs RBI its eight section links and Screener its one, in this order, and no other item any", () => {
+  it("gives RBI and Fed its eight section links and Screener its one, in this order, and no other item any", () => {
     const items = NAV.flatMap((g) => g.items);
     expect(items.find((i) => i.href === "/policy")?.sections).toEqual(FED_VS_RBI_SECTIONS);
     expect(items.find((i) => i.href === "/screener")?.sections).toEqual(SCREENER_SECTIONS);
@@ -127,7 +127,7 @@ describe("sidebar", () => {
 
   it("never marks a section link current: only top-level items match, whatever the path", () => {
     const groups: readonly NavGroup[] = [
-      { heading: "Macro and policy", items: [{ href: "/policy", label: "Fed vs RBI", icon: "policy", sections: [{ href: "/policy/deep", label: "Deep" }] }] },
+      { heading: "Macro and policy", items: [{ href: "/policy", label: "RBI and Fed", icon: "policy", sections: [{ href: "/policy/deep", label: "Deep" }] }] },
     ];
     expect(activeHref("/policy/deep", groups)).toBe("/policy");
   });

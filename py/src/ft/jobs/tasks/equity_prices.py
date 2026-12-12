@@ -1,6 +1,6 @@
 """equity.prices: daily prices of the universe companies from the exchange's bhavcopies (Spec 02A §5.1; job 2A-06).
 
-Weekly, under the NSE posture (CLAUDE.md §1): one file per calendar session (`ft/calendars.py`, special sessions
+Daily, with `weekly` as the fallback, under the NSE posture (CLAUDE.md §1): one file per calendar session (`ft/calendars.py`, special sessions
 included) since the latest stored trade date, or, on a backfill, from `--since` to `--until` (a window is clipped to the
 last session that has closed and been published, so a future file is never asked for). Each file is stored as a raw
 file before the load (`content_date` = the session) and counts only if it unzips, parses and carries the session's own

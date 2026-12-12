@@ -92,6 +92,7 @@ export type Surface = keyof typeof FEEDS;
  * against tasks.yaml, so a live task that becomes daily has to be added here.
  */
 export const DAILY_TASKS = [
+  "equity.prices",
   "policy.market_series",
   "policy.fed_documents",
   "policy.rbi_documents",

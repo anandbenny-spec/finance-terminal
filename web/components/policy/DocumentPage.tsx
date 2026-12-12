@@ -195,7 +195,7 @@ export async function DocumentPage({ id, span }: { id: number; span: [number, nu
   const tasks = bank === "Fed" ? FEEDS.meetingFed : FEEDS.meetingRbi;
   const freshness = panelFreshness(freshRead.ok ? freshRead.tasks : null, tasks, date, page.readAt);
 
-  const crumbs: Crumb[] = ["Macro and policy", { label: "Fed vs RBI", href: "/policy" }];
+  const crumbs: Crumb[] = ["Macro and policy", { label: "RBI and Fed", href: "/policy" }];
   if (meeting) crumbs.push({ label: meeting.label, href: meeting.href });
   crumbs.push(doc.doc_type_label);
   const description: ReactNode = [BANK_NAME[bank], doc.doc_type_label, date ? formatDate(date) : null].filter(Boolean).join(" · ");

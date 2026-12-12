@@ -153,12 +153,12 @@ describe("Sidebar (#147)", () => {
     expect(out).not.toContain("rail");
     expect(out).not.toContain("xl:w-");
     expect(out).not.toContain('data-slot="tooltip');
-    expect(text(out)).toContain("Fed vs RBI");
+    expect(text(out)).toContain("RBI and Fed");
     expect(text(out)).toContain("About and privacy");
   });
 
-  it("nests Fed vs RBI's eight section links in a list inside its item, 28 px rows with no icon", () => {
-    const nested = /Fed vs RBI<\/span><\/a><ul[^>]*>([\s\S]*?)<\/ul><\/li>/.exec(out);
+  it("nests RBI and Fed's eight section links in a list inside its item, 28 px rows with no icon", () => {
+    const nested = /RBI and Fed<\/span><\/a><ul[^>]*>([\s\S]*?)<\/ul><\/li>/.exec(out);
     expect(nested).not.toBeNull();
     const links = [...nested![1].matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
     expect(links).toEqual([
@@ -188,7 +188,7 @@ describe("Sidebar (#147)", () => {
   it("marks only the top-level item current, never a section link", () => {
     const current = html(<NavList active="/policy" />);
     expect(current.match(/aria-current="page"/g)).toHaveLength(1);
-    expect(/aria-current="page"[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>Fed vs RBI/.test(current)).toBe(true);
+    expect(/aria-current="page"[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>RBI and Fed/.test(current)).toBe(true);
   });
 
   it("shows a visitor no admin group (the admin context decides; nav.test.ts covers the admin's list)", () => {

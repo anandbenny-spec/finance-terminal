@@ -120,7 +120,7 @@ describe("the front page (/)", () => {
     expect(t).toContain("End-of-day data, checked daily");
     expect(out).toContain('href="/policy"');
     expect(out).toContain('href="/policy#history"');
-    expect(t).toContain("Open the Fed vs RBI tracker");
+    expect(t).toContain("Open the RBI and Fed tracker");
     expect(t).toContain("Every decision since 2019");
   });
 
@@ -163,7 +163,7 @@ describe("the front page (/)", () => {
   it("puts where rates stand last, ending in the way into the tracker", () => {
     expect(t).toMatch(/Fed funds target range .*3\.25–3\.50.*RBI repo rate .*5\.50/);
     expect(t).toContain("Next FOMC 28 Oct 2026");
-    expect(t).toMatch(/Open the Fed vs RBI tracker →\s*$/);
+    expect(t).toMatch(/Open the RBI and Fed tracker →\s*$/);
   });
 
   it("never links the RBI's pages, shows no hawk/dove and no verdict", () => {

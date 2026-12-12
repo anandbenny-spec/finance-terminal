@@ -1,4 +1,4 @@
-// web/lib/policy/sections.ts: the Fed vs RBI page's sections, in page order (#147; Design 01 §1.11, §4.2). One list,
+// web/lib/policy/sections.ts: the RBI and Fed page's sections, in page order (#147; Design 01 §1.11, §4.2). One list,
 // read by /policy for its three `<Section id title>`s and by the menu (lib/shell/nav.ts) for its section links, so
 // renaming a section or its id can't leave a dead link in the sidebar or the drawer.
 //

@@ -168,7 +168,9 @@ describe("where a result goes", () => {
     expect(groupHits(hits).map((g) => [g.group, g.hits.length])).toEqual([["Pages", 1], ["Companies", 1], ["Meetings", 1]]);
   });
   it("matches the site's visitor pages by label, never the admin's", () => {
-    expect(pageHits("fed vs").map((h) => h.href)).toEqual(["/policy"]);
+    for (const term of ["rbi and", "fed vs"]) {
+      expect(pageHits(term)).toMatchObject([{ href: "/policy", title: "RBI and Fed" }]);
+    }
     expect(pageHits("admin")).toEqual([]);
     expect(pageHits("health")).toEqual([]);
     expect(pageHits(null)).toEqual([]);

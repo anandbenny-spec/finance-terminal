@@ -82,8 +82,8 @@ describe("the answer states, in Design 01 §4.6's words", () => {
     expect(text(view({ state: "limit", summary: PAUSED_TEXT }))).toBe(PAUSED_TEXT);
   });
   it("Can't answer, with the suggested pages", () => {
-    const out = view({ state: "cant_answer", summary: CANT_TEXT, pages: [{ href: "/policy", title: "Fed vs RBI" }, { href: "/screener", title: "Screener" }] as never });
-    expect(text(out)).toBe(`${CANT_TEXT} Fed vs RBI Screener`);
+    const out = view({ state: "cant_answer", summary: CANT_TEXT, pages: [{ href: "/policy", title: "RBI and Fed" }, { href: "/screener", title: "Screener" }] as never });
+    expect(text(out)).toBe(`${CANT_TEXT} RBI and Fed Screener`);
     expect(out).toContain('href="/policy"');
   });
   it("Not found in the documents", () => {
