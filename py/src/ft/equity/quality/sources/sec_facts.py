@@ -1,0 +1,429 @@
+"""Read supplemental US financial facts from local SEC bulk ZIPs.
+
+Use load_sec_archive() to open the pair once for the requested issuers. Each
+issuer provides an original-filing or amendment-aware view, and the later
+comparative facts as separately sourced candidates. Filing presentation checks
+are versioned in quality_us_tags.yaml. The bulk ZIPs do not encode statement
+locations or supply the class dimensions needed for some EPS denominators.
+"""
+
+import json
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
+from functools import cached_property
+from pathlib import Path
+from typing import Literal
+from zipfile import ZipFile
+
+import yaml
+
+from ft.equity import edgar
+from ft.equity.quality.model import Amount, EvidenceKind, SourceReference
+from ft.equity.us_universe import UsCompany, load_us_config
+
+TAGS_FILE = edgar.TAGS_FILE.with_name("quality_us_tags.yaml")
+ONE_DAY = timedelta(days=1)
+QUARTERS = {"Q": 1, "6M": 2, "9M": 3, "FY": 4}
+PeriodKind = Literal["quarter", "half_year", "nine_months", "year", "transition"]
+View = Literal["original", "as_of"]
+Status = Literal["filed", "derived", "held", "missing"]
+Presentation = Literal["primary", "quarter"]
+
+
+@dataclass(frozen=True)
+class FactSource:
+    cik: int
+    accession: str
+    form: str
+    accepted: datetime
+    primary_document: str
+    tag: str
+    unit: str
+    start: date
+    end: date
+    value: Decimal
+    filing_locator: str = ""
+
+    @property
+    def reference(self) -> SourceReference:
+        location = f"{self.primary_document}, us-gaap:{self.tag}, {self.unit}, {self.start} through {self.end}"
+        if self.filing_locator:
+            location = f"{location}, {self.filing_locator}"
+        return SourceReference(self.accession, location)
+
+
+@dataclass(frozen=True)
+class Observation:
+    ticker: str
+    concept: str
+    start: date
+    end: date
+    period_kind: PeriodKind
+    unit: str
+    basis: str
+    scope: str
+    period_accession: str
+    amount: Amount
+    sources: tuple[FactSource, ...] = ()
+    status: Status = "missing"
+
+
+@dataclass(frozen=True)
+class _Selection:
+    status: Status
+    explanation: str = ""
+    sources: tuple[FactSource, ...] = ()
+    conflict: bool = False
+
+
+@dataclass(frozen=True)
+class _Rule:
+    tags: tuple[str, ...]
+    basis: str
+    scope: str
+    unit: str = edgar.MONEY
+    verify: bool = False
+    additive: bool = False
+    reason: str = ""
+    derivation_hold: str = ""
+    alternatives: tuple[str, ...] = ()
+    locator: str = ""
+
+
+@dataclass(frozen=True)
+class _Submission:
+    cik: int
+    accession: str
+    form: str
+    accepted: datetime
+    report_end: date
+    document: str
+
+    @property
+    def amendment(self) -> bool:
+        return self.form.endswith("/A")
+
+
+@dataclass(frozen=True)
+class _Report:
+    meta: _Submission
+    facts: edgar.Filing | None
+
+    @cached_property
+    def starts(self) -> dict[str, date]:
+        if self.facts is None:
+            return {}
+        counts: dict[str, Counter[date]] = {}
+        for fact in self.facts.durations():
+            if fact.end == self.meta.report_end and fact.unit in {edgar.MONEY, edgar.PER_SHARE, edgar.SHARES}:
+                counts.setdefault(fact.kind, Counter())[fact.start] += 1
+        starts = {}
+        for kind, candidates in counts.items():
+            ranked = candidates.most_common(2)
+            if len(ranked) == 1 or ranked[0][1] > ranked[1][1]:
+                starts[kind] = ranked[0][0]
+        return starts
+
+    def values(self, tag: str, unit: str, start: date, end: date) -> set[Decimal]:
+        return self.facts.get(tag, unit, start, end) if self.facts else set()
+
+    def sources(self, tag: str, unit: str, start: date, end: date, locator: str = "") -> tuple[FactSource, ...]:
+        m = self.meta
+        return tuple(
+            FactSource(m.cik, m.accession, m.form, m.accepted, m.document, tag, unit, start, end, value, locator)
+            for value in sorted(v for v in self.values(tag, unit, start, end) if v.is_finite())
+        )
+
+
+@dataclass(frozen=True)
+class _Period:
+    report: _Report
+    start: date
+    kind: PeriodKind
+    quarter_start: date | None
+    ordinal: int | None
+    prior: "_Period | None" = None
+
+    @property
+    def end(self) -> date:
+        return self.report.meta.report_end
+
+
+type _Amendments = dict[tuple[int, date, str], list[_Report]]
+
+
+def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
+    # The most recent same-fiscal-start report is the only possible subtraction input.
+    preceding: dict[tuple[int, date, int], _Period] = {}
+    for report in reports:
+        form = report.meta.form
+        starts = report.starts
+        if form in {"10-KT", "10-QT"}:
+            # Transition periods may have irregular durations. Use the dominant observed exact start.
+            dominant = Counter(
+                key[2] for key in report.facts.facts if key[2] is not None and key[3] == report.meta.report_end
+            ) if report.facts else Counter()
+            ranked = dominant.most_common(2)
+            if ranked and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]):
+                yield _Period(report, ranked[0][0], "transition", None, None)
+            continue
+        duration = "FY" if form == "10-K" else next((k for k in ("9M", "6M", "Q") if k in starts), "")
+        if duration not in starts:
+            continue
+        start, ordinal = starts[duration], QUARTERS[duration]
+        prior = preceding.get((report.meta.cik, start, ordinal - 1))
+        quarter_start = start if ordinal == 1 else prior.end + ONE_DAY if prior else starts.get("Q")
+        if quarter_start is not None and not 80 <= (report.meta.report_end - quarter_start).days + 1 <= 100:
+            quarter_start = None
+        p = _Period(report, start, edgar.YTD_KIND[duration], quarter_start, ordinal, prior)
+        preceding[report.meta.cik, start, ordinal] = p
+        yield p
+
+
+@dataclass(frozen=True)
+class IssuerFacts:
+    """Selected observations and original source candidates for one configured issuer."""
+
+    ticker: str
+    since: date
+    _reports: tuple[_Report, ...]
+    _rules: dict[str, _Rule]
+    _reviewed: dict[str, dict[str, dict[str, str]]]
+    _ciks: tuple[int, ...]
+
+    def observations(self, *, view: View = "original", as_of: datetime | None = None) -> Iterator[Observation]:
+        """Yield each fiscal YTD/FY observation, then its distinct standalone quarter.
+
+        Q1 is emitted once. An as-of view applies matching amendment facts on a
+        concept-by-concept basis. Later comparative facts remain accessible via
+        comparatives() because the bulk data cannot establish why they changed.
+        """
+        reports = self._available(as_of)
+        if view not in ("original", "as_of"):
+            raise ValueError(f"unknown SEC view: {view}")
+        amendments: _Amendments = {}
+        originals: dict[tuple[date, str], _Report] = {}
+        for report in sorted(reports, key=lambda r: (r.meta.accepted, r.meta.accession)):
+            m = report.meta
+            if m.amendment:
+                if view == "as_of":
+                    amendments.setdefault((m.cik, m.report_end, m.form.removesuffix("/A")), []).append(report)
+            else:
+                key = (m.report_end, m.form)
+                existing = originals.get(key)
+                if existing is None or self._ciks.index(m.cik) > self._ciks.index(existing.meta.cik):
+                    originals[key] = report
+        for period in _periods(sorted(originals.values(), key=lambda report: report.meta.report_end)):
+            if period.end < self.since:
+                continue
+            for concept, rule in self._rules.items():
+                primary = self._select(period, concept, rule, "primary", amendments)
+                yield primary
+                if period.ordinal in (2, 3, 4) and period.quarter_start:
+                    direct = self._select(period, concept, rule, "quarter", amendments)
+                    yield self._quarter(period, rule, primary, direct, amendments)
+
+    def comparatives(self, *, as_of: datetime | None = None) -> Iterator[FactSource]:
+        """Yield tagged prior-period facts from later accessions, without assuming a restatement."""
+        yield from self._revision_facts(as_of, amendments=False)
+
+    def amendment_candidates(self, *, as_of: datetime | None = None) -> Iterator[FactSource]:
+        """Yield own-period amendment facts, including candidates held by scope or unit checks."""
+        yield from self._revision_facts(as_of, amendments=True)
+
+    def _revision_facts(self, as_of: datetime | None, *, amendments: bool) -> Iterator[FactSource]:
+        relevant = {tag for rule in self._rules.values() for tag in (*rule.tags, *rule.alternatives)}
+        for report in self._available(as_of):
+            if report.facts is None or (amendments and not report.meta.amendment):
+                continue
+            for tag, unit, start, end in sorted(k for k in report.facts.facts if k[2] is not None):
+                own_period = end == report.meta.report_end
+                if tag in relevant and self.since <= end <= report.meta.report_end and own_period == amendments:
+                    yield from report.sources(tag, unit, start, end)
+
+    def _available(self, as_of: datetime | None) -> tuple[_Report, ...]:
+        if as_of is None:
+            return self._reports
+        if as_of.utcoffset() is None:
+            raise ValueError("as_of must be a timezone-aware datetime")
+        return tuple(r for r in self._reports if r.meta.accepted <= as_of)
+
+    def _select(
+        self, period: _Period, concept: str, rule: _Rule, presentation: Presentation,
+        amendments: _Amendments, *, cutoff: datetime | None = None,
+    ) -> Observation:
+        m = period.report.meta
+        start = period.start if presentation == "primary" else period.quarter_start
+        kind = period.kind if presentation == "primary" else "quarter"
+        latest = amendments.get((m.cik, m.report_end, m.form), ())
+        reports = [period.report, *(r for r in latest if r.meta.accepted > m.accepted)]
+        current = None
+        for report in reversed(reports):
+            if cutoff is not None and report.meta.accepted > cutoff:
+                continue
+            item = self._inspect(report, concept, rule, start, period.end, presentation)
+            if item is None:
+                continue
+            if report is period.report or item.status == "filed" or item.conflict:
+                current = item
+                break
+        selected = current or (
+            _Selection("held", rule.reason) if rule.reason else _Selection("missing", "No exact-period fact was filed.")
+        )
+        value = selected.sources[0].value if selected.status == "filed" else None
+        amount = Amount(value, EvidenceKind.DISCLOSED if selected.status == "filed" else None,
+                        tuple(source.reference for source in selected.sources), selected.explanation)
+        return Observation(self.ticker, concept, start, period.end, kind, rule.unit, rule.basis, rule.scope,
+                           m.accession, amount, selected.sources, selected.status)
+
+    def _inspect(
+        self, report: _Report, concept: str, rule: _Rule, start: date, end: date, presentation: Presentation,
+    ) -> _Selection | None:
+        reviews = self._reviewed.get(report.meta.accession, {}).get(concept, {})
+        locator = reviews.get(presentation, rule.locator)
+        available = tuple(s for tag in rule.tags for s in report.sources(tag, rule.unit, start, end, locator))
+        reviewed_tag = reviews.get("alternate_tag")
+        if not available and presentation in reviews and reviewed_tag in rule.alternatives:
+            available = report.sources(reviewed_tag, rule.unit, start, end, locator)
+        alternatives = tuple(s for tag in rule.alternatives for s in report.sources(tag, rule.unit, start, end))
+        if not available:
+            if alternatives:
+                return _Selection("held", rule.reason or "Alternate tag requires a qualified source rule.", alternatives)
+            if report.facts:
+                wrong_unit = tuple(
+                    source for tag, unit, s, e in report.facts.facts
+                    if tag in rule.tags and unit != rule.unit and (s, e) == (start, end)
+                    for source in report.sources(tag, unit, start, end)
+                )
+                if wrong_unit:
+                    return _Selection("held", f"Expected unit {rule.unit}.", wrong_unit)
+            return None
+        if rule.reason:
+            return _Selection("held", rule.reason, available + alternatives)
+        if len({s.value for s in available}) > 1:
+            return _Selection("held", "Conflicting values within this accession and exact period.", available, True)
+        if rule.verify and presentation not in reviews:
+            return _Selection(
+                "held", "The statement or expense scope has not been verified for this accession and period.", available,
+            )
+        return _Selection("filed", sources=available[:1])
+
+    def _quarter(
+        self, period: _Period, rule: _Rule, primary: Observation, direct: Observation, amendments: _Amendments,
+    ) -> Observation:
+        if direct.status != "missing" or not rule.additive:
+            return direct
+        if primary.status == "held":
+            return _held(direct, primary.amount.explanation, primary.sources)
+        if primary.status != "filed":
+            return direct
+        if rule.derivation_hold:
+            return _held(direct, rule.derivation_hold, primary.sources)
+        if not period.prior or period.prior.end + ONE_DAY != period.quarter_start:
+            return direct
+        current = primary.sources[0]
+        prior = self._select(period.prior, direct.concept, rule, "primary", amendments, cutoff=current.accepted)
+        if prior.status != "filed":
+            return _held(direct, "Preceding cumulative fact is unavailable or its scope is unverified.", (
+                primary.sources + prior.sources
+            ))
+        previous = prior.sources[0]
+        sources = (current, previous)
+        if (current.tag, current.cik, current.unit, current.start) != (
+            previous.tag, previous.cik, previous.unit, previous.start,
+        ):
+            return _held(direct, "Cumulative inputs have different tags, fiscal starts, source CIKs or units.", sources)
+        if previous.accepted >= current.accepted:
+            return _held(direct, "Preceding cumulative fact was not available before the current filing.", sources)
+        value = _difference(current.value, previous.value)
+        if value < 0 and direct.concept != "net_business_acquisition_payments":
+            return _held(direct, "Negative cumulative difference requires review of the filing scope or revision.",
+                         sources)
+        return replace(direct, status="derived", sources=sources, amount=Amount(
+            value, EvidenceKind.DERIVED, tuple(s.reference for s in sources),
+            f"{current.accession} cumulative through {current.end} less {previous.accession} "
+            f"cumulative through {previous.end}.",
+        ))
+
+
+def _held(observation: Observation, reason: str, sources: tuple[FactSource, ...]) -> Observation:
+    return replace(observation, status="held", sources=sources, amount=Amount(
+        None, None, tuple(s.reference for s in sources), reason,
+    ))
+
+
+def _difference(current: Decimal, previous: Decimal) -> Decimal:
+    exponent = min(current.as_tuple().exponent, previous.as_tuple().exponent)
+    precision = max(current.adjusted(), previous.adjusted()) - exponent + 2
+    return Context(prec=precision, Emax=MAX_EMAX, Emin=MIN_EMIN).subtract(current, previous)
+
+
+def _json_member(archive: ZipFile, member: str) -> dict:
+    with archive.open(member) as stream:
+        return json.load(stream, parse_float=Decimal)
+
+
+def _submission_rows(columns: dict, cik: int) -> Iterator[_Submission]:
+    fields = ("accessionNumber", "form", "reportDate", "acceptanceDateTime", "primaryDocument")
+    for accession, form, end, accepted, document in zip(*(columns[k] for k in fields), strict=True):
+        if edgar.report_form(form) and end:
+            instant = datetime.fromisoformat(accepted)
+            if instant.utcoffset() is None:
+                raise ValueError(f"{accession}: submissions acceptance timestamp must have an offset")
+            yield _Submission(cik, accession, form, instant, date.fromisoformat(end), document)
+
+
+def _read_reports(
+    company: UsCompany, facts_zip: ZipFile, submissions_zip: ZipFile, since: date,
+) -> Iterator[_Report]:
+    historical_floor = since - timedelta(days=380)
+    for cik in (*company.predecessor_ciks, company.cik):
+        name = f"CIK{cik:010d}.json"
+        directory = _json_member(submissions_zip, name)["filings"]
+        submissions = {r.accession: r for r in _submission_rows(directory["recent"], cik)}
+        for entry in directory["files"]:
+            if date.fromisoformat(entry["filingTo"]) >= historical_floor:
+                for report in _submission_rows(_json_member(submissions_zip, entry["name"]), cik):
+                    submissions.setdefault(report.accession, report)
+        source = _json_member(facts_zip, name)
+        if int(source["cik"]) != cik:
+            raise ValueError(f"{name}: unexpected Company Facts CIK")
+        submissions = {a: r for a, r in submissions.items() if r.report_end >= historical_floor}
+        for body in source["facts"].get("us-gaap", {}).values():
+            for unit, entries in body["units"].items():
+                body["units"][unit] = [
+                    entry for entry in entries
+                    if (meta := submissions.get(entry.get("accn"))) and entry.get("form") == meta.form
+                ]
+        for accession, facts in edgar.filings_of(cik, source).items():
+            yield _Report(submissions[accession], facts)
+
+
+def load_sec_archive(
+    archive_dir: Path, *, tickers: Iterable[str] | None = None,
+    companies: Iterable[UsCompany] | None = None, tags_file: Path = TAGS_FILE,
+) -> Iterator[IssuerFacts]:
+    """Read only the requested SEC members. Defaults to the existing US roster and approved mapping."""
+    config = yaml.safe_load(tags_file.read_text())
+    roster = {company.ticker: company for company in (load_us_config().companies if companies is None else companies)}
+    requested = tuple(dict.fromkeys(tickers)) if tickers is not None else tuple(roster)
+    missing = set(requested) - roster.keys()
+    if missing:
+        raise ValueError(f"unknown configured US tickers: {', '.join(sorted(missing))}")
+    with ZipFile(archive_dir / "companyfacts.zip") as facts_zip, ZipFile(archive_dir / "submissions.zip") as submissions_zip:
+        for ticker in requested:
+            overrides = config.get("issuers", {}).get(ticker, {})
+            rules = {}
+            for concept, raw in config["concepts"].items():
+                values = raw | overrides.get(concept, {})
+                values["tags"] = tuple(values["tags"])
+                values["alternatives"] = tuple(values.get("alternatives", ()))
+                rules[concept] = _Rule(**values)
+            yield IssuerFacts(
+                ticker, config["from"], tuple(_read_reports(roster[ticker], facts_zip, submissions_zip, config["from"])),
+                rules, config.get("reviewed", {}).get(ticker, {}),
+                (*roster[ticker].predecessor_ciks, roster[ticker].cik),
+            )
