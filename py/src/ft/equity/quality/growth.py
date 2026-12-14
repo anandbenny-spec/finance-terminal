@@ -8,7 +8,7 @@ from enum import StrEnum
 from itertools import pairwise
 from statistics import median, stdev
 
-from ft.equity.metrics import Break
+from ft.equity.metrics import Break, month_end
 
 _ARITHMETIC = Context(prec=34, rounding=ROUND_HALF_EVEN)
 _WEEK_BASED_DAYS = (364, 371)
@@ -111,7 +111,9 @@ def _observation_holds(year: int, rows: list[AnnualObservation]) -> tuple[Hold, 
         reasons.append(HeldReason.MISSING_VALUE)
     elif not row.value.is_finite():
         reasons.append(HeldReason.NON_FINITE_VALUE)
-    if row.days not in _WEEK_BASED_DAYS + _CALENDAR_DAYS:
+    if row.days not in _WEEK_BASED_DAYS and not (
+        row.days in _CALENDAR_DAYS and row.start.day == 1 and row.end == month_end(row.start, 11)
+    ):
         reasons.append(HeldReason.NON_ANNUAL_PERIOD)
     if not row.currency.strip():
         reasons.append(HeldReason.MISSING_CURRENCY)
@@ -129,9 +131,9 @@ def _pair_holds(
         (prior.days in _WEEK_BASED_DAYS) != (current.days in _WEEK_BASED_DAYS)
     ):
         holds.append(Hold(HeldReason.UNALIGNED_PERIODS, years))
-    if prior.currency != current.currency:
+    if prior.currency.strip() and current.currency.strip() and prior.currency != current.currency:
         holds.append(Hold(HeldReason.MIXED_CURRENCY, years))
-    if prior.basis != current.basis:
+    if prior.basis.strip() and current.basis.strip() and prior.basis != current.basis:
         holds.append(Hold(HeldReason.MIXED_BASIS, years))
     # Match the existing CAGR break boundary, including breaks inside the base fiscal year.
     inside = tuple(event for event in breaks if prior.start < event.effective <= current.end)
@@ -145,19 +147,24 @@ def _annual_growth(
 ) -> AnnualGrowth:
     observations = tuple(row for year in years for row in rows[year])
     holds = tuple(hold for year in years for hold in _observation_holds(year, rows[year]))
-    if not holds:
-        prior, current = observations
-        holds = _pair_holds(prior, current, breaks)
-    if holds:
+    if any(len(rows[year]) != 1 for year in years):
         unavailable = Estimate(None, years, observations, holds)
         return AnnualGrowth(unavailable, unavailable)
 
-    before, after = (row.value for row in observations)
+    prior, current = observations
+    holds += _pair_holds(prior, current, breaks)
+    rate_holds = holds + tuple(
+        Hold(HeldReason.LOSS_YEAR, (row.year,)) for row in observations
+        if row.value is not None and row.value.is_finite() and row.value < 0
+    )
+    if prior.value is not None and prior.value.is_zero():
+        rate_holds += (Hold(HeldReason.ZERO_PRIOR_VALUE, (prior.year,)),)
+    if holds:
+        return AnnualGrowth(Estimate(None, years, observations, rate_holds), Estimate(None, years, observations, holds))
+
+    before, after = prior.value, current.value
     assert before is not None and after is not None
     change = Estimate(after - before, years, observations)
-    rate_holds = tuple(Hold(HeldReason.LOSS_YEAR, (row.year,)) for row in observations if row.value is not None and row.value < 0)
-    if before == 0:
-        rate_holds += (Hold(HeldReason.ZERO_PRIOR_VALUE, (years[0],)),)
     rate = None if rate_holds else after / before - 1
     return AnnualGrowth(Estimate(rate, years, observations, rate_holds), change)
 
@@ -176,6 +183,11 @@ def calculate_growth(
     every interval to be eligible. All fiscal-year levels validate the CAGR
     window and the first and last levels supply its formula. A valid zero
     ending level gives a -100% YoY and holds the CAGR.
+
+    Calendar fiscal years must span twelve complete months. Consecutive full
+    calendar years must meet at the same fiscal boundary. Two contiguous 52-
+    or 53-week observations use their filed dates. A switch between calendar
+    and weekly durations holds the interval.
 
     Absolute change is the signed movement in the original units, including
     comparable loss and zero-base pairs. MAD is the unscaled median absolute

@@ -133,13 +133,11 @@ def test_shortened_and_noncontiguous_periods_are_held():
     shortened = replace(current, start=current.start + timedelta(days=10))
     shifted = replace(current, start=current.start + timedelta(days=1), end=current.end + timedelta(days=1))
 
-    for row, expected in [
-        (shortened, Hold(HeldReason.NON_ANNUAL_PERIOD, (2020,))),
-        (shifted, Hold(HeldReason.UNALIGNED_PERIODS, (2019, 2020))),
-    ]:
+    expected = (Hold(HeldReason.NON_ANNUAL_PERIOD, (2020,)), Hold(HeldReason.UNALIGNED_PERIODS, (2019, 2020)))
+    for row in (shortened, shifted):
         result = calculate_growth([prior, row], end_year=2020, intervals=1)
-        assert result.latest.growth.holds == (expected,)
-        assert result.cagr.holds == (expected,)
+        assert result.latest.growth.holds == expected
+        assert result.cagr.holds == expected
 
 
 def test_mixed_currency_and_basis_are_rejected():
@@ -180,3 +178,55 @@ def test_non_finite_data_and_missing_comparability_metadata_are_held():
         Hold(HeldReason.MISSING_CURRENCY, (2020,)),
         Hold(HeldReason.MISSING_BASIS, (2020,)),
     )
+
+
+@pytest.mark.parametrize(("year", "end", "days"), [
+    (2020, date(2020, 3, 30), 365),  # leap day included, final day missing
+    (2021, date(2021, 4, 1), 366),   # ordinary year extended by one day
+])
+def test_calendar_year_requires_complete_fiscal_boundaries(year, end, days):
+    rows = series(100, 110, 121)
+    prior, current = (row for row in rows if year - 1 <= row.year <= year)
+    current = replace(current, end=end)
+    assert current.days == days
+    result = calculate_growth((prior, current), end_year=year, intervals=1)
+    for estimate in (result.latest.growth, result.latest.absolute_change, result.cagr,
+                     result.mean, result.median, result.sample_stdev, result.mad):
+        assert estimate.value is None
+        assert estimate.holds == (Hold(HeldReason.NON_ANNUAL_PERIOD, (year,)),)
+        assert estimate.observations == (prior, current)
+
+
+def test_aligned_march_year_spanning_leap_day_is_eligible():
+    rows = series(100, 110, 121)
+    assert [row.days for row in rows] == [365, 366, 365]
+    result = calculate_growth(rows, end_year=2021, intervals=2)
+    assert [item.growth.value for item in result.annual] == [Decimal("0.1")] * 2
+    assert result.cagr.value == Decimal("0.1")
+
+
+@pytest.mark.parametrize(("start", "end"), [
+    (date(2019, 3, 1), date(2020, 2, 29)),  # overlap after changing year-end
+    (date(2019, 5, 1), date(2020, 4, 30)),  # gap after changing year-end
+    (date(2019, 4, 1), date(2020, 3, 29)),  # contiguous calendar-to-weekly transition
+])
+def test_fiscal_boundary_drift_holds_pair(start, end):
+    prior, current = series(100, 110)
+    current = replace(current, start=start, end=end)
+    result = calculate_growth((prior, current), end_year=2020, intervals=1)
+    assert result.latest.growth.holds == (Hold(HeldReason.UNALIGNED_PERIODS, (2019, 2020)),)
+    assert result.latest.absolute_change.value is result.cagr.value is None
+
+
+def test_missing_value_preserves_currency_and_dated_merger_evidence():
+    prior, current = series(100, None)
+    event = Break("merger", date(2019, 4, 1), "merger-filing")
+    result = calculate_growth((prior, replace(current, currency="USD")), end_year=2020, intervals=1, breaks=[event])
+    expected = (
+        Hold(HeldReason.MISSING_VALUE, (2020,)),
+        Hold(HeldReason.MIXED_CURRENCY, (2019, 2020)),
+        Hold(HeldReason.STRUCTURAL_BREAK, (2019, 2020), (event,)),
+    )
+    for estimate in (result.latest.growth, result.latest.absolute_change, result.cagr, result.mean):
+        assert estimate.value is None
+        assert estimate.holds == expected
