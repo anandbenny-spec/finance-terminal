@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
+from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal, localcontext
 from functools import cached_property
 from pathlib import Path
 from typing import Literal
@@ -31,6 +31,17 @@ PeriodKind = Literal["quarter", "half_year", "nine_months", "year", "transition"
 View = Literal["original", "as_of"]
 Status = Literal["filed", "derived", "held", "missing"]
 Presentation = Literal["primary", "quarter"]
+SHARE_CHECKS = {
+    "basic_weighted_average_shares": (
+        "EarningsPerShareBasic", "NetIncomeLossAvailableToCommonStockholdersBasic",
+    ),
+    "diluted_weighted_average_shares": (
+        "EarningsPerShareDiluted", "NetIncomeLossAvailableToCommonStockholdersDiluted",
+    ),
+}
+# Pilot roster is large-cap. Small counts need a positive exact-period tie,
+# even when the archive labels them as shares.
+SMALL_DENOMINATOR = Decimal(1_000_000)
 
 
 @dataclass(frozen=True)
@@ -76,7 +87,16 @@ class _Selection:
     status: Status
     explanation: str = ""
     sources: tuple[FactSource, ...] = ()
-    conflict: bool = False
+
+
+@dataclass(frozen=True)
+class _Review:
+    start: date
+    end: date
+    locator: str
+    tag: str | None = None
+    prior_accession: str | None = None
+    prior_end: date | None = None
 
 
 @dataclass(frozen=True)
@@ -90,7 +110,6 @@ class _Rule:
     reason: str = ""
     derivation_hold: str = ""
     alternatives: tuple[str, ...] = ()
-    locator: str = ""
 
 
 @dataclass(frozen=True)
@@ -136,6 +155,13 @@ class _Report:
             FactSource(m.cik, m.accession, m.form, m.accepted, m.document, tag, unit, start, end, value, locator)
             for value in sorted(v for v in self.values(tag, unit, start, end) if v.is_finite())
         )
+
+    def other_unit_sources(self, tags: tuple[str, ...], unit: str, start: date, end: date) -> tuple[FactSource, ...]:
+        return tuple(
+            source for tag, reported_unit, s, e in self.facts.facts
+            if tag in tags and reported_unit != unit and (s, e) == (start, end)
+            for source in self.sources(tag, reported_unit, start, end)
+        ) if self.facts else ()
 
 
 @dataclass(frozen=True)
@@ -191,8 +217,18 @@ class IssuerFacts:
     since: date
     _reports: tuple[_Report, ...]
     _rules: dict[str, _Rule]
-    _reviewed: dict[str, dict[str, dict[str, str]]]
+    _reviewed: dict[str, dict[str, dict[str, _Review]]]
     _ciks: tuple[int, ...]
+
+    @cached_property
+    def _by_accession(self) -> dict[str, _Report]:
+        return {report.meta.accession: report for report in self._reports}
+
+    def _review(
+        self, accession: str, concept: str, presentation: Presentation, start: date, end: date,
+    ) -> _Review | None:
+        review = self._reviewed.get(accession, {}).get(concept, {}).get(presentation)
+        return review if review and (review.start, review.end) == (start, end) else None
 
     def observations(self, *, view: View = "original", as_of: datetime | None = None) -> Iterator[Observation]:
         """Yield each fiscal YTD/FY observation, then its distinct standalone quarter.
@@ -265,9 +301,7 @@ class IssuerFacts:
             if cutoff is not None and report.meta.accepted > cutoff:
                 continue
             item = self._inspect(report, concept, rule, start, period.end, presentation)
-            if item is None:
-                continue
-            if report is period.report or item.status == "filed" or item.conflict:
+            if item is not None:
                 current = item
                 break
         selected = current or (
@@ -282,33 +316,34 @@ class IssuerFacts:
     def _inspect(
         self, report: _Report, concept: str, rule: _Rule, start: date, end: date, presentation: Presentation,
     ) -> _Selection | None:
-        reviews = self._reviewed.get(report.meta.accession, {}).get(concept, {})
-        locator = reviews.get(presentation, rule.locator)
-        available = tuple(s for tag in rule.tags for s in report.sources(tag, rule.unit, start, end, locator))
-        reviewed_tag = reviews.get("alternate_tag")
-        if not available and presentation in reviews and reviewed_tag in rule.alternatives:
-            available = report.sources(reviewed_tag, rule.unit, start, end, locator)
-        alternatives = tuple(s for tag in rule.alternatives for s in report.sources(tag, rule.unit, start, end))
+        review = self._review(report.meta.accession, concept, presentation, start, end)
+        tags = (review.tag,) if review and review.tag else rule.tags
+        available = tuple(
+            s for tag in tags for s in report.sources(tag, rule.unit, start, end, review.locator if review else "")
+        )
+        relevant = (*rule.tags, *rule.alternatives)
         if not available:
+            alternatives = tuple(
+                s for tag in relevant if tag not in tags for s in report.sources(tag, rule.unit, start, end)
+            )
             if alternatives:
                 return _Selection("held", rule.reason or "Alternate tag requires a qualified source rule.", alternatives)
-            if report.facts:
-                wrong_unit = tuple(
-                    source for tag, unit, s, e in report.facts.facts
-                    if tag in rule.tags and unit != rule.unit and (s, e) == (start, end)
-                    for source in report.sources(tag, unit, start, end)
-                )
-                if wrong_unit:
-                    return _Selection("held", f"Expected unit {rule.unit}.", wrong_unit)
+            wrong_unit = report.other_unit_sources(relevant, rule.unit, start, end)
+            if wrong_unit:
+                return _Selection("held", f"Expected unit {rule.unit}.", wrong_unit)
             return None
         if rule.reason:
-            return _Selection("held", rule.reason, available + alternatives)
+            return _Selection("held", rule.reason, available)
         if len({s.value for s in available}) > 1:
-            return _Selection("held", "Conflicting values within this accession and exact period.", available, True)
-        if rule.verify and presentation not in reviews:
+            return _Selection("held", "Conflicting values within this accession and exact period.", available)
+        if rule.verify and review is None:
             return _Selection(
                 "held", "The statement or expense scope has not been verified for this accession and period.", available,
             )
+        if concept in SHARE_CHECKS:
+            held = _check_shares(report, concept, available[0])
+            if held:
+                return held
         return _Selection("filed", sources=available[:1])
 
     def _quarter(
@@ -338,6 +373,15 @@ class IssuerFacts:
             return _held(direct, "Cumulative inputs have different tags, fiscal starts, source CIKs or units.", sources)
         if previous.accepted >= current.accepted:
             return _held(direct, "Preceding cumulative fact was not available before the current filing.", sources)
+        current_report = self._by_accession[current.accession]
+        comparisons = current_report.sources(previous.tag, previous.unit, previous.start, previous.end)
+        other_units = current_report.other_unit_sources((previous.tag,), previous.unit, previous.start, previous.end)
+        if other_units or any(comparison.value != previous.value for comparison in comparisons):
+            return _held(direct, "Current filing has a conflicting preceding-period fact.", sources + comparisons
+                         + other_units)
+        review = self._review(current.accession, direct.concept, "primary", current.start, current.end)
+        if review is None or (review.prior_accession, review.prior_end) != (previous.accession, previous.end):
+            return _held(direct, "The cumulative source pair has no exact-period comparability review.", sources)
         value = _difference(current.value, previous.value)
         if value < 0 and direct.concept != "net_business_acquisition_payments":
             return _held(direct, "Negative cumulative difference requires review of the filing scope or revision.",
@@ -347,6 +391,35 @@ class IssuerFacts:
             f"{current.accession} cumulative through {current.end} less {previous.accession} "
             f"cumulative through {previous.end}.",
         ))
+
+
+def _check_shares(report: _Report, concept: str, shares: FactSource) -> _Selection | None:
+    eps_tag, numerator_tag = SHARE_CHECKS[concept]
+    start, end = shares.start, shares.end
+    eps = report.sources(eps_tag, edgar.PER_SHARE, start, end)
+    numerator = report.sources(numerator_tag, edgar.MONEY, start, end)
+    earnings = numerator or report.sources("NetIncomeLoss", edgar.MONEY, start, end)
+    sources = (shares, *earnings, *eps)
+    if shares.value <= 0:
+        return _Selection("held", "A weighted-average EPS denominator must be positive.", sources)
+    if len(earnings) == len(eps) == 1 and eps[0].value.copy_abs() > Decimal("0.005"):
+        with localcontext(Context(prec=50)):
+            reported = earnings[0].value
+            implied = eps[0].value * shares.value
+            gap = abs(reported - implied)
+            rounding = Decimal("0.005") * shares.value
+            ties = gap <= rounding + Decimal("0.05") * abs(reported)
+            # Consolidated net income can differ from earnings available to
+            # shareholders. Use it to flag scale discrepancies, with wider tolerance.
+            inconsistent = (not ties) if numerator else gap > rounding + Decimal("0.9") * abs(reported)
+        if inconsistent:
+            return _Selection("held", "Reported shares do not reconcile in scale with same-period earnings and EPS.",
+                              sources)
+        if ties:
+            return None
+    if shares.value < SMALL_DENOMINATOR:
+        return _Selection("held", "Small share count lacks exact-period evidence of the reported share scale.", sources)
+    return None
 
 
 def _held(observation: Observation, reason: str, sources: tuple[FactSource, ...]) -> Observation:
@@ -422,8 +495,15 @@ def load_sec_archive(
                 values["tags"] = tuple(values["tags"])
                 values["alternatives"] = tuple(values.get("alternatives", ()))
                 rules[concept] = _Rule(**values)
+            reviewed = {
+                accession: {
+                    concept: {presentation: _Review(**details) for presentation, details in presentations.items()}
+                    for concept, presentations in concepts.items()
+                }
+                for accession, concepts in config.get("reviewed", {}).get(ticker, {}).items()
+            }
             yield IssuerFacts(
                 ticker, config["from"], tuple(_read_reports(roster[ticker], facts_zip, submissions_zip, config["from"])),
-                rules, config.get("reviewed", {}).get(ticker, {}),
+                rules, reviewed,
                 (*roster[ticker].predecessor_ciks, roster[ticker].cik),
             )

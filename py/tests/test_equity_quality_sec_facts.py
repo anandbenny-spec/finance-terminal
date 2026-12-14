@@ -7,9 +7,10 @@ from decimal import Decimal, localcontext
 from zipfile import ZipFile
 
 import pytest
+import yaml
 
 from ft.equity.quality.model import EvidenceKind
-from ft.equity.quality.sources.sec_facts import load_sec_archive
+from ft.equity.quality.sources.sec_facts import TAGS_FILE, load_sec_archive
 from ft.equity.us_universe import UsCompany
 
 BUYBACK = "PaymentsForRepurchaseOfCommonStock"
@@ -24,6 +25,9 @@ RD_EX = "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"
 ACQ = "PaymentsToAcquireBusinessesNetOfCashAcquired"
 ACQ_TWO = "PaymentsToAcquireBusinessTwoNetOfCashAcquired"
 BEGIN = "2025-01-01"
+REPURCHASES = "common_share_repurchases"
+ACQUISITIONS = "net_business_acquisition_payments"
+R_AND_D = "research_and_development"
 
 
 def sub(accession, form, end, accepted):
@@ -35,7 +39,7 @@ def one_report(accession="report", start=BEGIN, end="2025-12-31", form="10-K"):
     return sub(accession, form, end, "2026-02-01T14:00:00Z"), start
 
 
-def make_inputs(folder, ticker, entries, *, old=()):
+def make_inputs(folder, ticker, entries, *, old=(), reviews=()):
     """Each entry has submission metadata, its primary start, and (tag, unit, start, end, value) facts."""
     company = UsCompany(ticker, ticker, ticker, 101, "NYSE", 12, 1, "test", "operating",
                         predecessor_ciks=(100,) if old else ())
@@ -68,7 +72,20 @@ def make_inputs(folder, ticker, entries, *, old=()):
             facts.writestr(name, json.dumps({"cik": cik, "facts": {
                 "us-gaap": {tag: {"units": values} for tag, values in table.items()}
             }}))
-    return next(load_sec_archive(folder, tickers=[ticker], companies=[company]))
+    tags_file = TAGS_FILE
+    if reviews:
+        config = yaml.safe_load(TAGS_FILE.read_text())
+        periods = {r["accessionNumber"]: (start, r["reportDate"]) for r, start, _ in entries}
+        reviewed = config["reviewed"].setdefault(ticker, {})
+        for accession, concept, prior in reviews:
+            start, end = periods[accession]
+            review = {"start": date.fromisoformat(start), "end": date.fromisoformat(end), "locator": "Synthetic review"}
+            if prior:
+                review.update(prior_accession=prior, prior_end=date.fromisoformat(periods[prior][1]))
+            reviewed.setdefault(accession, {})[concept] = {"primary": review}
+        tags_file = folder / "test_tags.yaml"
+        tags_file.write_text(yaml.safe_dump(config))
+    return next(load_sec_archive(folder, tickers=[ticker], companies=[company], tags_file=tags_file))
 
 
 def filing(accession, form, end, accepted, facts, *, start=BEGIN, other=()):
@@ -102,6 +119,9 @@ def test_quarters_use_exact_direct_facts_or_adjacent_ytd_once(tmp_path):
                start=start),
         filing("annual", "10-K", year, "2025-11-01T18:00:00Z",
                [(BUYBACK, "USD", 68), (BASIC, "shares", 88)], start=start),
+    ], reviews=[
+        ("first", REPURCHASES, None), ("second", REPURCHASES, "first"),
+        ("third", REPURCHASES, "second"), ("annual", REPURCHASES, "third"),
     ])
     rows = [row for row in data.observations() if row.concept == "common_share_repurchases"]
     assert [(row.period_kind, row.amount.value) for row in rows] == [
@@ -131,7 +151,10 @@ def test_amendments_are_per_concept_and_cut_off_at_acceptance(tmp_path):
         filing("comparison", "10-Q", "2026-03-31", "2026-05-02T12:00:00Z", [], start="2026-01-01",
                other=[(BUYBACK, "USD", BEGIN, "2025-03-31", 25)]),
     ]
-    data = make_inputs(tmp_path, "DIS", entries)
+    data = make_inputs(tmp_path, "DIS", entries, reviews=[
+        ("first", REPURCHASES, None), ("revised", REPURCHASES, None),
+        ("half", REPURCHASES, "revised"), ("too-late", REPURCHASES, None),
+    ])
     q1 = "2025-03-31"
     before = datetime(2025, 5, 1, 20, tzinfo=UTC)
     assert pick(data, "common_share_repurchases", q1, "quarter", view="as_of", as_of=before).amount.value == 20
@@ -150,20 +173,20 @@ def test_amendments_are_per_concept_and_cut_off_at_acceptance(tmp_path):
 def test_predecessor_accession_is_kept_but_successor_wins_overlap(tmp_path):
     start = "2019-01-01"
     data = make_inputs(tmp_path, "DIS", [
-        filing("current", "10-Q", "2019-06-30", "2019-08-10T14:00:00Z", [(BUYBACK, "USD", 30)], start=start),
+        filing("current", "10-Q", "2019-06-30", "2019-08-10T14:00:00Z", [(ISSUANCE, "USD", 30)], start=start),
         filing("late-same-cik", "10-Q", "2019-06-30", "2019-08-11T14:00:00Z",
-               [(BUYBACK, "USD", 35)], start=start),
+               [(ISSUANCE, "USD", 35)], start=start),
     ], old=[
-        filing("old", "10-Q", "2019-03-31", "2019-05-01T14:00:00Z", [(BUYBACK, "USD", 10)], start=start),
-        filing("overlap", "10-Q", "2019-06-30", "2019-08-01T14:00:00Z", [(BUYBACK, "USD", 32)], start=start),
+        filing("old", "10-Q", "2019-03-31", "2019-05-01T14:00:00Z", [(ISSUANCE, "USD", 10)], start=start),
+        filing("overlap", "10-Q", "2019-06-30", "2019-08-01T14:00:00Z", [(ISSUANCE, "USD", 32)], start=start),
     ])
-    first = pick(data, "common_share_repurchases", "2019-03-31", "quarter")
-    half = pick(data, "common_share_repurchases", "2019-06-30", "half_year")
+    first = pick(data, "common_stock_issuance_proceeds", "2019-03-31", "quarter")
+    half = pick(data, "common_stock_issuance_proceeds", "2019-06-30", "half_year")
     assert (first.amount.value, first.sources[0].cik) == (10, 100)
     assert (half.amount.value, half.sources[0].cik) == (30, 101)
     assert not any(
         row.period_kind == "quarter" and row.end == date(2019, 6, 30) and row.amount.value is not None
-        for row in data.observations() if row.concept == "common_share_repurchases"
+        for row in data.observations() if row.concept == "common_stock_issuance_proceeds"
     )
 
 
@@ -173,11 +196,11 @@ def test_duplicate_conflict_wrong_unit_and_reported_zero(tmp_path):
     data = make_inputs(tmp_path, "HD", [(report, start, [
         (BUYBACK, "USD", start, e, 0), (BUYBACK, "USD", start, e, 0),
         (ISSUANCE, "EUR", start, e, 25), (RD, "USD", start, e, 15), (RD, "USD", start, e, 16),
-        (BASIC, "USD", start, e, 5000), (BASIC, "shares", start, e, 5),
-    ])])
+        (BASIC, "USD", start, e, 5000), (BASIC, "shares", start, e, 5_000_000),
+    ])], reviews=[("report", REPURCHASES, None)])
     buy = annual(data, "common_share_repurchases")
     assert (buy.amount.value, len(buy.sources), buy.status) == (0, 1, "filed")
-    assert annual(data, "basic_weighted_average_shares").amount.value == 5
+    assert annual(data, "basic_weighted_average_shares").amount.value == 5_000_000
     issued = annual(data, "common_stock_issuance_proceeds")
     assert issued.status == "held" and issued.sources[0].unit == "EUR"
     assert "Expected unit USD" in issued.amount.explanation
@@ -187,7 +210,7 @@ def test_duplicate_conflict_wrong_unit_and_reported_zero(tmp_path):
 
 
 @pytest.mark.parametrize(("ticker", "tag", "eligible", "status"), [
-    ("SHW", "PaymentsForRepurchaseOfEquity", BUYBACK, "filed"),
+    ("SHW", "PaymentsForRepurchaseOfEquity", BUYBACK, "held"),
     ("CVX", BUYBACK, BUYBACK, "held"),
     ("CAT", EQUITY, ISSUANCE, "held"),
     ("WMT", EQUITY, ISSUANCE, "held"),
@@ -243,7 +266,7 @@ def test_acquisition_gross_and_groq_lines_do_not_inflate_net_payments(tmp_path):
 
 
 def test_negative_reported_net_acquisition_value_keeps_its_sign(tmp_path):
-    report, start = one_report()
+    report, start = one_report("0000093410-26-000078")
     data = make_inputs(tmp_path, "CVX", [(report, start, [(ACQ, "USD", start, report["reportDate"], -160)])])
     assert annual(data, "net_business_acquisition_payments").amount.value == -160
 
@@ -300,7 +323,7 @@ def test_negative_financing_ytd_differences_are_held(tmp_path, ticker, tag, conc
     data = make_inputs(tmp_path, ticker, [
         filing("q1", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z", [(tag, "USD", 349)]),
         filing("q2", "10-Q", "2025-06-30", "2025-08-01T14:00:00Z", [(tag, "USD", 347)]),
-    ])
+    ], reviews=[("q1", concept, None), ("q2", concept, "q1")])
     quarter = pick(data, concept, "2025-06-30", "quarter")
     assert (quarter.status, quarter.amount.value) == ("held", None)
     assert [s.accession for s in quarter.sources] == ["q2", "q1"]
@@ -325,7 +348,150 @@ def test_derived_money_is_exact_under_caller_decimal_precision(tmp_path):
     data = make_inputs(tmp_path, "AAPL", [
         filing("q1", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z", [(BUYBACK, "USD", 10000000001)]),
         filing("q2", "10-Q", "2025-06-30", "2025-08-01T14:00:00Z", [(BUYBACK, "USD", 10000000003)]),
-    ])
+    ], reviews=[("q1", REPURCHASES, None), ("q2", REPURCHASES, "q1")])
     with localcontext() as config:
         config.prec = 1
         assert pick(data, "common_share_repurchases", "2025-06-30", "quarter").amount.value == Decimal(2)
+
+@pytest.mark.parametrize(("ticker", "accession", "concept", "tag", "form", "start", "end", "kind", "status"), [
+    ("CSCO", "0000858877-24-000003", ACQUISITIONS, ACQ, "10-Q", "2023-07-30", "2024-01-27", "half_year", "filed"),
+    ("CSCO", "0000858877-25-000007", ACQUISITIONS, ACQ, "10-Q", "2024-07-28", "2025-01-25", "half_year", "held"),
+    ("CSCO", "0000858877-26-000132", ACQUISITIONS, ACQ, "10-K", "2025-07-27", "2026-07-25", "year", "held"),
+    ("UNH", "0000731766-25-000236", ACQUISITIONS, ACQ, "10-Q", BEGIN, "2025-06-30", "half_year", "held"),
+    ("UNH", "0000731766-26-000197", ACQUISITIONS, ACQ, "10-Q", "2026-01-01", "2026-06-30", "half_year", "held"),
+    ("AXP", "0000004962-26-000080", REPURCHASES, BUYBACK, "10-K", BEGIN, "2025-12-31", "year", "held"),
+    ("AXP", "0000004962-26-000322", REPURCHASES, BUYBACK, "10-Q", "2026-01-01", "2026-06-30", "half_year", "held"),
+    ("SHW", "0000089800-26-000008", REPURCHASES, "PaymentsForRepurchaseOfEquity",
+     "10-K", BEGIN, "2025-12-31", "year", "filed"),
+    ("SHW", "0000089800-26-000056", REPURCHASES, "PaymentsForRepurchaseOfEquity",
+     "10-Q", "2026-01-01", "2026-09-30", "nine_months", "filed"),
+    ("SHW", "0000089800-26-000056", REPURCHASES, "PaymentsForRepurchaseOfEquity",
+     "10-Q", "2026-07-01", "2026-09-30", "quarter", "held"),
+])
+def test_scope_is_verified_per_filing_and_presentation(tmp_path, ticker, accession, concept, tag, form,
+                                                       start, end, kind, status):
+    data = make_inputs(tmp_path, ticker, [
+        filing(accession, form, end, "2026-11-01T14:00:00Z", [(tag, "USD", 101)], start=start),
+    ])
+    row = pick(data, concept, end, kind)
+    assert row.status == status
+    assert row.sources[0].value == 101
+    if status == "held":
+        assert row.amount.value is None and not row.sources[0].filing_locator
+    else:
+        assert row.amount.value == 101 and row.sources[0].filing_locator
+
+
+@pytest.mark.parametrize(("ticker", "accession", "form", "start", "end", "shares", "eps", "earnings"), [
+    ("MCD", "0000063908-26-000035", "10-K", BEGIN, "2025-12-31", (713.4, 716.4), (12, 11.95), 8_563_000_000),
+    ("AXP", "0000004962-19-000031", "10-Q", "2019-01-01", "2019-03-31", (841, 843), (1.81, 1.8), 1_529_000_000),
+    ("KO", "0000021344-19-000028", "10-Q", "2019-01-01", "2019-03-29", (4271, 4306), (0.39, 0.39), 1_678_000_000),
+])
+def test_share_scale_is_checked_without_rewriting_facts(tmp_path, ticker, accession, form,
+                                                       start, end, shares, eps, earnings):
+    data = make_inputs(tmp_path, ticker, [
+        filing(accession, form, end, "2026-03-01T14:00:00Z", [
+            (BASIC, "shares", shares[0]), (DILUTED, "shares", shares[1]), ("NetIncomeLoss", "USD", earnings),
+            ("EarningsPerShareBasic", "USD/shares", eps[0]), ("EarningsPerShareDiluted", "USD/shares", eps[1]),
+        ], start=start),
+    ])
+    for label, count in zip(("basic", "diluted"), shares, strict=True):
+        row = pick(data, f"{label}_weighted_average_shares", end, "year" if form == "10-K" else "quarter")
+        assert row.status == "held"
+        assert row.amount.value is None
+        assert row.sources[0].value == Decimal(str(count))
+        assert {s.unit for s in row.sources} == {"shares", "USD", "USD/shares"}
+
+
+def test_small_shares_require_exact_period_and_comparable_earnings(tmp_path):
+    data = make_inputs(tmp_path, "MCD", [
+        filing("q2", "10-Q", "2025-06-30", "2025-08-01T14:00:00Z", [
+            (BASIC, "shares", 800), ("EarningsPerShareBasic", "USD/shares", 2),
+            (DILUTED, "shares", 1000), ("EarningsPerShareDiluted", "USD/shares", 1.7),
+            ("NetIncomeLossAvailableToCommonStockholdersDiluted", "USD", 1700),
+            ("NetIncomeLossAvailableToCommonStockholdersBasic", "USD", 1600), ("NetIncomeLoss", "USD", 9000),
+        ], other=[(BASIC, "shares", "2025-04-01", "2025-06-30", 800)]),
+    ])
+    concept = "basic_weighted_average_shares"
+    assert pick(data, concept, "2025-06-30", "half_year").amount.value == 800
+    assert pick(data, "diluted_weighted_average_shares", "2025-06-30", "half_year").amount.value == 1000
+    assert pick(data, concept, "2025-06-30", "quarter").status == "held"
+
+
+def test_jnj_conflicting_preceding_period_blocks_even_reviewed_pair(tmp_path):
+    prior, current = "0000200406-26-000153", "0000200406-26-000197"
+    start, prior_end, end = "2025-12-29", "2026-06-28", "2026-09-27"
+    data = make_inputs(tmp_path, "JNJ", [
+        filing(prior, "10-Q", prior_end, "2026-07-28T14:00:00Z", [(ACQ, "USD", 263)], start=start),
+        filing(current, "10-Q", end, "2026-10-28T14:00:00Z", [(ACQ, "USD", 352)],
+               start=start, other=[(ACQ, "USD", start, prior_end, 17500)]),
+    ], reviews=[(current, ACQUISITIONS, prior)])
+    assert pick(data, ACQUISITIONS, end, "nine_months").amount.value == 352
+    quarter = pick(data, ACQUISITIONS, end, "quarter")
+    assert quarter.status == "held" and "conflicting preceding-period" in quarter.amount.explanation
+    assert [(s.accession, s.value) for s in quarter.sources] == [(current, 352), (prior, 263), (current, 17500)]
+
+
+def test_ibm_changed_rd_presentation_cannot_be_subtracted_without_pair_review(tmp_path):
+    prior, year = "0001558370-21-014734", "0001558370-22-001584"
+    data = make_inputs(tmp_path, "IBM", [
+        filing("prior-year", "10-K", "2020-12-31", "2021-02-01T14:00:00Z", [(RD, "USD", 6333)], start="2020-01-01"),
+        filing(prior, "10-Q", "2021-09-30", "2021-10-31T14:00:00Z", [(RD, "USD", 4907)], start="2021-01-01"),
+        filing(year, "10-K", "2021-12-31", "2022-02-01T14:00:00Z", [(RD, "USD", 6488)], start="2021-01-01",
+               other=[(RD, "USD", "2020-01-01", "2020-12-31", 6262)]),
+    ])
+    assert pick(data, R_AND_D, "2021-12-31", "year").amount.value == 6488
+    quarter = pick(data, R_AND_D, "2021-12-31", "quarter")
+    assert quarter.status == "held" and "comparability review" in quarter.amount.explanation
+
+
+@pytest.mark.parametrize("unit", ["USD", "EUR"])
+def test_unresolved_amendment_replacement_holds_without_changing_original(tmp_path, unit):
+    accession = "0001108524-26-000060"
+    data = make_inputs(tmp_path, "CRM", [
+        filing(accession, "10-K", "2026-01-31", "2026-03-01T14:00:00Z", [(SBC, "USD", 3509)], start="2025-02-01"),
+        filing("amendment", "10-K/A", "2026-01-31", "2026-03-01T15:00:00Z", [(SBC, unit, 3600)],
+               start="2025-02-01"),
+        filing("cover", "10-K/A", "2026-01-31", "2026-03-01T16:00:00Z", [("ProfitLoss", "USD", 50)],
+               start="2025-02-01"),
+    ])
+    assert pick(data, "cash_flow_sbc", "2026-01-31", "year").amount.value == 3509
+    before = datetime(2026, 3, 1, 14, 59, tzinfo=UTC)
+    assert pick(data, "cash_flow_sbc", "2026-01-31", "year", view="as_of", as_of=before).amount.value == 3509
+    revised = pick(data, "cash_flow_sbc", "2026-01-31", "year", view="as_of")
+    assert revised.status == "held" and revised.amount.value is None
+    assert revised.sources[0].accession == "amendment" and revised.sources[0].unit == unit
+
+
+def test_amazon_quarter_cannot_inherit_nine_month_review(tmp_path):
+    accession, end = "0001018724-26-000040", "2026-09-30"
+    data = make_inputs(tmp_path, "AMZN", [
+        filing(accession, "10-Q", end, "2026-10-30T14:00:00Z", [(SBC, "USD", 5406)], start="2026-07-01"),
+    ])
+    row = pick(data, "cash_flow_sbc", end, "quarter")
+    assert row.status == "held" and row.amount.value is None
+    assert not row.sources[0].filing_locator
+
+
+def test_amazon_nine_month_review_does_not_cover_distinct_quarter(tmp_path):
+    end = "2026-09-30"
+    data = make_inputs(tmp_path, "AMZN", [
+        filing("0001018724-26-000040", "10-Q", end, "2026-10-30T14:00:00Z", [(SBC, "USD", 15476)],
+               start="2026-01-01", other=[(SBC, "USD", "2026-07-01", end, 5406)]),
+    ])
+    assert pick(data, "cash_flow_sbc", end, "nine_months").amount.value == 15476
+    quarter = pick(data, "cash_flow_sbc", end, "quarter")
+    assert quarter.status == "held" and not quarter.sources[0].filing_locator
+
+
+@pytest.mark.parametrize("accession", ["unknown", "0001045810-26-000021"])
+def test_nvidia_unreviewed_acquisition_presentations_cannot_reuse_groq_review(tmp_path, accession):
+    # Same reviewed accession with a different exact annual start is unreviewed too.
+    end, start = "2026-01-25", "2025-01-26"
+    data = make_inputs(tmp_path, "NVDA", [
+        filing(accession, "10-K", end, "2026-02-26T14:00:00Z", [(ACQ, "USD", 1535), (ACQ_TWO, "USD", 13000)],
+               start=start),
+    ])
+    row = pick(data, ACQUISITIONS, end, "year")
+    assert row.status == "held" and row.amount.value is None
+    assert not row.sources[0].filing_locator
