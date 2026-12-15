@@ -73,6 +73,8 @@ def reconcile(
     Conflicting identities, duplicate coverage and inconsistent component totals are invalid inputs.
     Missing evidence and a nonzero management residual withhold the adjusted figure.
     """
+    if not isinstance(coverage_complete, bool):
+        raise TypeError("coverage_complete must be True or False")
     reported = baseline.figure
     adjustments = tuple(adjustments)
     if representation == Representation.MANAGEMENT_ADJUSTED:

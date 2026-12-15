@@ -44,6 +44,8 @@ class SourceReference:
     locator: str
 
     def __post_init__(self) -> None:
+        if not isinstance(self.document, str) or not isinstance(self.locator, str):
+            raise TypeError("source requires a document and locator")
         if not self.document.strip() or not self.locator.strip():
             raise ValueError("source requires a document and locator")
 
@@ -56,7 +58,11 @@ class Amount:
     explanation: str = ""
 
     def __post_init__(self) -> None:
+        if isinstance(self.sources, str | bytes):
+            raise TypeError("sources must be a collection of SourceReference values")
         object.__setattr__(self, "sources", tuple(self.sources))
+        if not all(isinstance(source, SourceReference) for source in self.sources):
+            raise TypeError("sources must be a collection of SourceReference values")
         if self.value is None:
             if self.kind is not None or not self.explanation.strip():
                 raise ValueError("an unavailable amount requires a reason and has no evidence kind")
@@ -83,8 +89,14 @@ class FinancialScope:
     metric: Metric
 
     def __post_init__(self) -> None:
-        if not self.entity_id.strip() or self.period_start > self.period_end:
-            raise ValueError("financial scope requires an entity and an ordered period")
+        if not isinstance(self.entity_id, str) or not self.entity_id.strip():
+            raise ValueError("financial scope requires an entity")
+        if type(self.period_start) is not date or type(self.period_end) is not date:
+            raise ValueError("financial scope period requires plain dates")
+        if self.period_start > self.period_end:
+            raise ValueError("financial scope requires an ordered period")
+        if type(self.unit_power) is not int:
+            raise ValueError("unit_power must be an integer")
         if len(self.currency) != 3 or not self.currency.isascii() or not self.currency.isalpha():
             raise ValueError("currency must be a three-letter reporting currency code")
         if not self.currency.isupper():
@@ -112,8 +124,10 @@ class ReportedBaseline:
     excluded_component_ids: frozenset[str]
 
     def __post_init__(self) -> None:
+        if isinstance(self.excluded_component_ids, str | bytes):
+            raise TypeError("baseline exclusions must be a collection of component IDs, not a single string")
         object.__setattr__(self, "excluded_component_ids", frozenset(self.excluded_component_ids))
-        if any(not key or key != key.strip() for key in self.excluded_component_ids):
+        if any(not isinstance(key, str) or not key or key != key.strip() for key in self.excluded_component_ids):
             raise ValueError("baseline exclusions require nonblank component IDs without surrounding whitespace")
         if self.figure.representation != Representation.REPORTED:
             raise ValueError("a bridge must start from the reported representation")
@@ -137,7 +151,11 @@ class Component:
     pretax: Amount
 
     def __post_init__(self) -> None:
-        if not self.component_id or self.component_id != self.component_id.strip():
+        if (
+            not isinstance(self.component_id, str)
+            or not self.component_id
+            or self.component_id != self.component_id.strip()
+        ):
             raise ValueError("component ID must be nonblank and have no surrounding whitespace")
 
 
