@@ -323,3 +323,31 @@ def test_terminal_bridge_requires_its_own_rationale_methodology_and_reported_bas
 def test_numeric_inputs_require_finite_decimals(value):
     with pytest.raises(ValueError, match="finite Decimal"):
         Amount(value, EvidenceKind.DISCLOSED, (SourceReference(DOCUMENT, "row"),))
+
+
+@pytest.mark.parametrize("representation", [TERMINAL, MANAGEMENT])
+@pytest.mark.parametrize("tax", ["-3", "3"])
+def test_nonzero_aggregate_tax_cannot_adjust_an_empty_ledger(representation, tax):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    reported = baseline(scope=scope)
+    kwargs = ({"methodology_version": "pilot-1"} if representation == TERMINAL else {
+        "reported_target": Figure(scope, MANAGEMENT, disclosed(str(100 - Decimal(tax)))),
+    })
+    with pytest.raises(ValueError, match="empty ledger"):
+        reconcile(reported, representation, (), coverage_complete=True, aggregate_tax_effect=disclosed(tax), **kwargs)
+
+
+def test_empty_ledger_zero_tax_and_explicit_tax_only_line_are_distinct():
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    reported = baseline(scope=scope)
+    empty = normalise(reported, (), aggregate_tax_effect=disclosed("0"))
+    assert empty.figure.amount.value == Decimal(100) and empty.gaps == ()
+    assert empty.pretax_effect == empty.tax_effect == empty.after_tax_effect == Decimal(0)
+
+    line = replace(adjustment("0", scope=scope, tax=disclosed("-3", "discrete tax benefit reversal"),
+                              rationale="Reverse documented discrete tax charge unrelated to pretax earnings"),
+                   category="tax_only")
+    result = normalise(reported, (line,))
+    assert result.pretax_effect == Decimal(0) and result.tax_effect == Decimal(-3)
+    assert result.figure.amount.value == Decimal(103) and result.gaps == ()
+    assert line.tax_effect.sources[0] in result.figure.amount.sources

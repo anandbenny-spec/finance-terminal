@@ -54,7 +54,13 @@ Positive pretax deltas raise earnings and negative deltas reduce them. A
 positive tax effect raises tax expense, so the after-tax effect is the
 pretax effect minus the signed tax effect. Supply supported tax effects on
 each line or use one explicitly sourced aggregate tax effect for the entire
-bridge. A missing effect holds the after-tax calculation and any net-income
+bridge. Aggregate tax is associated with the documented ledger, not an
+independent adjustment. An empty ledger cannot carry a nonzero aggregate
+tax effect. A genuine tax-only adjustment can be recorded as an explicit
+line with a sourced zero pretax amount and zero component allocation,
+a sourced signed tax effect and (for Terminal normalisation) an economic
+rationale and methodology version. The ordinary duplicate-component,
+scope, coverage and target checks still apply. A missing effect holds the after-tax calculation and any net-income
 result that requires it. A pretax operating-income result can still
 reconcile. Supply zero explicitly when the evidence supports zero tax.
 

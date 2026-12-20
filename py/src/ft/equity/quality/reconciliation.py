@@ -100,6 +100,9 @@ def reconcile(
     else:
         raise ValueError("reconcile requires an adjusted representation")
 
+    if (not adjustments and aggregate_tax_effect is not None
+            and aggregate_tax_effect.value is not None and aggregate_tax_effect.value != 0):
+        raise ValueError("a nonzero aggregate tax effect cannot apply to an empty ledger")
     if aggregate_tax_effect is not None and any(line.tax_effect is not None for line in adjustments):
         raise ValueError("aggregate and per-adjustment tax effects cannot be combined")
 
