@@ -210,13 +210,13 @@ type _Amendments = dict[tuple[int, date, str], list[_Report]]
 def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
     # The most recent same-fiscal-start report is the only possible subtraction input.
     preceding: dict[tuple[int, date, int], _Period] = {}
-    latest: dict[int, _Boundary] = {}
+    boundaries: dict[int, list[_Boundary]] = {}
     durations = {ordinal: duration for duration, ordinal in QUARTERS.items()}
     for report in reports:
         form = report.meta.form
         starts = report.starts
         if form in {"10-KT", "10-QT"}:
-            latest.pop(report.meta.cik, None)
+            boundaries.pop(report.meta.cik, None)
             # Transition periods may have irregular durations. Use the dominant observed exact start.
             dominant = Counter(
                 key[2] for key in report.facts.facts if key[2] is not None and key[3] == report.meta.report_end
@@ -226,18 +226,25 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
                 yield _Period(report, ranked[0][0], "transition", None, None)
             continue
         duration = report.fiscal_duration
-        previous = latest.get(report.meta.cik)
+        previous = next((b for b in reversed(boundaries.get(report.meta.cik, []))
+                         if b.report.meta.accepted < report.meta.accepted), None)
         anchor = None
-        if (previous and previous.report.meta.accepted < report.meta.accepted
-                and 80 <= (report.meta.report_end - previous.end).days <= 100):
-            next_ordinal = previous.ordinal % 4 + 1
+        steps = None
+        if previous:
+            elapsed = (report.meta.report_end - previous.end).days
+            # Bridge gaps only within a fiscal year whose start is known.
+            # A missing annual boundary cannot establish the next fiscal start.
+            remaining = 4 - previous.ordinal % 4
+            steps = next((n for n in range(1, remaining + 1) if 80 * n <= elapsed <= 100 * n), None)
+        if steps is not None:
+            next_ordinal = previous.ordinal % 4 + steps
             expected_form = "10-K" if next_ordinal == 4 else "10-Q"
             if form == expected_form:
                 # Only a calendar rooted in an observed annual boundary may
                 # override fp. A quarterly label alone is provisional and
                 # must not turn later trailing facts into fiscal YTD facts.
                 duration = durations[next_ordinal]
-                anchor = previous.end + ONE_DAY if next_ordinal == 1 else previous.fiscal_start
+                anchor = previous.end + ONE_DAY if previous.ordinal == 4 else previous.fiscal_start
         if duration is None:
             # No unambiguous filing-period metadata: do not infer an ordinal
             # from a trailing duration. There is no safe primary period.
@@ -247,12 +254,12 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
         )
         if start is None:
             if duration in ("6M", "9M"):
-                quarter = previous.end + ONE_DAY if anchor is not None else starts.get("Q")
+                quarter = previous.end + ONE_DAY if anchor is not None and steps == 1 else starts.get("Q")
                 if quarter in report.start_candidates.get("Q", ()):
                     # A quarter-only presentation is not evidence of a YTD value.
                     yield _Period(report, quarter, "quarter", quarter, None)
                     if anchor is not None:
-                        latest[report.meta.cik] = _Boundary(report, anchor, QUARTERS[duration])
+                        boundaries.setdefault(report.meta.cik, []).append(_Boundary(report, anchor, QUARTERS[duration]))
             continue
         ordinal = QUARTERS[duration]
         prior = preceding.get((report.meta.cik, start, ordinal - 1))
@@ -260,7 +267,7 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
             prior = None
         if ordinal == 1:
             quarter_start = start
-        elif anchor is not None:
+        elif anchor is not None and steps == 1:
             quarter_start = previous.end + ONE_DAY
         else:
             quarter_start = prior.end + ONE_DAY if prior else starts.get("Q")
@@ -269,7 +276,7 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
         p = _Period(report, start, edgar.YTD_KIND[duration], quarter_start, ordinal, prior)
         preceding[report.meta.cik, start, ordinal] = p
         if ordinal == 4 or anchor is not None:
-            latest[report.meta.cik] = _Boundary(report, start, ordinal)
+            boundaries.setdefault(report.meta.cik, []).append(_Boundary(report, start, ordinal))
         yield p
 
 
@@ -306,8 +313,14 @@ class IssuerFacts:
             raise ValueError(f"unknown SEC view: {view}")
         amendments: _Amendments = {}
         originals: dict[tuple[date, str], _Report] = {}
+        simultaneous: dict[tuple[int, date, str, datetime], str] = {}
         for report in sorted(reports, key=lambda r: (r.meta.accepted, r.meta.accession)):
             m = report.meta
+            if view == "as_of" or not m.amendment:
+                key_at_time = (m.cik, m.report_end, m.form.removesuffix("/A"), m.accepted)
+                other = simultaneous.setdefault(key_at_time, m.accession)
+                if other != m.accession:
+                    raise ValueError(f"Simultaneous SEC filings have no verified order: {other}, {m.accession}.")
             if m.amendment:
                 if view == "as_of":
                     amendments.setdefault((m.cik, m.report_end, m.form.removesuffix("/A")), []).append(report)
@@ -359,7 +372,8 @@ class IssuerFacts:
         start = period.start if presentation == "primary" else period.quarter_start
         kind = period.kind if presentation == "primary" else "quarter"
         latest = amendments.get((m.cik, m.report_end, m.form), ())
-        reports = [period.report, *(r for r in latest if r.meta.accepted > m.accepted)]
+        reports = [period.report, *(r for r in latest if r.meta.accepted > m.accepted
+                                    and (cutoff is None or r.meta.accepted <= cutoff))]
         current = None
         skipped: list[_Report] = []
         for report in reversed(reports):
@@ -369,9 +383,8 @@ class IssuerFacts:
             if item is not None:
                 current = item
                 if concept in SHARE_CHECKS and item.status == "filed":
-                    current = _check_amended_share_dependencies(
-                        report, skipped, concept, item.sources[0],
-                    ) or item
+                    earlier = reports[:reports.index(report) + 1]
+                    current = _check_share_vintage(earlier, skipped, concept, item.sources[0]) or item
                 break
             skipped.append(report)
         selected = current or (
@@ -410,10 +423,6 @@ class IssuerFacts:
             return _Selection(
                 "held", "The statement or expense scope has not been verified for this accession and period.", available,
             )
-        if concept in SHARE_CHECKS:
-            held = _check_shares(report, concept, available[0])
-            if held:
-                return held
         return _Selection("filed", sources=available[:1])
 
     def _quarter(
@@ -472,37 +481,47 @@ class IssuerFacts:
         ))
 
 
-def _check_amended_share_dependencies(
-    selected: _Report, newer: list[_Report], concept: str, shares: FactSource,
+def _check_share_vintage(
+    earlier: list[_Report], newer: list[_Report], concept: str, shares: FactSource,
 ) -> _Selection | None:
-    """A denominator cannot inherit newly changed earnings or EPS from another vintage."""
+    """Reconcile the denominator against the latest exact-period evidence available at its vintage."""
     eps_tag, numerator_tag = SHARE_CHECKS[concept]
     start, end = shares.start, shares.end
-    dependencies = [(eps_tag, edgar.PER_SHARE), (numerator_tag, edgar.MONEY)]
-    if not selected.sources(numerator_tag, edgar.MONEY, start, end):
-        dependencies.append(("NetIncomeLoss", edgar.MONEY))
+
+    def dependency(tag: str, unit: str) -> tuple[FactSource, ...]:
+        for report in reversed(earlier):
+            candidates = report.sources(tag, unit, start, end)
+            if len(earlier) > 1:
+                candidates += report.other_unit_sources((tag,), unit, start, end)
+            if candidates:
+                return candidates
+        return ()
+
+    eps = dependency(eps_tag, edgar.PER_SHARE)
+    numerator = dependency(numerator_tag, edgar.MONEY)
+    earnings = numerator or dependency("NetIncomeLoss", edgar.MONEY)
+    dependencies = [(eps_tag, edgar.PER_SHARE, eps), (numerator_tag, edgar.MONEY, numerator)]
+    if not numerator:
+        dependencies.append(("NetIncomeLoss", edgar.MONEY, earnings))
+    if len(earlier) > 1 and any(s.unit != unit for _, unit, candidates in dependencies for s in candidates):
+        return _Selection("held", "EPS or earnings evidence has an incompatible unit.", (shares, *earnings, *eps))
     evidence = [shares]
-    changed = False
-    for tag, unit in dependencies:
-        original = selected.sources(tag, unit, start, end)
+    for tag, unit, original in dependencies:
         for report in newer:
             revised = report.sources(tag, unit, start, end)
             wrong_unit = report.other_unit_sources((tag,), unit, start, end)
             if wrong_unit or (revised and {s.value for s in revised} != {s.value for s in original}):
-                changed = True
                 evidence.extend((*original, *revised, *wrong_unit))
-    if changed:
+    if len(evidence) > 1:
         return _Selection("held", "EPS or earnings evidence changed without a matching denominator vintage.",
                           tuple(dict.fromkeys(evidence)))
-    return None
+    return _check_shares(shares, eps, numerator, earnings)
 
 
-def _check_shares(report: _Report, concept: str, shares: FactSource) -> _Selection | None:
-    eps_tag, numerator_tag = SHARE_CHECKS[concept]
-    start, end = shares.start, shares.end
-    eps = report.sources(eps_tag, edgar.PER_SHARE, start, end)
-    numerator = report.sources(numerator_tag, edgar.MONEY, start, end)
-    earnings = numerator or report.sources("NetIncomeLoss", edgar.MONEY, start, end)
+def _check_shares(
+    shares: FactSource, eps: tuple[FactSource, ...], numerator: tuple[FactSource, ...],
+    earnings: tuple[FactSource, ...],
+) -> _Selection | None:
     sources = (shares, *earnings, *eps)
     if shares.value <= 0:
         return _Selection("held", "A weighted-average EPS denominator must be positive.", sources)

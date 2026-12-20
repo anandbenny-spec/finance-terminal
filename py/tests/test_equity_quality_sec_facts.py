@@ -771,3 +771,122 @@ def test_specific_numerator_makes_unrelated_net_income_amendment_irrelevant(tmp_
                [("NetIncomeLoss", "USD", 15_000_000)]),
     ])
     assert pick(data, "basic_weighted_average_shares", end, "year", view="as_of").amount.value == 5_000_000
+
+
+@pytest.mark.parametrize("replacement", [5_000_000, 7_500_000, 50_000_000])
+@pytest.mark.parametrize(("tag", "suffix"), [(BASIC, "Basic"), (DILUTED, "Diluted")])
+def test_partial_share_amendments_reconcile_inherited_dependencies(tmp_path, replacement, tag, suffix):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("original", "10-K", end, "2026-02-01T14:00:00Z", [
+            (tag, "shares", 5_000_000), (f"EarningsPerShare{suffix}", "USD/shares", 2),
+            (f"NetIncomeLossAvailableToCommonStockholders{suffix}", "USD", 10_000_000),
+        ]),
+        filing("numerator", "10-K/A", end, "2026-02-02T14:00:00Z", [
+            (f"NetIncomeLossAvailableToCommonStockholders{suffix}", "USD", 15_000_000),
+        ]),
+        filing("denominator", "10-K/A", end, "2026-02-03T14:00:00Z", [(tag, "shares", replacement)]),
+        filing("repeat", "10-K/A", end, "2026-02-04T14:00:00Z", [(tag, "shares", replacement)]),
+    ])
+    concept = f"{suffix.lower()}_weighted_average_shares"
+    assert annual(data, concept).amount.value == 5_000_000
+    assert pick(data, concept, end, "year", view="as_of", as_of=datetime(2026, 2, 2, 15, tzinfo=UTC)).status == "held"
+    row = pick(data, concept, end, "year", view="as_of")
+    assert row.amount.value == (replacement if replacement == 7_500_000 else None)
+    if replacement != 7_500_000:
+        assert row.status == "held"
+        assert {s.accession for s in row.sources} == {"original", "numerator", "repeat"}
+
+
+@pytest.mark.parametrize("intervening", ["absent", "incompatible"])
+def test_interrupted_calendar_retains_verified_start(tmp_path, intervening):
+    entries = [
+        filing("annual", "10-K", "2024-12-31", "2025-02-01T14:00:00Z", [], start="2024-01-01"),
+        filing("q1", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z", [(RD, "USD", 15)]),
+    ]
+    if intervening == "incompatible":
+        entries.append(filing("q2", "10-Q", "2025-06-30", "2025-08-01T14:00:00Z", [], start="2025-01-05"))
+    entries.append(filing("q3", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z", [(RD, "USD", 60)],
+                          fp="Q2", other=[(RD, "USD", "2025-04-01", "2025-09-30", 45),
+                                         (RD, "USD", "2025-07-01", "2025-09-30", 25)]))
+    data = make_inputs(tmp_path, "AAPL", entries)
+    assert pick(data, R_AND_D, "2025-09-30", "nine_months").amount.value == 60
+    assert pick(data, R_AND_D, "2025-09-30", "quarter").amount.value == 25
+    assert not any(r.period_accession == "q2" for r in data.observations())
+
+
+@pytest.mark.parametrize("forms", [("10-K", "10-K"), ("10-K", "10-K/A"), ("10-K/A", "10-K/A")])
+def test_simultaneous_conflicting_period_filings_fail_closed(tmp_path, forms):
+    end = "2025-12-31"
+    entries = [filing("original", "10-K", end, "2026-02-01T14:00:00Z", [(RD, "USD", 10)])] if forms[0].endswith("/A") else []
+    entries += [filing(accession, form, end, "2026-02-02T14:00:00Z", [(RD, "USD", value)])
+                for accession, form, value in zip(("a", "z"), forms, (20, 30), strict=True)]
+    data = make_inputs(tmp_path, "AAPL", entries)
+    with pytest.raises(ValueError, match="Simultaneous"):
+        list(data.observations(view="as_of"))
+
+
+def test_transition_resets_calendar_after_interrupted_quarter(tmp_path):
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2024-12-31", "2025-02-01T14:00:00Z", [], start="2024-01-01"),
+        filing("q1", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z", [(RD, "USD", 15)]),
+        filing("transition", "10-KT", "2025-06-30", "2025-08-01T14:00:00Z", [(RD, "USD", 20)]),
+        filing("new-q1", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z", [(RD, "USD", 25)],
+               start="2025-07-01", fp="Q1"),
+    ])
+    assert pick(data, R_AND_D, "2025-09-30", "quarter").amount.value == 25
+    assert not any(r.period_kind == "nine_months" for r in data.observations())
+
+
+def test_timestamp_collision_is_view_and_cutoff_specific(tmp_path):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("original", "10-K", end, "2026-02-01T14:00:00Z", [(RD, "USD", 10)]),
+        filing("a", "10-K/A", end, "2026-02-02T14:00:00Z", [(RD, "USD", 20)]),
+        filing("z", "10-K/A", end, "2026-02-02T14:00:00Z", [(RD, "USD", 30)]),
+    ])
+    assert annual(data, R_AND_D).amount.value == 10
+    assert pick(data, R_AND_D, end, "year", view="as_of", as_of=datetime(2026, 2, 2, 13, tzinfo=UTC)).amount.value == 10
+    assert {s.accession for s in data.amendment_candidates()} == {"a", "z"}
+    with pytest.raises(ValueError, match="Simultaneous"):
+        list(data.observations(view="as_of", as_of=datetime(2026, 2, 2, 14, tzinfo=UTC)))
+
+
+def test_simultaneous_different_periods_do_not_collide(tmp_path):
+    accepted = "2026-02-01T14:00:00Z"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("q1", "10-Q", "2025-03-31", accepted, [(RD, "USD", 10)]),
+        filing("year", "10-K", "2025-12-31", accepted, [(RD, "USD", 50)]),
+    ])
+    assert pick(data, R_AND_D, "2025-03-31", "quarter").amount.value == 10
+    assert annual(data, R_AND_D).amount.value == 50
+
+
+@pytest.mark.parametrize("eps_unit", ["USD/shares", "EUR/shares"])
+def test_partial_amendment_cannot_erase_wrong_unit_dependency(tmp_path, eps_unit):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("original", "10-K", end, "2026-02-01T14:00:00Z", [
+            (BASIC, "shares", 800), ("EarningsPerShareBasic", "USD/shares", 2),
+            ("NetIncomeLossAvailableToCommonStockholdersBasic", "USD", 1600),
+        ]),
+        filing("eps", "10-K/A", end, "2026-02-02T14:00:00Z", [("EarningsPerShareBasic", eps_unit, 4)]),
+        filing("shares", "10-K/A", end, "2026-02-03T14:00:00Z", [(BASIC, "shares", 400)]),
+    ])
+    row = pick(data, "basic_weighted_average_shares", end, "year", view="as_of")
+    assert row.amount.value == (400 if eps_unit == "USD/shares" else None)
+    assert row.status == ("filed" if eps_unit == "USD/shares" else "held")
+
+
+def test_late_intervening_quarter_does_not_hide_earlier_verified_boundary(tmp_path):
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2024-12-31", "2025-02-01T14:00:00Z", [], start="2024-01-01"),
+        filing("q1", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z", [(RD, "USD", 15)]),
+        filing("late-q2", "10-Q", "2025-06-30", "2025-11-02T14:00:00Z", [(RD, "USD", 35)]),
+        filing("q3", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z", [(RD, "USD", 60)], fp="Q2",
+               other=[(RD, "USD", "2025-04-01", "2025-09-30", 45)]),
+    ])
+    before_late = datetime(2025, 11, 1, 15, tzinfo=UTC)
+    historical = pick(data, R_AND_D, "2025-09-30", "nine_months", as_of=before_late)
+    assert historical.amount.value == 60
+    assert pick(data, R_AND_D, "2025-09-30", "nine_months") == historical

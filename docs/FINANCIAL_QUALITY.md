@@ -95,10 +95,18 @@ The filing's Company Facts `fp` (filing fiscal period) is not a duration
 label for individual facts: quarterly filings may include trailing six,
 nine or twelve months. For regular quarterly reports, an unambiguous `fp`
 identifies the expected fiscal duration, unless a preceding, already
-accepted report establishes the adjacent fiscal boundary through a chain
-rooted in an observed annual period. Only that verified calendar can
-correct a mislabeled filing; a filing-period label alone is provisional. Use only an observed exact start for that
-duration. Competing starts without a fiscal anchor, and unknown quarterly
+accepted report establishes a fiscal boundary rooted in an observed annual
+period. Only that verified calendar can correct a mislabeled filing; a
+filing-period label alone is provisional. Within the known fiscal year,
+a gap of one or more quarters can be bridged when the report end is within
+the corresponding 80–100 days per quarter and the form matches the expected
+ordinal. The selected cumulative start must still be observed exactly.
+An intervening report with incompatible durations or later acceptance
+does not erase previously available verified evidence. A missing annual
+boundary cannot establish the next fiscal start, and an observed transition
+filing resets the calendar. When an adjacent boundary is unavailable, only
+an observed standalone quarter or an eligible preceding cumulative period
+can identify the quarter start. Competing starts without a fiscal anchor, and unknown quarterly
 ordinals without an anchor, produce no selected primary period. A verified
 quarter-only presentation preserves the fiscal boundary for subsequent filings
 but does not establish a cumulative value or provide a subtraction input.
@@ -115,7 +123,12 @@ scale of a suspiciously small share count.
 The original view does not use amendments. In the as-of view, a changed
 exact-period EPS or relevant earnings numerator without a replacement
 denominator holds the stale count; identical repeated evidence does not.
-An amendment with only the consolidated net income does not invalidate a
+A replacement denominator is checked using the latest exact-period EPS
+and relevant numerator available at that denominator's acceptance, including
+facts inherited from earlier partial amendments and the original filing.
+Conflicting or incompatible-unit inherited dependencies hold the replacement.
+The existing scale and rounding safeguards still apply. An amendment with
+only the consolidated net income does not invalidate a
 denominator supported by a specific EPS numerator. A direct
 quarter and cumulative fact from different filing vintages are not treated
 as a compatible quarter; retain the sources and hold the quarter. An
@@ -124,3 +137,12 @@ preceding cumulative fact has since been superseded. The historical
 as-of cutoff can still establish the original reviewed source pair. These
 are conservative holds, not an assertion that the underlying figures
 are necessarily wrong.
+
+Distinct accessions for the same CIK, report end and base form accepted at
+the same timestamp cannot establish a filing order. A selected observation
+view raises an explicit error identifying both accessions before emitting
+rows, even when their reported values agree, because accession-specific
+scope review and provenance may differ. The original view excludes amendments
+and historical cutoffs exclude filings accepted after the cutoff. Candidate
+facts remain accessible independently. Simultaneous reports for different
+periods retain their separate identities.
