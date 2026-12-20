@@ -30,9 +30,9 @@ ACQUISITIONS = "net_business_acquisition_payments"
 R_AND_D = "research_and_development"
 
 
-def sub(accession, form, end, accepted):
+def sub(accession, form, end, accepted, *, fp=None):
     return {"accessionNumber": accession, "form": form, "reportDate": end, "acceptanceDateTime": accepted,
-                "primaryDocument": "financials.htm"}
+                "primaryDocument": "financials.htm", "fp": fp}
 
 
 def one_report(accession="report", start=BEGIN, end="2025-12-31", form="10-K"):
@@ -50,16 +50,24 @@ def make_inputs(folder, ticker, entries, *, old=(), reviews=()):
             for report, start, extra in seq:
                 directory.append(report)
                 end = report["reportDate"]
+                fp = report.get("fp")
+                if fp is None and start:
+                    days = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+                    fp = "FY" if report["form"].startswith("10-K") else (
+                        "Q1" if days <= 100 else "Q2" if days <= 195 else "Q3"
+                    )
                 reported = report["acceptanceDateTime"][:10]
                 standard = [("OperatingIncomeLoss", "USD", start, end, 23),
                             ("Revenues", "USD", start, end, 99)] if start else []
                 for tag, unit, s, e, value in standard + extra:
                     raw = {"end": e, "val": value, "form": report["form"], "filed": reported, "accn": report["accessionNumber"]}
+                    if fp is not None:
+                        raw["fp"] = fp
                     if s:
                         raw["start"] = s
                     table[tag][unit].append(raw)
             # Include historical submissions members so the reader must join both directory forms.
-            columns = {key: [x[key] for x in directory] for key in directory[0]}
+            columns = {key: [x[key] for x in directory] for key in directory[0] if key != "fp"}
             name = f"CIK{cik:010}.json"
             older = f"CIK{cik:010}-submissions-001.json"
             if len(directory) > 1:
@@ -88,8 +96,8 @@ def make_inputs(folder, ticker, entries, *, old=(), reviews=()):
     return next(load_sec_archive(folder, tickers=[ticker], companies=[company], tags_file=tags_file))
 
 
-def filing(accession, form, end, accepted, facts, *, start=BEGIN, other=()):
-    return sub(accession, form, end, accepted), start, [
+def filing(accession, form, end, accepted, facts, *, start=BEGIN, other=(), fp=None):
+    return sub(accession, form, end, accepted, fp=fp), start, [
         (tag, unit, start, end, value) for tag, unit, value in facts
     ] + list(other)
 
@@ -162,8 +170,12 @@ def test_amendments_are_per_concept_and_cut_off_at_acceptance(tmp_path):
     assert pick(data, "common_share_repurchases", q1, "quarter").amount.value == 20
     issuance = pick(data, "common_stock_issuance_proceeds", q1, "quarter", view="as_of")
     assert (issuance.amount.value, issuance.period_accession, issuance.sources[0].accession) == (3, "first", "same")
-    q2 = pick(data, "common_share_repurchases", "2025-06-30", "quarter", view="as_of")
+    q2 = pick(data, "common_share_repurchases", "2025-06-30", "quarter", view="as_of",
+              as_of=datetime(2025, 7, 31, 15, tzinfo=UTC))
     assert (q2.amount.value, [s.accession for s in q2.sources]) == (18, ["half", "revised"])
+    late = pick(data, "common_share_repurchases", "2025-06-30", "quarter", view="as_of")
+    assert late.status == "held" and late.amount.value is None
+    assert {s.accession for s in late.sources} == {"half", "revised", "too-late"}
     assert [s.accession for s in data.comparatives() if s.tag == BUYBACK] == ["comparison"]
     assert {s.accession for s in data.amendment_candidates()} == {"same", "revised", "too-late"}
     with pytest.raises(ValueError, match="timezone-aware"):
@@ -495,3 +507,107 @@ def test_nvidia_unreviewed_acquisition_presentations_cannot_reuse_groq_review(tm
     row = pick(data, ACQUISITIONS, end, "year")
     assert row.status == "held" and row.amount.value is None
     assert not row.sources[0].filing_locator
+
+
+def test_trailing_durations_cannot_reclassify_q1_or_q2(tmp_path):
+    q1, q2 = "2025-03-31", "2025-06-30"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("q1", "10-Q", q1, "2025-05-01T14:00:00Z",
+               [(ISSUANCE, "USD", 10)], other=[(ISSUANCE, "USD", "2024-07-01", q1, 90)]),
+        filing("q2", "10-Q", q2, "2025-08-01T14:00:00Z",
+               [(ISSUANCE, "USD", 25)], other=[(ISSUANCE, "USD", "2024-10-01", q2, 80)]),
+    ])
+    rows = [(row.period_kind, row.start, row.amount.value)
+            for row in data.observations() if row.concept == "common_stock_issuance_proceeds"]
+    assert rows == [
+        ("quarter", date(2025, 1, 1), 10),
+        ("half_year", date(2025, 1, 1), 25),
+        ("quarter", date(2025, 4, 1), None),
+    ]
+
+
+@pytest.mark.parametrize(("tag", "concept", "eps_tag", "numerator_tag"), [
+    (BASIC, "basic_weighted_average_shares", "EarningsPerShareBasic",
+     "NetIncomeLossAvailableToCommonStockholdersBasic"),
+    (DILUTED, "diluted_weighted_average_shares", "EarningsPerShareDiluted",
+     "NetIncomeLossAvailableToCommonStockholdersDiluted"),
+])
+@pytest.mark.parametrize("conflicting", ["numerator", "eps", "fallback"])
+def test_conflicting_earnings_or_eps_hold_even_large_denominators(
+    tmp_path, tag, concept, eps_tag, numerator_tag, conflicting,
+):
+    if conflicting == "fallback":
+        numerator_tag = "NetIncomeLoss"
+    facts = [(tag, "shares", 5_000_000), (eps_tag, "USD/shares", 2), (numerator_tag, "USD", 10_000_000)]
+    facts += [(eps_tag, "USD/shares", 3)] if conflicting == "eps" else [(numerator_tag, "USD", 20_000_000)]
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2025-12-31", "2026-02-01T14:00:00Z", facts),
+    ])
+    row = annual(data, concept)
+    assert row.status == "held" and row.amount.value is None
+    assert len(row.sources) == 4
+    assert "conflicting" in row.amount.explanation.lower()
+
+
+def test_amended_ytd_cannot_be_combined_with_stale_direct_quarter(tmp_path):
+    end = "2025-06-30"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("q2", "10-Q", end, "2025-08-01T14:00:00Z",
+               [(RD, "USD", 40)], other=[(RD, "USD", "2025-04-01", end, 20)]),
+        filing("amended", "10-Q/A", end, "2025-08-02T14:00:00Z", [(RD, "USD", 50)]),
+    ])
+    assert pick(data, R_AND_D, end, "quarter").amount.value == 20
+    assert pick(data, R_AND_D, end, "half_year", view="as_of").amount.value == 50
+    quarter = pick(data, R_AND_D, end, "quarter", view="as_of")
+    assert quarter.status == "held" and quarter.amount.value is None
+    assert {s.accession for s in quarter.sources} == {"q2", "amended"}
+
+
+def test_actual_fiscal_boundary_can_correct_bad_sec_fp_labels(tmp_path):
+    # Disney's 2022 quarters are labelled FY in Company Facts; Honeywell's
+    # September 2021 quarter is labelled Q2. Adjacent filed dates identify them.
+    data = make_inputs(tmp_path, "DIS", [
+        filing("year", "10-K", "2024-12-31", "2025-02-01T14:00:00Z",
+               [(ISSUANCE, "USD", 100)], start="2024-01-01"),
+        filing("q1", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z",
+               [(ISSUANCE, "USD", 10)], fp="FY"),
+        filing("q2", "10-Q", "2025-06-30", "2025-08-01T14:00:00Z",
+               [(ISSUANCE, "USD", 25)], fp="FY"),
+        filing("q3", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z",
+               [(ISSUANCE, "USD", 40)], fp="Q2"),
+    ])
+    for end, kind, amount in [
+        ("2025-03-31", "quarter", 10), ("2025-06-30", "half_year", 25),
+        ("2025-09-30", "nine_months", 40),
+    ]:
+        assert pick(data, "common_stock_issuance_proceeds", end, kind).amount.value == amount
+
+
+@pytest.mark.parametrize("fp", ["", "FY", "Q4"])
+def test_unanchored_invalid_or_missing_fp_does_not_infer_ytd(tmp_path, fp):
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("unknown", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z",
+               [(ISSUANCE, "USD", 10)], fp=fp,
+               other=[(ISSUANCE, "USD", "2024-07-01", "2025-03-31", 90)]),
+    ])
+    assert not list(data.observations())
+
+
+def test_q3_filing_with_only_quarter_duration_yields_no_ytd(tmp_path):
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("q3", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z",
+               [(ISSUANCE, "USD", 10)], start="2025-07-01", fp="Q3"),
+    ])
+    rows = [row for row in data.observations() if row.concept == "common_stock_issuance_proceeds"]
+    assert [(row.period_kind, row.start, row.amount.value) for row in rows] == [
+        ("quarter", date(2025, 7, 1), 10),
+    ]
+
+
+def test_ambiguous_unanchored_duration_has_no_selected_period(tmp_path):
+    end = "2025-03-31"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("q1", "10-Q", end, "2025-05-01T14:00:00Z", [(ISSUANCE, "USD", 10)],
+               other=[(ISSUANCE, "USD", "2025-01-04", end, 15)]),
+    ])
+    assert not list(data.observations())

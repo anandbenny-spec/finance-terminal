@@ -27,6 +27,7 @@ from ft.equity.us_universe import UsCompany, load_us_config
 TAGS_FILE = edgar.TAGS_FILE.with_name("quality_us_tags.yaml")
 ONE_DAY = timedelta(days=1)
 QUARTERS = {"Q": 1, "6M": 2, "9M": 3, "FY": 4}
+QUARTER_DURATIONS = {"Q1": "Q", "Q2": "6M", "Q3": "9M"}
 PeriodKind = Literal["quarter", "half_year", "nine_months", "year", "transition"]
 View = Literal["original", "as_of"]
 Status = Literal["filed", "derived", "held", "missing"]
@@ -130,21 +131,33 @@ class _Submission:
 class _Report:
     meta: _Submission
     facts: edgar.Filing | None
+    fiscal_periods: frozenset[str] = frozenset()
+
+    @cached_property
+    def fiscal_duration(self) -> str | None:
+        # Company Facts fp describes the filing, not each fact's duration.
+        # A Q1 filing can contain trailing six-, nine- or twelve-month facts.
+        if self.meta.form == "10-K":
+            return "FY"
+        if self.meta.form == "10-Q" and len(self.fiscal_periods) == 1:
+            return QUARTER_DURATIONS.get(next(iter(self.fiscal_periods)))
+        return None
+
+    @cached_property
+    def start_candidates(self) -> dict[str, set[date]]:
+        if self.facts is None:
+            return {}
+        candidates: dict[str, set[date]] = {}
+        for fact in self.facts.durations():
+            if fact.end == self.meta.report_end and fact.unit in {edgar.MONEY, edgar.PER_SHARE, edgar.SHARES}:
+                candidates.setdefault(fact.kind, set()).add(fact.start)
+        return candidates
 
     @cached_property
     def starts(self) -> dict[str, date]:
-        if self.facts is None:
-            return {}
-        counts: dict[str, Counter[date]] = {}
-        for fact in self.facts.durations():
-            if fact.end == self.meta.report_end and fact.unit in {edgar.MONEY, edgar.PER_SHARE, edgar.SHARES}:
-                counts.setdefault(fact.kind, Counter())[fact.start] += 1
-        starts = {}
-        for kind, candidates in counts.items():
-            ranked = candidates.most_common(2)
-            if len(ranked) == 1 or ranked[0][1] > ranked[1][1]:
-                starts[kind] = ranked[0][0]
-        return starts
+        # Do not vote a competing start into existence. A known fiscal
+        # boundary can resolve an ambiguity; otherwise leave it unresolved.
+        return {kind: next(iter(starts)) for kind, starts in self.start_candidates.items() if len(starts) == 1}
 
     def values(self, tag: str, unit: str, start: date, end: date) -> set[Decimal]:
         return self.facts.get(tag, unit, start, end) if self.facts else set()
@@ -184,10 +197,13 @@ type _Amendments = dict[tuple[int, date, str], list[_Report]]
 def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
     # The most recent same-fiscal-start report is the only possible subtraction input.
     preceding: dict[tuple[int, date, int], _Period] = {}
+    latest: dict[int, _Period] = {}
+    durations = {ordinal: duration for duration, ordinal in QUARTERS.items()}
     for report in reports:
         form = report.meta.form
         starts = report.starts
         if form in {"10-KT", "10-QT"}:
+            latest.pop(report.meta.cik, None)
             # Transition periods may have irregular durations. Use the dominant observed exact start.
             dominant = Counter(
                 key[2] for key in report.facts.facts if key[2] is not None and key[3] == report.meta.report_end
@@ -196,16 +212,40 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
             if ranked and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]):
                 yield _Period(report, ranked[0][0], "transition", None, None)
             continue
-        duration = "FY" if form == "10-K" else next((k for k in ("9M", "6M", "Q") if k in starts), "")
-        if duration not in starts:
+        duration = report.fiscal_duration
+        previous = latest.get(report.meta.cik)
+        anchor = None
+        if (previous and previous.ordinal is not None
+                and 80 <= (report.meta.report_end - previous.end).days <= 100):
+            next_ordinal = previous.ordinal % 4 + 1
+            expected_form = "10-K" if next_ordinal == 4 else "10-Q"
+            if form == expected_form:
+                # Consecutive exact fiscal boundaries outrank even fp:
+                # some SEC accessions have incorrect filing-period labels.
+                duration = durations[next_ordinal]
+                anchor = previous.end + ONE_DAY if next_ordinal == 1 else previous.start
+        if duration is None:
+            # No unambiguous filing-period metadata: do not infer an ordinal
+            # from a trailing duration. There is no safe primary period.
             continue
-        start, ordinal = starts[duration], QUARTERS[duration]
+        start = anchor if anchor in report.start_candidates.get(duration, ()) else (
+            starts.get(duration) if anchor is None else None
+        )
+        if start is None:
+            if duration in ("6M", "9M"):
+                quarter = previous.end + ONE_DAY if anchor is not None else starts.get("Q")
+                if quarter in report.start_candidates.get("Q", ()):
+                    # A quarter-only presentation is not evidence of a YTD value.
+                    yield _Period(report, quarter, "quarter", quarter, None)
+            continue
+        ordinal = QUARTERS[duration]
         prior = preceding.get((report.meta.cik, start, ordinal - 1))
         quarter_start = start if ordinal == 1 else prior.end + ONE_DAY if prior else starts.get("Q")
         if quarter_start is not None and not 80 <= (report.meta.report_end - quarter_start).days + 1 <= 100:
             quarter_start = None
         p = _Period(report, start, edgar.YTD_KIND[duration], quarter_start, ordinal, prior)
         preceding[report.meta.cik, start, ordinal] = p
+        latest[report.meta.cik] = p
         yield p
 
 
@@ -349,6 +389,11 @@ class IssuerFacts:
     def _quarter(
         self, period: _Period, rule: _Rule, primary: Observation, direct: Observation, amendments: _Amendments,
     ) -> Observation:
+        if direct.sources and primary.sources and direct.sources[0].accession != primary.sources[0].accession:
+            # An amendment may change only one presentation. A stale quarter
+            # cannot be treated as consistent with a separately revised YTD.
+            return _held(direct, "Quarter and cumulative facts belong to different filing vintages.",
+                         direct.sources + primary.sources)
         if direct.status != "missing" or not rule.additive:
             return direct
         if primary.status == "held":
@@ -367,6 +412,10 @@ class IssuerFacts:
             ))
         previous = prior.sources[0]
         sources = (current, previous)
+        latest_prior = self._select(period.prior, direct.concept, rule, "primary", amendments)
+        if latest_prior.sources != prior.sources or latest_prior.status != prior.status:
+            return _held(direct, "Preceding cumulative fact has a later incompatible filing vintage.",
+                         sources + latest_prior.sources)
         if (current.tag, current.cik, current.unit, current.start) != (
             previous.tag, previous.cik, previous.unit, previous.start,
         ):
@@ -402,6 +451,8 @@ def _check_shares(report: _Report, concept: str, shares: FactSource) -> _Selecti
     sources = (shares, *earnings, *eps)
     if shares.value <= 0:
         return _Selection("held", "A weighted-average EPS denominator must be positive.", sources)
+    if len(earnings) > 1 or len(eps) > 1:
+        return _Selection("held", "Conflicting exact-period earnings numerator or EPS evidence.", sources)
     if len(earnings) == len(eps) == 1 and eps[0].value.copy_abs() > Decimal("0.005"):
         with localcontext(Context(prec=50)):
             reported = earnings[0].value
@@ -465,14 +516,19 @@ def _read_reports(
         if int(source["cik"]) != cik:
             raise ValueError(f"{name}: unexpected Company Facts CIK")
         submissions = {a: r for a, r in submissions.items() if r.report_end >= historical_floor}
+        fiscal_periods: dict[str, set[str]] = {}
         for body in source["facts"].get("us-gaap", {}).values():
             for unit, entries in body["units"].items():
                 body["units"][unit] = [
                     entry for entry in entries
                     if (meta := submissions.get(entry.get("accn"))) and entry.get("form") == meta.form
                 ]
+                for entry in body["units"][unit]:
+                    fp = entry.get("fp")
+                    if isinstance(fp, str) and fp:
+                        fiscal_periods.setdefault(entry["accn"], set()).add(fp)
         for accession, facts in edgar.filings_of(cik, source).items():
-            yield _Report(submissions[accession], facts)
+            yield _Report(submissions[accession], facts, frozenset(fiscal_periods.get(accession, ())))
 
 
 def load_sec_archive(
