@@ -216,6 +216,7 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
         previous = latest.get(report.meta.cik)
         anchor = None
         if (previous and previous.ordinal is not None
+                and previous.report.meta.accepted < report.meta.accepted
                 and 80 <= (report.meta.report_end - previous.end).days <= 100):
             next_ordinal = previous.ordinal % 4 + 1
             expected_form = "10-K" if next_ordinal == 4 else "10-Q"
@@ -240,6 +241,8 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
             continue
         ordinal = QUARTERS[duration]
         prior = preceding.get((report.meta.cik, start, ordinal - 1))
+        if prior and prior.report.meta.accepted >= report.meta.accepted:
+            prior = None
         quarter_start = start if ordinal == 1 else prior.end + ONE_DAY if prior else starts.get("Q")
         if quarter_start is not None and not 80 <= (report.meta.report_end - quarter_start).days + 1 <= 100:
             quarter_start = None

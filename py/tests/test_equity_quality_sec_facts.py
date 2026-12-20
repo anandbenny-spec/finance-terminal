@@ -611,3 +611,34 @@ def test_ambiguous_unanchored_duration_has_no_selected_period(tmp_path):
                other=[(ISSUANCE, "USD", "2025-01-04", end, 15)]),
     ])
     assert not list(data.observations())
+
+
+def test_late_filed_predecessor_does_not_set_earlier_accessions_fiscal_start(tmp_path):
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("late-q1", "10-Q", "2025-03-31", "2025-08-02T14:00:00Z",
+               [(ISSUANCE, "USD", 10)]),
+        filing("q2", "10-Q", "2025-06-30", "2025-08-01T14:00:00Z",
+               [(ISSUANCE, "USD", 25)], fp="FY"),
+    ])
+    # There is no valid filing-period label and the only possible prior
+    # boundary was not public when q2 was accepted.
+    assert not any(row.period_accession == "q2" for row in data.observations())
+
+
+@pytest.mark.parametrize("revise_both", [True, False])
+def test_direct_quarter_amendment_requires_compatible_ytd_vintage(tmp_path, revise_both):
+    end = "2025-06-30"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("q2", "10-Q", end, "2025-08-01T14:00:00Z",
+               [(RD, "USD", 40)], other=[(RD, "USD", "2025-04-01", end, 20)]),
+        filing("amended", "10-Q/A", end, "2025-08-02T14:00:00Z",
+               [(RD, "USD", 45)] if revise_both else [], other=[(RD, "USD", "2025-04-01", end, 25)]),
+    ])
+    original = pick(data, R_AND_D, end, "quarter")
+    updated = pick(data, R_AND_D, end, "quarter", view="as_of")
+    assert original.amount.value == 20
+    if revise_both:
+        assert updated.status == "filed" and updated.amount.value == 25
+    else:
+        assert updated.status == "held" and updated.amount.value is None
+        assert {s.accession for s in updated.sources} == {"q2", "amended"}

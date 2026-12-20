@@ -88,3 +88,30 @@ component with its own source trace. Substituting the full 3,509 SBC amount
 while retaining the 658 line repeats the 29 component and the framework
 rejects that bridge. The filing's aggregate tax adjustment relates to net
 income and the operating-income regression uses pretax amounts.
+
+## Supplemental SEC fiscal periods and evidence (FQ-03)
+
+The filing's Company Facts `fp` (filing fiscal period) is not a duration
+label for individual facts: quarterly filings may include trailing six,
+nine or twelve months. For regular quarterly reports, an unambiguous `fp`
+identifies the expected fiscal duration, unless a preceding, already
+accepted report establishes the adjacent fiscal boundary. The latter can
+correct a mislabeled filing. Use only an observed exact start for that
+duration. Competing starts without a fiscal anchor, and unknown quarterly
+ordinals without an anchor, produce no selected primary period. A verified
+quarter-only presentation does not establish a cumulative value.
+
+A share denominator with conflicting same-period EPS or earnings numerator
+candidates is held even if the count is large. A unique specific EPS
+numerator still takes precedence over consolidated net income, which can
+measure different earnings. Neither a bulk tag nor a scale tie proves
+statement scope; the existing accession-specific scope checks remain.
+
+The original view does not use amendments. In the as-of view, a direct
+quarter and cumulative fact from different filing vintages are not treated
+as a compatible quarter; retain the sources and hold the quarter. An
+additive quarter derived by subtraction also holds if the selected
+preceding cumulative fact has since been superseded. The historical
+as-of cutoff can still establish the original reviewed source pair. These
+are conservative holds, not an assertion that the underlying figures
+are necessarily wrong.
