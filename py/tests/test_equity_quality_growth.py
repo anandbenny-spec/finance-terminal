@@ -12,7 +12,8 @@ def series(*values):
     return tuple(
         AnnualObservation(
             year, date(year - 1, 4, 1), date(year, 3, 31),
-            Decimal(value) if value is not None else None, "INR", "consolidated:ind_as", f"filing-{year}",
+            Decimal(value) if value is not None else None, "INR", "consolidated:ind_as:reported", f"filing-{year}",
+            entity_id="issuer-1", metric="revenue", unit_power=6,
         )
         for year, value in enumerate(values, start=2019)
     )
@@ -119,7 +120,10 @@ def test_consecutive_52_and_53_week_years_are_valid():
     rows = []
     for year, days, value in [(2020, 364, 100), (2021, 371, 120), (2022, 364, 144)]:
         end = start + timedelta(days=days - 1)
-        rows.append(AnnualObservation(year, start, end, Decimal(value), "USD", "consolidated:us_gaap"))
+        rows.append(AnnualObservation(
+            year, start, end, Decimal(value), "USD", "consolidated:us_gaap:reported",
+            entity_id="issuer-2", metric="net_income", unit_power=0,
+        ))
         start = end + timedelta(days=1)
 
     result = calculate_growth(rows, end_year=2022, intervals=2)
@@ -142,7 +146,7 @@ def test_shortened_and_noncontiguous_periods_are_held():
 
 def test_mixed_currency_and_basis_are_rejected():
     prior, current = series(100, 110)
-    mixed = replace(current, currency="USD", basis="standalone:ind_as")
+    mixed = replace(current, currency="USD", basis="standalone:ind_as:reported")
     result = calculate_growth([prior, mixed], end_year=2020, intervals=1)
     holds = (Hold(HeldReason.MIXED_CURRENCY, (2019, 2020)), Hold(HeldReason.MIXED_BASIS, (2019, 2020)))
 
@@ -230,3 +234,76 @@ def test_missing_value_preserves_currency_and_dated_merger_evidence():
     for estimate in (result.latest.growth, result.latest.absolute_change, result.cagr, result.mean):
         assert estimate.value is None
         assert estimate.holds == expected
+
+
+def test_legacy_rows_without_entity_metric_or_scale_cannot_produce_growth():
+    # These could be different companies, metrics or scales and the old
+    # observation contract cannot tell. Missing identity must hold every result.
+    rows = (
+        AnnualObservation(2019, date(2018, 4, 1), date(2019, 3, 31), Decimal(100), "INR", "consolidated:ind_as"),
+        AnnualObservation(2020, date(2019, 4, 1), date(2020, 3, 31), Decimal(200), "INR", "consolidated:ind_as"),
+    )
+    result = calculate_growth(rows, end_year=2020, intervals=1)
+    assert result.latest.growth.value is result.latest.absolute_change.value is result.cagr.value is None
+
+
+@pytest.mark.parametrize(("currency", "basis"), [
+    ("usd", "anything"), ("12!", "anything"), ("INR", "wrong"),
+    ("INR", "consolidated:ind_as"), (None, None), (b"INR", 7),
+])
+def test_invalid_accounting_metadata_cannot_produce_growth(currency, basis):
+    rows = tuple(replace(row, currency=currency, basis=basis) for row in series(100, 200))
+    result = calculate_growth(rows, end_year=2020, intervals=1)
+    assert result.latest.growth.value is result.latest.absolute_change.value is result.cagr.value is None
+
+
+@pytest.mark.parametrize(("field", "value", "reason"), [
+    ("entity_id", "other-issuer", HeldReason.MIXED_ENTITY),
+    ("metric", "net_income", HeldReason.MIXED_METRIC),
+    ("unit_power", 7, HeldReason.MIXED_UNIT_SCALE),
+    ("currency", "USD", HeldReason.MIXED_CURRENCY),
+    ("basis", "consolidated:us_gaap:reported", HeldReason.MIXED_BASIS),
+    ("basis", "consolidated:ind_as:management_adjusted", HeldReason.MIXED_BASIS),
+    ("basis", "standalone:ind_as:reported", HeldReason.MIXED_BASIS),
+])
+def test_mixed_identity_holds_pair_and_window_but_retains_independent_eligible_pair(field, value, reason):
+    first, second, third = series(100, 110, 121)
+    changed = replace(third, **{field: value})
+    result = calculate_growth((first, second, changed), end_year=2021, intervals=2)
+    assert result.annual[0].growth.value == Decimal("0.1")
+    assert result.latest.absolute_change.value is result.latest.growth.value is None
+    hold = Hold(reason, (2020, 2021))
+    assert result.latest.absolute_change.holds == result.latest.growth.holds == (hold,)
+    for estimate in (result.cagr, result.mean, result.median, result.sample_stdev, result.mad):
+        assert estimate.value is None and estimate.holds == (hold,)
+        assert estimate.observations == (first, second, changed)
+
+
+@pytest.mark.parametrize(("field", "value", "reason"), [
+    ("entity_id", None, HeldReason.MISSING_ENTITY),
+    ("entity_id", "  ", HeldReason.MISSING_ENTITY),
+    ("entity_id", " issuer-1", HeldReason.INVALID_ENTITY),
+    ("entity_id", 5, HeldReason.INVALID_ENTITY),
+    ("metric", "", HeldReason.MISSING_METRIC),
+    ("metric", "net income", HeldReason.INVALID_METRIC),
+    ("metric", 1, HeldReason.INVALID_METRIC),
+    ("unit_power", None, HeldReason.MISSING_UNIT_SCALE),
+    ("unit_power", True, HeldReason.INVALID_UNIT_SCALE),
+    ("unit_power", 6.0, HeldReason.INVALID_UNIT_SCALE),
+    ("unit_power", Decimal(6), HeldReason.INVALID_UNIT_SCALE),
+    ("unit_power", "6", HeldReason.INVALID_UNIT_SCALE),
+    ("currency", "inr", HeldReason.INVALID_CURRENCY),
+    ("currency", 1, HeldReason.INVALID_CURRENCY),
+    ("basis", "consolidated:ind_as", HeldReason.INVALID_BASIS),
+    ("basis", "consolidated:invented:reported", HeldReason.INVALID_BASIS),
+    ("basis", "unknown:ind_as:reported", HeldReason.INVALID_BASIS),
+    ("basis", "consolidated:ind_as:adjusted", HeldReason.INVALID_BASIS),
+    ("basis", 5, HeldReason.INVALID_BASIS),
+])
+def test_malformed_identity_is_held_even_when_both_years_match(field, value, reason):
+    rows = tuple(replace(row, **{field: value}) for row in series(100, 110))
+    result = calculate_growth(rows, end_year=2020, intervals=1)
+    assert result.latest.growth.holds == result.latest.absolute_change.holds == (
+        Hold(reason, (2019,)), Hold(reason, (2020,)),
+    )
+    assert result.latest.growth.value is result.latest.absolute_change.value is result.cagr.value is None

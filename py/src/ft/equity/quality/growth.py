@@ -1,7 +1,8 @@
 """Offline historical growth for one metric on Finance Terminal's FQ-02 research lane."""
 
+import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from enum import StrEnum
@@ -13,14 +14,20 @@ from ft.equity.metrics import Break, month_end
 _ARITHMETIC = Context(prec=34, rounding=ROUND_HALF_EVEN)
 _WEEK_BASED_DAYS = (364, 371)
 _CALENDAR_DAYS = (365, 366)
+_SCOPES = {"consolidated", "standalone"}
+_STANDARDS = {"us_gaap", "ind_as", "indian_gaap"}
+_REPRESENTATIONS = {"reported", "management_adjusted", "terminal_normalised"}
 
 
 @dataclass(frozen=True)
 class AnnualObservation:
     """One fiscal-year value, with inclusive dates and an explicit statement/accounting basis.
 
-    Supply one metric in consistent units throughout. Use the filing's fiscal-year label
-    and include the reporting representation in the basis where applicable.
+    Supply the filing's fiscal-year label, stable issuer ID, canonical metric
+    code, uppercase reporting currency, integer decimal unit power (6 means
+    millions), and basis as scope:accounting_standard:representation. Missing,
+    malformed or mixed identities hold both rates and absolute changes.
+    IDs and metric codes must be assigned from source evidence by the caller.
     """
 
     year: int
@@ -30,6 +37,10 @@ class AnnualObservation:
     currency: str
     basis: str
     source: str | None = None
+    _: KW_ONLY
+    entity_id: str | None = None
+    metric: str | None = None
+    unit_power: int | None = None
 
     @property
     def days(self) -> int:
@@ -44,9 +55,20 @@ class HeldReason(StrEnum):
     NON_ANNUAL_PERIOD = "non_annual_period"
     UNALIGNED_PERIODS = "unaligned_periods"
     MISSING_CURRENCY = "missing_currency"
+    INVALID_CURRENCY = "invalid_currency"
     MIXED_CURRENCY = "mixed_currency"
     MISSING_BASIS = "missing_basis"
+    INVALID_BASIS = "invalid_basis"
     MIXED_BASIS = "mixed_basis"
+    MISSING_ENTITY = "missing_entity"
+    INVALID_ENTITY = "invalid_entity"
+    MIXED_ENTITY = "mixed_entity"
+    MISSING_METRIC = "missing_metric"
+    INVALID_METRIC = "invalid_metric"
+    MIXED_METRIC = "mixed_metric"
+    MISSING_UNIT_SCALE = "missing_unit_scale"
+    INVALID_UNIT_SCALE = "invalid_unit_scale"
+    MIXED_UNIT_SCALE = "mixed_unit_scale"
     STRUCTURAL_BREAK = "structural_break"
     ZERO_PRIOR_VALUE = "zero_prior_value"
     LOSS_YEAR = "loss_year"
@@ -99,6 +121,41 @@ class GrowthWindow:
         return self.annual[-1]
 
 
+def _valid_entity(value: object) -> bool:
+    return isinstance(value, str) and bool(value) and value == value.strip()
+
+
+def _valid_metric(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]*", value) is not None
+
+
+def _valid_currency(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[A-Z]{3}", value) is not None
+
+
+def _valid_basis(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    fields = value.split(":")
+    return (len(fields) == 3 and fields[0] in _SCOPES and fields[1] in _STANDARDS
+            and fields[2] in _REPRESENTATIONS)
+
+
+def _valid_unit_scale(value: object) -> bool:
+    return type(value) is int
+
+
+# Each field's independent identity validation and equality requirements.
+_IDENTITY_FIELDS = (
+    ("currency", _valid_currency, HeldReason.MISSING_CURRENCY, HeldReason.INVALID_CURRENCY, HeldReason.MIXED_CURRENCY),
+    ("basis", _valid_basis, HeldReason.MISSING_BASIS, HeldReason.INVALID_BASIS, HeldReason.MIXED_BASIS),
+    ("entity_id", _valid_entity, HeldReason.MISSING_ENTITY, HeldReason.INVALID_ENTITY, HeldReason.MIXED_ENTITY),
+    ("metric", _valid_metric, HeldReason.MISSING_METRIC, HeldReason.INVALID_METRIC, HeldReason.MIXED_METRIC),
+    ("unit_power", _valid_unit_scale, HeldReason.MISSING_UNIT_SCALE,
+     HeldReason.INVALID_UNIT_SCALE, HeldReason.MIXED_UNIT_SCALE),
+)
+
+
 def _observation_holds(year: int, rows: list[AnnualObservation]) -> tuple[Hold, ...]:
     if not rows:
         return (Hold(HeldReason.MISSING_YEAR, (year,)),)
@@ -115,10 +172,12 @@ def _observation_holds(year: int, rows: list[AnnualObservation]) -> tuple[Hold, 
         row.days in _CALENDAR_DAYS and row.start.day == 1 and row.end == month_end(row.start, 11)
     ):
         reasons.append(HeldReason.NON_ANNUAL_PERIOD)
-    if not row.currency.strip():
-        reasons.append(HeldReason.MISSING_CURRENCY)
-    if not row.basis.strip():
-        reasons.append(HeldReason.MISSING_BASIS)
+    for field, valid, missing, invalid, _ in _IDENTITY_FIELDS:
+        value = getattr(row, field)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            reasons.append(missing)
+        elif not valid(value):
+            reasons.append(invalid)
     return tuple(Hold(reason, (year,)) for reason in reasons)
 
 
@@ -131,10 +190,10 @@ def _pair_holds(
         (prior.days in _WEEK_BASED_DAYS) != (current.days in _WEEK_BASED_DAYS)
     ):
         holds.append(Hold(HeldReason.UNALIGNED_PERIODS, years))
-    if prior.currency.strip() and current.currency.strip() and prior.currency != current.currency:
-        holds.append(Hold(HeldReason.MIXED_CURRENCY, years))
-    if prior.basis.strip() and current.basis.strip() and prior.basis != current.basis:
-        holds.append(Hold(HeldReason.MIXED_BASIS, years))
+    for field, valid, _, _, mixed in _IDENTITY_FIELDS:
+        before, after = getattr(prior, field), getattr(current, field)
+        if valid(before) and valid(after) and before != after:
+            holds.append(Hold(mixed, years))
     # Match the existing CAGR break boundary, including breaks inside the base fiscal year.
     inside = tuple(event for event in breaks if prior.start < event.effective <= current.end)
     if inside:
@@ -202,7 +261,8 @@ def calculate_growth(
             rows[row.year].append(row)
     for candidates in rows.values():
         candidates.sort(key=lambda row: (
-            row.start, row.end, str(row.value), row.currency, row.basis, row.source is not None, row.source or "",
+            row.start, row.end, str(row.value), row.source is not None, str(row.source or ""),
+            *(repr(getattr(row, field)) for field, *_ in _IDENTITY_FIELDS),
         ))
     examined = tuple(row for year in years for row in rows[year])
     events = tuple(sorted(breaks, key=lambda event: (event.effective, event.kind, event.source, event.curated)))
