@@ -103,7 +103,11 @@ the corresponding 80–100 days per quarter and the form matches the expected
 ordinal. The selected cumulative start must still be observed exactly.
 An intervening report with incompatible durations or later acceptance
 does not erase previously available verified evidence. A missing annual
-boundary cannot establish the next fiscal start. A transition establishes
+boundary cannot establish the next fiscal start. A conflict between the
+known calendar and filing form, or a quarterly filing beyond the known
+fiscal year, suppresses the cumulative classification. A uniquely supported
+standalone quarter remains available without advancing that contradicted
+calendar or providing a subtraction input. A transition establishes
 the next fiscal start at its report end plus one day, only for filings
 accepted strictly after it. Prior calendar evidence cannot cross that
 transition, and the original periods of earlier-accepted filings remain
@@ -115,8 +119,9 @@ ordinals without an anchor, produce no selected primary period. A verified
 quarter-only presentation preserves the fiscal boundary for subsequent filings
 but does not establish a cumulative value or provide a subtraction input.
 
-A share denominator with conflicting same-period EPS or earnings numerator
-candidates is held even if the count is large. A unique specific EPS
+A share denominator with conflicting or incompatible-unit same-period EPS
+or earnings numerator candidates is held even if the count is large, in
+both original and amendment-aware views. A unique specific EPS
 numerator still takes precedence over consolidated net income, which can
 measure different earnings. Neither a bulk tag nor a scale tie proves
 statement scope; the existing accession-specific scope checks remain.
@@ -142,8 +147,9 @@ as-of cutoff can still establish the original reviewed source pair. These
 are conservative holds, not an assertion that the underlying figures
 are necessarily wrong.
 
-Distinct accessions for the same CIK, report end and base form accepted at
-the same timestamp cannot establish a filing order. A selected observation
+Distinct submission accessions for the same CIK, report end and base form
+accepted at the same timestamp cannot establish a filing order, including
+submissions without usable Company Facts. A selected observation
 view raises an explicit error identifying both accessions before emitting
 rows, even when their reported values agree, because accession-specific
 scope review and provenance may differ. The original view excludes amendments

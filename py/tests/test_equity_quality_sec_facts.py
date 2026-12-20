@@ -1043,3 +1043,17 @@ def test_conflicting_form_neither_changes_calendar_nor_supplies_subtraction(tmp_
         assert [(r.period_kind, r.amount.value) for r in wrong] == [("quarter", 20)]
         assert pick(data, R_AND_D, "2025-09-30", "nine_months", view=view).amount.value == 60
         assert not any(r.status == "derived" for r in data.observations(view=view) if r.period_accession == "q3")
+
+
+def test_conflicted_cumulative_can_preserve_exact_standalone_scope_review(tmp_path):
+    end = "2026-09-30"
+    data = make_inputs(tmp_path, "GOOGL", [
+        filing("annual", "10-K", "2025-09-30", "2025-11-01T14:00:00Z", [], start="2024-10-01"),
+        filing("0001652044-26-000084", "10-Q", end, "2026-10-31T14:00:00Z",
+               [(EXPENSE, "USD", 60)], start="2026-01-01", fp="Q3",
+               other=[(EXPENSE, "USD", "2026-07-01", end, 20)]),
+    ])
+    rows = [r for r in data.observations() if r.period_accession == "0001652044-26-000084"
+            and r.concept == "disclosed_sbc_expense"]
+    assert [(r.period_kind, r.amount.value, r.status) for r in rows] == [("quarter", 20, "filed")]
+    assert rows[0].sources[0].filing_locator == "Compensation Plans report 80 line 1"
