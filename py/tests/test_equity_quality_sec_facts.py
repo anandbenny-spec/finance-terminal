@@ -1028,3 +1028,18 @@ def test_mixed_unit_eps_is_held_at_original_and_repeated_denominator(tmp_path, t
         assert row.status == "held" and row.amount.value is None
         assert "incompatible unit" in row.amount.explanation
         assert {s.unit for s in row.sources if s.tag == f"EarningsPerShare{suffix}"} == {"USD", "USD/shares"}
+
+
+def test_conflicting_form_neither_changes_calendar_nor_supplies_subtraction(tmp_path):
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2024-12-31", "2025-02-01T14:00:00Z", [], start="2024-01-01"),
+        filing("q1", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z", [(RD, "USD", 15)]),
+        filing("wrong-annual", "10-K", "2025-06-30", "2025-08-01T14:00:00Z", [(RD, "USD", 80)],
+               start="2024-07-01", other=[(RD, "USD", "2025-04-01", "2025-06-30", 20)]),
+        filing("q3", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z", [(RD, "USD", 60)], fp="Q2"),
+    ])
+    for view in ("original", "as_of"):
+        wrong = [r for r in data.observations(view=view) if r.period_accession == "wrong-annual" and r.concept == R_AND_D]
+        assert [(r.period_kind, r.amount.value) for r in wrong] == [("quarter", 20)]
+        assert pick(data, R_AND_D, "2025-09-30", "nine_months", view=view).amount.value == 60
+        assert not any(r.status == "derived" for r in data.observations(view=view) if r.period_accession == "q3")

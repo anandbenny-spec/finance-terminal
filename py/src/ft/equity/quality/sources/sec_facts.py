@@ -261,7 +261,7 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
             or starts.get("FY") is None or starts["FY"] <= previous.end
         ):
             quarter = previous.end + ONE_DAY if steps == 1 else starts.get("Q")
-            if quarter in report.start_candidates.get("Q", ()):
+            if quarter in report.start_candidates.get("Q", ()) and quarter > previous.end:
                 yield _Period(report, quarter, "quarter", quarter, None)
             continue
         if duration is None:
@@ -408,7 +408,11 @@ class IssuerFacts:
         for report in reversed(reports):
             if cutoff is not None and report.meta.accepted > cutoff:
                 continue
-            item = self._inspect(report, concept, rule, start, period.end, presentation)
+            reviewed_presentation = presentation
+            if (period.kind == "quarter" and period.ordinal is None
+                    and self._review(report.meta.accession, concept, "quarter", start, period.end)):
+                reviewed_presentation = "quarter"
+            item = self._inspect(report, concept, rule, start, period.end, reviewed_presentation)
             if item is not None:
                 current = item
                 if concept in SHARE_CHECKS and item.status == "filed":
