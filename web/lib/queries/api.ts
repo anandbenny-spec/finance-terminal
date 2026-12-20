@@ -707,6 +707,8 @@ export type CompanyValuationRow = {
   inputs: Record<string, unknown> | null;
   model_version: string | null;
   source_key: string;
+  /** Optional during rollout of FQ-01; null when held or ineligible. Never rendered. */
+  revision_key?: string | null;
 };
 
 /** api.priced_in_operating and api.priced_in_lenders (0024): one row per company, latest run. Ranked by gap (implied minus delivered); `gap_rank` is null for a held-back or N/A row, whose `reason` says why. Operating: growth as a fraction a year; lenders: ROE as a fraction. */
@@ -748,6 +750,9 @@ export type ValuationScenarioRow = {
   state: "value" | "held" | "not_applicable";
   reason: string | null;
   label: string | null;
+  /** Opaque revision of the grid parent and its own stored terminal assumption (FQ-01). */
+  revision_key?: string | null;
+  terminal_growth_assumption?: Record<string, unknown> | null;
 };
 
 /** api.rate_decision_stats (0026): per company or peer group, bank, decision class and window: the excess-move statistics. Every figure is null while the field `equity.rate_sensitivity` is hidden; the statistics are null where n < 5 (the moves are listed instead). Excess moves are in percentage points of price change, excluding dividends. */

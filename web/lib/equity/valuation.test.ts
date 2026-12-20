@@ -42,7 +42,8 @@ describe("assumptionRows", () => {
     expect(rows.map((r) => r.id)).toEqual(["price", "revenue", "margin", "tax-near", "tax-far", "s2c", "rf", "erp", "beta", "ke", "kd", "weights", "wacc", "gt", "shares"]);
     for (const r of rows) {
       expect(r.source, r.id).not.toBe("");
-      expect(r.asOf, r.id).not.toBeNull();
+      if (r.id === "ke" || r.id === "wacc") expect(r.asOf, r.id).toBeNull();
+      else expect(r.asOf, r.id).not.toBeNull();
     }
     expect(byId("price")).toMatchObject({ value: 3456.7, asOf: "2026-10-30", kind: "price" });
     expect(byId("revenue")).toMatchObject({ value: 2.5e12, asOf: "2026-06-30" });
@@ -184,4 +185,17 @@ describe("visitorText (Review 05, finding 3): stored sources in visitor words", 
     }
     expect(assumptionRows(dirty).find((r) => r.id === "price")?.source).toBe("the latest close (Source: NSE)");
   });
+});
+
+it("does not date composite costs of capital to a single risk-free observation or book date", () => {
+  for (const run of [baselineRun(), lenderRun()]) {
+    const rows = assumptionRows(run);
+    expect(rows.find((r) => r.id === "ke")?.asOf).toBeNull();
+    if (run.kind === "dcf_default") expect(rows.find((r) => r.id === "wacc")?.asOf).toBeNull();
+  }
+});
+it("names US baseline cash according to the engine's cash-only definition", () => {
+  const def = baselineRun();
+  const inputs = { ...OPERATING_INPUTS, ...def.inputs, company: { ...OPERATING_INPUTS.company, cash_and_investments: { value: "12345", unit: "money", source: "SEC EDGAR", as_of: "2026-09-30" } } };
+  expect(assumptionRows(baselineRun({ market: "US", currency: "USD", inputs }), "US").find((r) => r.id === "cash")?.label).toBe("Cash and cash equivalents (excludes marketable securities)");
 });

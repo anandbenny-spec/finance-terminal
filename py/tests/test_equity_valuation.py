@@ -456,3 +456,23 @@ def test_edgar_rules_succession_multi_class_shares_and_tag_fallbacks():
         "RevenueFromContractWithCustomerExcludingAssessedTax"                   # red flag 10: the current tag
     assert all(f.form.split("/")[0] in E.PERIODIC_FORMS for fs in aapl.facts.values() for f in fs)
     assert E.company("AAPL").finance_cost_fy.as_of == D(2023, 9, 30)          # Apple's last year tagging interest
+
+
+def test_same_price_date_revision_can_change_value_without_changing_growth_margin_or_wacc():
+    """FQ-01: stored grid coordinates and price date are not a computation identity."""
+    original = company(revenue_cagr_3y=i(SETTINGS.grid_growth[3], "fraction"))
+    revised = replace(original, shares=i(12 * CR, "shares"))
+    m = market()
+    runs = [default_run(c, m, SETTINGS) for c in (original, revised)]
+    grids = [scenario_grid(c, m, SETTINGS) for c in (original, revised)]
+    assert original.shares.as_of == revised.shares.as_of == AS_OF
+    for field in ("margin", "wacc"):
+        assert runs[0].inputs["drivers"][field] == runs[1].inputs["drivers"][field]
+    assert runs[0].inputs["growth"]["used"] == runs[1].inputs["growth"]["used"]
+    for run, grid in zip(runs, grids, strict=True):
+        matching = [c for c in grid.cells if c.growth == Decimal(run.inputs["growth"]["used"])
+                    and c.ebit_margin == Decimal(run.inputs["drivers"]["margin"])
+                    and c.wacc == Decimal(run.inputs["drivers"]["wacc"])]
+        assert len(matching) == 1
+        assert matching[0].value_per_share == run.value_per_share
+    assert runs[0].value_per_share != runs[1].value_per_share

@@ -4,7 +4,7 @@
 // the inputs a run stored (each with its value, unit, as-of date and source) into the assumptions table's rows, and
 // finds the grid's centre and the cell a visitor's three choices name.
 import { formatCount, formatDate, formatFraction, formatShare, type Market } from "@/lib/format";
-import type { CompanyValuationRow, ForecastRow, ValuationScenarioRow } from "@/lib/queries/api";
+import type { CompanyValuationRow, FieldPolicyRow, ForecastRow, ValuationScenarioRow } from "@/lib/queries/api";
 
 type Json = Record<string, unknown>;
 
@@ -51,7 +51,7 @@ export function runOf(rows: readonly CompanyValuationRow[], kind: CompanyValuati
 
 /** The published baseline per share, never a projection field or a sensitivity cell. */
 export function baselineValue(run: CompanyValuationRow | null): number | null {
-  return run?.kind === "dcf_default" && run.status === "solved" && run.state === "value" ? num(run.result) : null;
+  return run?.kind === "dcf_default" && run.valuation_family === "operating" && run.status === "solved" && run.state === "value" ? num(run.result) : null;
 }
 
 /** The field policy that gates a run's figures (Spec 02A §3.3). */
@@ -119,6 +119,16 @@ export type AssumptionRow = {
 };
 
 const DRIVER_SOURCE = "Derived by the model from the filings";
+const CAPITAL_SOURCE = "Derived by the model from company and market inputs";
+
+/** Independent gates are checked before assumption rows cross the server/client boundary. */
+export function publishedAssumptions(rows: AssumptionRow[], policies: readonly FieldPolicyRow[]): AssumptionRow[] {
+  const shown = (key: string) => {
+    const matches = policies.filter((p) => p.field_key === key);
+    return matches.length === 1 && (matches[0].status === "shown" || matches[0].status === "labelled");
+  };
+  return rows.filter((r) => (r.id !== "beta" && r.id !== "ke" || shown("equity.beta")) && (r.id !== "kd" || shown("equity.cost_of_debt")));
+}
 
 const INTERNAL_KEY = "(?:equity|us|policy|core|ops|site|ai|semantic|api)\\.[a-z_]+";
 
@@ -214,14 +224,13 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
   if (run.kind === "implied_roe") {
     const lender = rec(inputs.lender) ?? {};
     const model = rec(inputs.model) ?? {};
-    const bookDate = storedInput(lender.pb)?.asOf ?? null;
     rows.push(
       fromInput("price", "Latest close", "price", storedInput(lender.price)),
       fromInput("pb", "Price to book", "multiple", storedInput(lender.pb)),
       fromInput("rf", "Risk-free rate", "fraction", rf, rf?.detail ? riskFreeNote(rf.detail) : null),
       fromInput("erp", "Equity risk premium", "fraction", erp, erp?.detail ? erpNote(erp.detail) : null),
       fromInput("beta", "Industry beta, as published", "beta", storedInput(lender.beta)),
-      derived("ke", "Cost of equity", "fraction", model.cost_of_equity, bookDate, DRIVER_SOURCE, "Risk-free rate plus beta times the equity risk premium"),
+      derived("ke", "Cost of equity", "fraction", model.cost_of_equity, null, CAPITAL_SOURCE, "Risk-free rate plus beta times the equity risk premium; inputs have their own observation dates"),
       derived("g", "Terminal growth", "fraction", model.terminal_growth, rf?.asOf ?? null, DRIVER_SOURCE, "Set equal to the risk-free rate"),
       fromInput("delivered", "Delivered return on equity, average", "fraction", storedInput(lender.delivered_roe)),
     );
@@ -265,7 +274,7 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
     fromInput("rf", "Risk-free rate", "fraction", rf, rf?.detail ? riskFreeNote(rf.detail) : null),
     fromInput("erp", "Equity risk premium", "fraction", erp, erp?.detail ? erpNote(erp.detail) : null),
     fromInput("beta", "Beta, bottom-up", "beta", beta, industry ? `Industry: ${industry}` : null),
-    derived("ke", "Cost of equity", "fraction", capital.cost_of_equity, rf?.asOf ?? null, DRIVER_SOURCE, "Risk-free rate plus beta times the equity risk premium"),
+    derived("ke", "Cost of equity", "fraction", capital.cost_of_equity, null, CAPITAL_SOURCE, "Risk-free rate plus beta times the equity risk premium; inputs have their own observation dates"),
     derived(
       "kd",
       "Cost of debt, before tax",
@@ -282,13 +291,13 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
     rows.push({ id: "weights", label: "Weights, equity and debt", kind: "fraction", value: we, value2: wd, held: null, asOf: mcap?.asOf ?? null, source: DRIVER_SOURCE, derived: true, note: WEIGHTS_NOTE[companyMarket] });
   }
   rows.push(
-    derived("wacc", "Cost of capital (WACC)", "fraction", baseline ? drivers.wacc : capital.wacc ?? drivers.wacc, rf?.asOf ?? null, baseline ? "Derived by the model from company and market inputs" : DRIVER_SOURCE, baseline ? "Blends the cost of equity and after-tax cost of debt using their capital weights. Used to discount future cash flows." : null),
+    derived("wacc", "Cost of capital (WACC)", "fraction", baseline ? drivers.wacc : capital.wacc ?? drivers.wacc, null, CAPITAL_SOURCE, "Blends the cost of equity and after-tax cost of debt using their capital weights. Used to discount future cash flows. Inputs have their own observation dates."),
     derived("gt", "Terminal growth", "fraction", drivers.terminal_growth, rf?.asOf ?? null, baseline ? rf?.source || "Stored model assumption" : DRIVER_SOURCE, baseline ? "Set equal to the risk-free rate. Revenue growth moves to this rate in years 6 to 10. In perpetuity, return on capital equals WACC." : "Set equal to the risk-free rate"),
     fromInput("shares", "Shares outstanding today", "shares", storedInput(company.shares)),
   );
   if (baseline) {
     rows.push(
-      fromInput("cash", "Cash and investments", "money", storedInput(company.cash_and_investments)),
+      fromInput("cash", companyMarket === "US" ? "Cash and cash equivalents (excludes marketable securities)" : "Cash and investments", "money", storedInput(company.cash_and_investments)),
       fromInput("debt", "Debt", "money", storedInput(company.debt)),
       fromInput("nci", "Non-controlling interests", "money", storedInput(company.nci)),
     );
@@ -337,6 +346,34 @@ export function gridCentre(options: GridOptions, defaultRun: CompanyValuationRow
     margin: nearest(options.margin, choice?.margin ?? null),
     wacc: nearest(options.wacc, choice?.wacc ?? null),
   };
+}
+
+
+/** No connection is inferred from matching dates, model versions or three visible drivers. */
+export function gridRevision(rows: readonly ValuationScenarioRow[]): string | null {
+  const key = text(rows[0]?.revision_key);
+  return key !== null && rows.every((r) => r.revision_key === key) ? key : null;
+}
+
+export type GridTerminal = { value: number; source: string; asOf: string | null };
+
+/** The terminal assumption travels with each grid row, including when the default valuation is N/A.
+ * Reject missing or inconsistent evidence, not just differently dated baseline inputs. */
+export function gridTerminal(rows: readonly ValuationScenarioRow[]): GridTerminal | null {
+  if (!gridRevision(rows)) return null;
+  const read = (r: ValuationScenarioRow): GridTerminal | null => {
+    if (r.state === "held") return null;
+    const input = storedInput(r.terminal_growth_assumption);
+    const raw = rec(r.terminal_growth_assumption);
+    if (!input || input.value === null || input.held || raw?.unit !== "fraction" || !input.source) return null;
+    return { value: input.value, asOf: input.asOf, source: visitorText(input.source) };
+  };
+  const first = rows[0] && read(rows[0]);
+  if (!first || !first.source) return null;
+  return rows.every((r) => {
+    const t = read(r);
+    return t !== null && t.value === first.value && t.source === first.source && t.asOf === first.asOf;
+  }) ? first : null;
 }
 
 export const cellKey = (g: number | null, m: number | null, w: number | null): string => `${g}|${m}|${w}`;

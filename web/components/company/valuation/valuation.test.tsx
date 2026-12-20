@@ -73,7 +73,7 @@ describe("the Valuation tab", () => {
       const none = text(html(valuation({ runs: [run("reverse_dcf", { status: "no_solution", state: "held", result: null, reason: "At its 3-year return on capital of 9%, below its cost of capital of 10%, faster growth lowers the model's value, so no growth rate matches the price." })] })));
       expect(none).toContain("faster growth lowers the model's value, so no growth rate matches the price.");
       expect(none).not.toContain("Implied revenue growth");
-      const na = text(html(valuation({ runs: [run("reverse_dcf", { status: "not_applicable", state: "not_applicable", result: null, delivered: null, reason: "Book value doesn't capture an insurer's value; embedded value is v2." })] }), { company: company({ valuation_family: "insurer" }) }));
+      const na = text(html(valuation({ runs: [run("reverse_dcf", { valuation_family: "insurer", status: "not_applicable", state: "not_applicable", result: null, delivered: null, reason: "Book value doesn't capture an insurer's value; embedded value is v2." })] }), { company: company({ valuation_family: "insurer" }) }));
       expect(na).toContain("Book value doesn't capture an insurer's value; embedded value is v2.");
     });
     it("shows a held delivered figure as Held with its reason", () => {
@@ -124,7 +124,7 @@ describe("the Valuation tab", () => {
     });
     it("identifies starting steps that exactly match the baseline inputs", () => {
       const def = baselineRun();
-      const t = text(html(valuation({ runs: [run("reverse_dcf"), baselineRun({ inputs: { ...def.inputs, growth: { used: "0.075" } } })] })));
+      const t = text(html(valuation({ runs: [run("reverse_dcf"), baselineRun({ result: 1111, inputs: { ...def.inputs, growth: { used: "0.075" } } })] })));
       expect(t).toContain("The initial steps match the baseline inputs.");
       expect(t).not.toContain("One or more initial steps differ from the baseline.");
     });
@@ -306,5 +306,109 @@ describe("the Valuation tab", () => {
   it("finds no banned word in the site's own text, for either kind of company", () => {
     expect(bannedWordsIn(text(html(valuation())))).toEqual([]);
     expect(bannedWordsIn(text(html(valuation({ runs: [lenderRun()] }), { company: company({ valuation_family: "lender" }) })))).toEqual([]);
+  });
+});
+
+// FQ-01 independent review regressions: API-shaped rows may predate a policy/family change or come from different revisions.
+describe("FQ-01 publication and revision regressions", () => {
+  const scenarioText = (v: ValuationData) => {
+    const markup = html(v);
+    return text(markup.slice(markup.indexOf('aria-labelledby="panel-scenario"')));
+  };
+  it("does not disclose independently hidden or missing beta and cost-of-debt assumptions", () => {
+    const absent = POLICIES.filter((p) => p.field_key !== "equity.beta" && p.field_key !== "equity.cost_of_debt");
+    for (const policies of [absent, [...absent, { field_key: "equity.beta", status: "hidden" as const, label: null }, { field_key: "equity.cost_of_debt", status: "hidden" as const, label: null }]]) {
+      const t = text(html(valuation({ policies })));
+      expect(t).not.toContain("Beta, bottom-up 0.90");
+      expect(t).not.toContain("Industry: Software (System and Application)");
+      expect(t).not.toContain("Cost of debt, before tax 7.31%");
+      expect(t).not.toContain("Bounded up to the gross 10-year yield");
+    }
+  });
+  it.each(["lender", "insurer", "mixed", null])("does not publish stale operating DCFs for current family %s", (family) => {
+    const t = text(html(valuation(), { company: company({ valuation_family: family }) }));
+    expect(t).not.toContain("₹1,345.67");
+    expect(t).not.toContain("₹1,111.00");
+    expect(t).toContain("Operating DCF is not applicable");
+  });
+  it("never links independently fetched same-date revisions just because the three visible inputs match", () => {
+    const def = baselineRun();
+    const v = valuation({ runs: [baselineRun({ revision_key: "fixture-dcf-revision-b", inputs: { ...def.inputs, growth: { used: "0.075" } } })] });
+    // Same price date and exactly the same grid coordinates, but the stored value is different.
+    expect(scenarioText(v)).not.toContain("The initial steps match the baseline inputs.");
+    expect(scenarioText(v)).toContain("cannot verify");
+  });
+  it("identifies terminal growth as unavailable for an unlinked grid instead of implying baseline assumptions apply", () => {
+    const t = scenarioText(valuation({ runs: [baselineRun({ as_of: "2026-11-06", revision_key: "fixture-dcf-revision-b" })], scenarios: grid().map((r) => ({ ...r, terminal_growth_assumption: null })) }));
+    expect(t).toContain("Terminal growth assumption is unavailable");
+    expect(t).not.toContain("5.31%");
+  });
+});
+
+describe("FQ-01 revision-linked grid evidence", () => {
+  const section = (v: ValuationData, over: Parameters<typeof page>[0] = {}) => {
+    const markup = html(v, over);
+    return text(markup.slice(markup.indexOf('aria-labelledby="panel-scenario"')));
+  };
+  it("shows the grid's own rate and source even with no baseline, a missing growth baseline, or a newer unrelated one", () => {
+    const scenarios = grid().map((r) => ({ ...r, terminal_growth_assumption: { value: "0.0442", unit: "fraction", as_of: "2026-09-15", source: "Stored grid rate" } }));
+    for (const runs of [[], [baselineRun({ status: "not_applicable", state: "not_applicable", result: null })], [baselineRun({ as_of: "2026-11-06", revision_key: "fixture-newer" })]]) {
+      const t = section(valuation({ runs, scenarios }));
+      expect(t).toContain("Terminal growth: 4.42% (set equal to the risk-free rate; Stored grid rate, as of 15 Sep 2026)");
+      expect(t).not.toContain("5.31%");
+      expect(t).toContain("₹1,111.00 per share");
+    }
+  });
+  it("never uses baseline hints for a legacy grid without revision metadata, even with matching dates", () => {
+    const t = section(valuation({ scenarios: grid().map((r) => ({ ...r, revision_key: null })) }));
+    expect(t).toContain("cannot verify");
+    expect(t).toContain("Starting grid steps are the middle available steps.");
+    expect(t).toContain("Terminal growth assumption is unavailable");
+  });
+  it("holds mixed revisions, even on a single price date, and refuses cross-currency or cross-company grids", () => {
+    for (const scenarios of [
+      grid().map((r, i) => i === 0 ? { ...r, revision_key: "other" } : r),
+      grid().map((r, i) => i === 0 ? { ...r, revision_key: null } : r),
+      grid().map((r, i) => i === 0 ? { ...r, currency: "USD" as const } : r),
+      grid().map((r, i) => i === 0 ? { ...r, slug: "other" } : r),
+    ]) {
+      const t = section(valuation({ scenarios }));
+      expect(t).toContain("inconsistent stored revision or valuation evidence");
+      expect(t).not.toContain("₹1,111.00");
+    }
+  });
+  it("does not vouch for contradictory values at the exact baseline coordinates, even with a matching revision", () => {
+    const def = baselineRun();
+    const t = section(valuation({ runs: [baselineRun({ inputs: { ...def.inputs, growth: { used: "0.075" } } })] }));
+    expect(t).toContain("inconsistent stored revision or valuation evidence");
+    expect(t).not.toContain("The initial steps match the baseline inputs.");
+    expect(t).not.toContain("₹1,111.00");
+  });
+  it("holds only terminal metadata when the grid has inconsistent or missing rate evidence", () => {
+    for (const scenarios of [grid().map((r, i) => i ? r : { ...r, terminal_growth_assumption: null }), grid().map((r, i) => i ? r : { ...r, terminal_growth_assumption: { ...OPERATING_INPUTS.market.risk_free, source: "A different source" } })]) {
+      const t = section(valuation({ scenarios }));
+      expect(t).toContain("Terminal growth assumption is unavailable");
+      expect(t).not.toContain("5.31%");
+      expect(t).toContain("₹1,111.00 per share");
+    }
+  });
+  it("independently displays the permitted beta or debt cost and does not disclose the other", () => {
+    const beta = text(html(valuation({ policies: POLICIES.filter((p) => p.field_key !== "equity.cost_of_debt") })));
+    expect(beta).toContain("Beta, bottom-up 0.90");
+    expect(beta).not.toContain("Cost of debt, before tax 7.31%");
+    const debt = text(html(valuation({ policies: POLICIES.filter((p) => p.field_key !== "equity.beta") })));
+    expect(debt).toContain("Cost of debt, before tax 7.31%");
+    expect(debt).not.toContain("Beta, bottom-up 0.90");
+    expect(debt).not.toContain("Cost of equity 11.81%");
+    expect(debt).toContain("Model-implied baseline value ₹1,345.67");
+    const lender = text(html(valuation({ runs: [lenderRun()], scenarios: [], policies: POLICIES.filter((p) => p.field_key !== "equity.beta") }), { company: company({ valuation_family: "lender" }) }));
+    expect(lender).not.toContain("Industry beta, as published 1.05");
+    expect(lender).not.toContain("Cost of equity 12.86%");
+    expect(lender).toContain("Implied return on equity 15.3%");
+  });
+  it("does not format a foreign-currency baseline as the company's own currency", () => {
+    const t = text(html(valuation({ runs: [baselineRun({ currency: "USD", market: "US" })] })));
+    expect(t).not.toContain("Model-implied baseline value");
+    expect(t).not.toContain("₹1,345.67");
   });
 });

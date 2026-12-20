@@ -47,6 +47,7 @@ export function lenderRun(over: Partial<CompanyValuationRow> = {}): CompanyValua
 export function baselineRun(over: Partial<CompanyValuationRow> = {}): CompanyValuationRow {
   return run("dcf_default", {
     result: 1345.67,
+    revision_key: "fixture-dcf-revision-a",
     inputs: {
       ...OPERATING_INPUTS,
       company: { ...OPERATING_INPUTS.company, revenue_cagr_3y: input("0.0812", "fraction", "2026-03-31", "Revenue growth over the last three financial years (filings)") },
@@ -59,7 +60,7 @@ export function baselineRun(over: Partial<CompanyValuationRow> = {}): CompanyVal
 }
 
 export function cell(growth: number, margin: number, wacc: number, value: number | null, over: Partial<ValuationScenarioRow> = {}): ValuationScenarioRow {
-  return { slug: "tcs", name: "TCS", market: "IN", currency: "INR", as_of: "2026-10-30", growth, ebit_margin: margin, wacc, value_per_share: value, state: value === null ? "not_applicable" : "value", reason: value === null ? "No value exists at these assumptions." : null, label: "model-implied", ...over };
+  return { slug: "tcs", name: "TCS", market: "IN", currency: "INR", as_of: "2026-10-30", revision_key: "fixture-dcf-revision-a", terminal_growth_assumption: OPERATING_INPUTS.market.risk_free, growth, ebit_margin: margin, wacc, value_per_share: value, state: value === null ? "not_applicable" : "value", reason: value === null ? "No value exists at these assumptions." : null, label: "model-implied", ...over };
 }
 
 /** A small grid: 3 growth steps × 3 margins × 3 WACCs; each cell's value encodes its position so a test can tell which was read. */
@@ -70,6 +71,8 @@ export function grid(): ValuationScenarioRow[] {
 }
 
 export const POLICIES: FieldPolicyRow[] = [
+  { field_key: "equity.beta", status: "labelled", label: "derived" },
+  { field_key: "equity.cost_of_debt", status: "labelled", label: "derived" },
   { field_key: "equity.implied_growth", status: "labelled", label: "model-implied" },
   { field_key: "equity.implied_roe", status: "labelled", label: "model-implied" },
   { field_key: "equity.dcf_scenario", status: "labelled", label: "model-implied" },

@@ -10,7 +10,7 @@ import { Qualifier } from "@/components/data/Qualifier";
 import { Stat } from "@/components/data/Stat";
 import { StateNote } from "@/components/data/StateNote";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { cellOf, visitorText, type GridChoice, type GridOptions } from "@/lib/equity/valuation";
+import { cellOf, visitorText, type GridChoice, type GridOptions, type GridTerminal } from "@/lib/equity/valuation";
 import { formatDate, formatFraction, formatPrice, type Currency } from "@/lib/format";
 import type { ValuationScenarioRow } from "@/lib/queries/api";
 
@@ -44,12 +44,14 @@ export function ScenarioControls({
   initial,
   currency,
   baseline = null,
+  terminal = null,
 }: {
   rows: ValuationScenarioRow[];
   options: GridOptions;
   initial: GridChoice;
   currency: Currency;
   baseline?: GridChoice | null;
+  terminal?: GridTerminal | null;
 }) {
   const [growth, setGrowth] = useState(String(initial.growth));
   const [margin, setMargin] = useState(String(initial.margin));
@@ -79,7 +81,7 @@ export function ScenarioControls({
       <Field id="scenario-growth" label="Revenue growth a year, years 1 to 5" value={growth} options={list(options.growth)} onChange={setGrowth} />
       <Field id="scenario-margin" label="EBIT margin" value={margin} options={list(options.margin)} onChange={setMargin} />
       <Field id="scenario-wacc" label="Cost of capital (WACC)" value={wacc} options={list(options.wacc)} onChange={setWacc} />
-      <p className="text-meta text-ink-2 md:col-span-3">Growth moves to the model&apos;s terminal growth rate in years 6 to 10. The selected EBIT margin stays constant, and the terminal return on capital equals the selected WACC.</p>
+      <p className="text-meta text-ink-2 md:col-span-3">{terminal ? <>Terminal growth: {formatFraction(terminal.value, 2)} (set equal to the risk-free rate; {terminal.source}{terminal.asOf ? `, as of ${formatDate(terminal.asOf)}` : ""}). Growth moves to this rate in years 6 to 10.</> : "Terminal growth assumption is unavailable for this stored grid."} The selected EBIT margin stays constant, and the terminal return on capital equals the selected WACC.</p>
       <div className="md:col-span-3" aria-live="polite">
         <Stat className="px-0" label={SCENARIO_LABEL} value={value} unit={cell?.state === "value" && cell.value_per_share !== null ? "per share" : undefined} context={context} asOf={cell ? `Grid as of ${formatDate(cell.as_of)}` : undefined} />
       </div>

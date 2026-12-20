@@ -50,6 +50,8 @@ const FINANCIALS = {
   promoter: null,
 };
 const POLICIES: FieldPolicyRow[] = [
+  { field_key: "equity.beta", status: "labelled", label: "derived" },
+  { field_key: "equity.cost_of_debt", status: "labelled", label: "derived" },
   { field_key: "equity.implied_growth", status: "labelled", label: "model-implied" },
   { field_key: "equity.dcf_scenario", status: "labelled", label: "Model-implied value under selected assumptions" },
 ];
@@ -74,13 +76,14 @@ const usRun = (kind: "reverse_dcf" | "dcf_default") => run(kind, {
   price: 228.52,
   ...(kind === "dcf_default" ? {
     result: 234.56,
+    revision_key: "fixture-us-revision-a",
     result_label: "Model-implied value under selected assumptions",
     inputs: { ...US_INPUTS, growth: { revenue_cagr_3y: "0.0812", used: "0.0812", clamped: false }, drivers: { ...US_INPUTS.drivers, terminal_growth: "0.0412" } },
   } : { inputs: US_INPUTS }),
 });
 const VALUATION = {
   runs: [usRun("reverse_dcf"), usRun("dcf_default")],
-  scenarios: grid().map((c) => ({ ...c, slug: "us-aapl", market: "US" as const, currency: "USD" as const })),
+  scenarios: grid().map((c) => ({ ...c, slug: "us-aapl", market: "US" as const, currency: "USD" as const, revision_key: "fixture-us-revision-a", terminal_growth_assumption: US_INPUTS.market.risk_free })),
   policies: POLICIES,
   imf: null,
   series: [{ key: "fred.DGS10", name: "US 10-year Treasury yield", market: "US" as const, attribution: "Source: U.S. Treasury, via Federal Reserve Board (H.15) and FRED" }],
