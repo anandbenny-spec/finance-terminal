@@ -75,8 +75,18 @@ def reconcile(
     """
     if not isinstance(coverage_complete, bool):
         raise TypeError("coverage_complete must be True or False")
+    if not isinstance(representation, Representation):
+        raise TypeError("representation must be a Representation")
+    if not isinstance(baseline, ReportedBaseline):
+        raise TypeError("baseline must be a ReportedBaseline")
+    if reported_target is not None and not isinstance(reported_target, Figure):
+        raise TypeError("reported_target must be a Figure")
+    if aggregate_tax_effect is not None and not isinstance(aggregate_tax_effect, Amount):
+        raise TypeError("aggregate_tax_effect must be an Amount")
     reported = baseline.figure
     adjustments = tuple(adjustments)
+    if not all(isinstance(line, Adjustment) for line in adjustments):
+        raise TypeError("adjustments must contain Adjustment values")
     if representation == Representation.MANAGEMENT_ADJUSTED:
         if reported_target is not None and (
             reported_target.scope != reported.scope

@@ -63,6 +63,10 @@ class Amount:
         object.__setattr__(self, "sources", tuple(self.sources))
         if not all(isinstance(source, SourceReference) for source in self.sources):
             raise TypeError("sources must be a collection of SourceReference values")
+        if self.kind is not None and not isinstance(self.kind, EvidenceKind):
+            raise TypeError("kind must be an EvidenceKind")
+        if not isinstance(self.explanation, str):
+            raise TypeError("explanation must be text")
         if self.value is None:
             if self.kind is not None or not self.explanation.strip():
                 raise ValueError("an unavailable amount requires a reason and has no evidence kind")
@@ -97,10 +101,18 @@ class FinancialScope:
             raise ValueError("financial scope requires an ordered period")
         if type(self.unit_power) is not int:
             raise ValueError("unit_power must be an integer")
-        if len(self.currency) != 3 or not self.currency.isascii() or not self.currency.isalpha():
+        if (not isinstance(self.currency, str) or len(self.currency) != 3
+                or not self.currency.isascii() or not self.currency.isalpha()):
             raise ValueError("currency must be a three-letter reporting currency code")
         if not self.currency.isupper():
             raise ValueError("currency must be uppercase")
+        for field, value, expected in (
+            ("metric", self.metric, Metric),
+            ("accounting_standard", self.accounting_standard, AccountingStandard),
+            ("statement_scope", self.statement_scope, StatementScope),
+        ):
+            if not isinstance(value, expected):
+                raise TypeError(f"{field} must be a {expected.__name__}")
         if self.metric == Metric.US_FILED_OPERATING_INCOME and self.accounting_standard != AccountingStandard.US_GAAP:
             raise ValueError("US filed operating income requires US GAAP")
         if self.metric == Metric.INDIAN_DERIVED_EBIT and self.accounting_standard not in (
@@ -116,6 +128,14 @@ class Figure:
     representation: Representation
     amount: Amount
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.scope, FinancialScope):
+            raise TypeError("scope must be a FinancialScope")
+        if not isinstance(self.representation, Representation):
+            raise TypeError("representation must be a Representation")
+        if not isinstance(self.amount, Amount):
+            raise TypeError("amount must be an Amount")
+
 
 @dataclass(frozen=True)
 class ReportedBaseline:
@@ -124,6 +144,8 @@ class ReportedBaseline:
     excluded_component_ids: frozenset[str]
 
     def __post_init__(self) -> None:
+        if not isinstance(self.figure, Figure):
+            raise TypeError("figure must be a Figure")
         if isinstance(self.excluded_component_ids, str | bytes):
             raise TypeError("baseline exclusions must be a collection of component IDs, not a single string")
         object.__setattr__(self, "excluded_component_ids", frozenset(self.excluded_component_ids))
@@ -151,6 +173,8 @@ class Component:
     pretax: Amount
 
     def __post_init__(self) -> None:
+        if not isinstance(self.pretax, Amount):
+            raise TypeError("pretax must be an Amount")
         if (
             not isinstance(self.component_id, str)
             or not self.component_id
@@ -170,6 +194,14 @@ class Adjustment:
     rationale: str = ""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.scope, FinancialScope):
+            raise TypeError("scope must be a FinancialScope")
+        if not isinstance(self.pretax, Amount):
+            raise TypeError("pretax must be an Amount")
+        if self.tax_effect is not None and not isinstance(self.tax_effect, Amount):
+            raise TypeError("tax_effect must be an Amount")
         object.__setattr__(self, "components", tuple(self.components))
+        if not all(isinstance(component, Component) for component in self.components):
+            raise TypeError("components must contain Component values")
         if not self.adjustment_id.strip() or not self.category.strip():
             raise ValueError("adjustment ID and category are required")

@@ -89,3 +89,40 @@ def test_period_must_use_plain_dates_and_entity_must_be_text():
         scope_with(period_start=datetime(2025, 2, 1), period_end=datetime(2026, 1, 31))
     with pytest.raises(ValueError, match="entity"):
         scope_with(entity_id=5)
+
+
+@pytest.mark.parametrize(("field", "invalid"), [
+    ("metric", "net-income"), ("metric", None), ("metric", "net_income"),
+    ("accounting_standard", "unknown"), ("accounting_standard", "us_gaap"),
+    ("statement_scope", "combined"), ("statement_scope", "consolidated"),
+    ("currency", None), ("currency", b"USD"),
+])
+def test_financial_scope_rejects_untyped_or_invalid_classifications(field, invalid):
+    with pytest.raises((TypeError, ValueError), match=field):
+        scope_with(**{field: invalid})
+
+
+@pytest.mark.parametrize("kind", ["unknown", "disclosed", "estimated", 1])
+def test_amount_rejects_invalid_evidence_kind(kind):
+    with pytest.raises((TypeError, ValueError), match="kind"):
+        Amount(Decimal(100), kind, (SOURCE,), "explanation")
+
+
+def test_invalid_net_income_metric_cannot_allow_pretax_bridge_without_tax():
+    with pytest.raises((TypeError, ValueError), match="metric"):
+        scope = scope_with(metric="net-income")
+        reported = ReportedBaseline(Figure(scope, Representation.REPORTED, disclosed("100")), ())
+        line = Adjustment("a", scope, "c", disclosed("5"), (Component("a", disclosed("5")),), None, "why")
+        reconcile(reported, Representation.TERMINAL_NORMALISED, (line,),
+                  coverage_complete=True, methodology_version="v1")
+
+
+@pytest.mark.parametrize("representation", ["reported", "unknown", None])
+def test_figure_requires_typed_representation(representation):
+    with pytest.raises((TypeError, ValueError), match="representation"):
+        Figure(SCOPE, representation, disclosed("100"))
+
+
+def test_reconcile_rejects_untyped_adjusted_representation():
+    with pytest.raises((TypeError, ValueError), match="representation"):
+        reconcile(baseline([]), "terminal_normalised", (), coverage_complete=True, methodology_version="v1")
