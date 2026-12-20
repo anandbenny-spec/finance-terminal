@@ -642,3 +642,132 @@ def test_direct_quarter_amendment_requires_compatible_ytd_vintage(tmp_path, revi
     else:
         assert updated.status == "held" and updated.amount.value is None
         assert {s.accession for s in updated.sources} == {"q2", "amended"}
+
+
+def test_provisional_q1_label_cannot_override_next_filing_label(tmp_path):
+    # First report is actually Q2, but fp says Q1. The next Q3 includes
+    # a trailing half year whose start matches the falsely inferred Q1.
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("bad-q1", "10-Q", "2025-06-30", "2025-08-01T14:00:00Z",
+               [(RD, "USD", 20)], start="2025-04-01", fp="Q1"),
+        filing("actual-q3", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z",
+               [(RD, "USD", 60)], fp="Q3",
+               other=[(RD, "USD", "2025-04-01", "2025-09-30", 45)]),
+    ])
+    rows = [r for r in data.observations() if r.concept == R_AND_D and r.period_accession == "actual-q3"]
+    assert [(r.period_kind, r.start, r.amount.value) for r in rows if r.period_kind != "quarter"] == [
+        ("nine_months", date(2025, 1, 1), 60),
+    ]
+
+
+def test_quarter_only_preserves_verified_boundary_without_creating_cumulative_fact(tmp_path):
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2024-12-31", "2025-02-01T14:00:00Z", [], start="2024-01-01"),
+        filing("q1", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z", [(RD, "USD", 15)]),
+        filing("q2-only", "10-Q", "2025-06-30", "2025-08-01T14:00:00Z",
+               [(RD, "USD", 20)], start="2025-04-01", fp="Q2"),
+        filing("q3", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z", [(RD, "USD", 60)], fp="FY"),
+    ])
+    rows = [r for r in data.observations() if r.concept == R_AND_D]
+    assert [(r.period_kind, r.start, r.amount.value) for r in rows if r.period_accession == "q2-only"] == [
+        ("quarter", date(2025, 4, 1), 20),
+    ]
+    assert pick(data, R_AND_D, "2025-09-30", "nine_months").amount.value == 60
+    quarter = pick(data, R_AND_D, "2025-09-30", "quarter")
+    assert quarter.start == date(2025, 7, 1) and quarter.amount.value is None
+
+
+@pytest.mark.parametrize(("dependency", "revision", "status"), [
+    ("EarningsPerShareBasic", 3, "held"),
+    ("NetIncomeLossAvailableToCommonStockholdersBasic", 15_000_000, "held"),
+    ("EarningsPerShareBasic", 2, "filed"),
+    ("NetIncomeLossAvailableToCommonStockholdersBasic", 10_000_000, "filed"),
+])
+def test_amended_share_dependency_requires_compatible_denominator(tmp_path, dependency, revision, status):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("original", "10-K", end, "2026-02-01T14:00:00Z", [
+            (BASIC, "shares", 5_000_000), ("EarningsPerShareBasic", "USD/shares", 2),
+            ("NetIncomeLossAvailableToCommonStockholdersBasic", "USD", 10_000_000),
+        ]),
+        filing("amendment", "10-K/A", end, "2026-02-02T14:00:00Z",
+               [(dependency, "USD/shares" if dependency.startswith("Earnings") else "USD", revision)]),
+    ])
+    concept = "basic_weighted_average_shares"
+    assert annual(data, concept).amount.value == 5_000_000
+    before = datetime(2026, 2, 2, 13, tzinfo=UTC)
+    assert pick(data, concept, end, "year", view="as_of", as_of=before).amount.value == 5_000_000
+    row = pick(data, concept, end, "year", view="as_of")
+    assert row.status == status
+    if status == "held":
+        assert row.amount.value is None
+        assert {s.accession for s in row.sources} == {"original", "amendment"}
+    else:
+        assert row.amount.value == 5_000_000
+
+
+@pytest.mark.parametrize(("eps", "earnings", "status"), [
+    (0, 10_000_000, "held"), (0.005, 10_000_000, "held"), (-0.004, -10_000_000, "held"),
+    (0, 0, "filed"), (0, 20_000, "filed"), (0.004, 20_000, "filed"),
+])
+def test_zero_and_near_zero_eps_still_reconcile(tmp_path, eps, earnings, status):
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2025-12-31", "2026-02-01T14:00:00Z", [
+            (BASIC, "shares", 5_000_000), ("EarningsPerShareBasic", "USD/shares", eps),
+            ("NetIncomeLossAvailableToCommonStockholdersBasic", "USD", earnings),
+        ]),
+    ])
+    row = annual(data, "basic_weighted_average_shares")
+    assert row.status == status
+    assert row.amount.value == (None if status == "held" else 5_000_000)
+
+
+@pytest.mark.parametrize(("newer_facts", "status"), [
+    ([("NetIncomeLoss", "USD", 15_000_000)], "held"),
+    ([("NetIncomeLoss", "USD", 10_000_000)], "filed"),
+    ([(DILUTED, "shares", 5_000_000), ("EarningsPerShareDiluted", "USD/shares", 3),
+      ("NetIncomeLoss", "USD", 15_000_000)], "filed"),
+    ([("EarningsPerShareBasic", "USD/shares", 3)], "filed"),
+    ([("EarningsPerShareDiluted", "EUR/shares", 3)], "held"),
+])
+def test_diluted_denominator_amendments_respect_fallback_and_replacement(tmp_path, newer_facts, status):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("original", "10-K", end, "2026-02-01T14:00:00Z", [
+            (DILUTED, "shares", 5_000_000), ("EarningsPerShareDiluted", "USD/shares", 2),
+            ("NetIncomeLoss", "USD", 10_000_000),
+        ]),
+        filing("amendment", "10-K/A", end, "2026-02-02T14:00:00Z", newer_facts),
+    ])
+    row = pick(data, "diluted_weighted_average_shares", end, "year", view="as_of")
+    assert row.status == status
+    if status == "filed":
+        assert row.amount.value == 5_000_000
+        assert row.sources[0].accession == ("amendment" if newer_facts[0][0] == DILUTED else "original")
+    else:
+        assert row.amount.value is None
+        assert {s.accession for s in row.sources} == {"original", "amendment"}
+
+
+def test_near_zero_eps_cannot_establish_small_share_count_scale(tmp_path):
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2025-12-31", "2026-02-01T14:00:00Z", [
+            (DILUTED, "shares", 800), ("EarningsPerShareDiluted", "USD/shares", 0),
+            ("NetIncomeLossAvailableToCommonStockholdersDiluted", "USD", 0),
+        ]),
+    ])
+    row = annual(data, "diluted_weighted_average_shares")
+    assert row.status == "held" and "Small share count" in row.amount.explanation
+
+
+def test_specific_numerator_makes_unrelated_net_income_amendment_irrelevant(tmp_path):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("original", "10-K", end, "2026-02-01T14:00:00Z", [
+            (BASIC, "shares", 5_000_000), ("EarningsPerShareBasic", "USD/shares", 2),
+            ("NetIncomeLossAvailableToCommonStockholdersBasic", "USD", 10_000_000),
+        ]),
+        filing("amendment", "10-K/A", end, "2026-02-02T14:00:00Z",
+               [("NetIncomeLoss", "USD", 15_000_000)]),
+    ])
+    assert pick(data, "basic_weighted_average_shares", end, "year", view="as_of").amount.value == 5_000_000

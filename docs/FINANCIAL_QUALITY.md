@@ -95,19 +95,28 @@ The filing's Company Facts `fp` (filing fiscal period) is not a duration
 label for individual facts: quarterly filings may include trailing six,
 nine or twelve months. For regular quarterly reports, an unambiguous `fp`
 identifies the expected fiscal duration, unless a preceding, already
-accepted report establishes the adjacent fiscal boundary. The latter can
-correct a mislabeled filing. Use only an observed exact start for that
+accepted report establishes the adjacent fiscal boundary through a chain
+rooted in an observed annual period. Only that verified calendar can
+correct a mislabeled filing; a filing-period label alone is provisional. Use only an observed exact start for that
 duration. Competing starts without a fiscal anchor, and unknown quarterly
 ordinals without an anchor, produce no selected primary period. A verified
-quarter-only presentation does not establish a cumulative value.
+quarter-only presentation preserves the fiscal boundary for subsequent filings
+but does not establish a cumulative value or provide a subtraction input.
 
 A share denominator with conflicting same-period EPS or earnings numerator
 candidates is held even if the count is large. A unique specific EPS
 numerator still takes precedence over consolidated net income, which can
 measure different earnings. Neither a bulk tag nor a scale tie proves
 statement scope; the existing accession-specific scope checks remain.
+Zero and near-zero EPS must still satisfy the earnings reconciliation
+when an exact-period numerator is available, but cannot establish the
+scale of a suspiciously small share count.
 
-The original view does not use amendments. In the as-of view, a direct
+The original view does not use amendments. In the as-of view, a changed
+exact-period EPS or relevant earnings numerator without a replacement
+denominator holds the stale count; identical repeated evidence does not.
+An amendment with only the consolidated net income does not invalidate a
+denominator supported by a specific EPS numerator. A direct
 quarter and cumulative fact from different filing vintages are not treated
 as a compatible quarter; retain the sources and hold the quarter. An
 additive quarter derived by subtraction also holds if the selected
