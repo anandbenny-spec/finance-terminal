@@ -1,5 +1,6 @@
 """Financial identities and evidence for the offline adjustment framework."""
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -205,3 +206,8 @@ class Adjustment:
             raise TypeError("components must contain Component values")
         if not self.adjustment_id.strip() or not self.category.strip():
             raise ValueError("adjustment ID and category are required")
+        if re.sub(r"[\s_-]+", "_", self.category.strip().casefold()) == "tax_only":
+            object.__setattr__(self, "category", "tax_only")
+            amounts = (self.pretax, *(component.pretax for component in self.components))
+            if any(amount.value is not None and amount.value != 0 for amount in amounts):
+                raise ValueError("tax_only adjustments require zero pretax effect for the line and each component")

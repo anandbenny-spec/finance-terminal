@@ -351,3 +351,102 @@ def test_empty_ledger_zero_tax_and_explicit_tax_only_line_are_distinct():
     assert result.pretax_effect == Decimal(0) and result.tax_effect == Decimal(-3)
     assert result.figure.amount.value == Decimal(103) and result.gaps == ()
     assert line.tax_effect.sources[0] in result.figure.amount.sources
+
+
+def tax_only_bridge(representation, reported, lines, expected="100", **kwargs):
+    if representation == MANAGEMENT:
+        kwargs["reported_target"] = Figure(reported.figure.scope, MANAGEMENT, disclosed(expected))
+    else:
+        kwargs["methodology_version"] = "pilot-1"
+    return reconcile(reported, representation, lines, coverage_complete=True, **kwargs)
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+@pytest.mark.parametrize("category", ["tax_only", " TAX-ONLY ", "Tax Only", "Tax -__ Only"])
+@pytest.mark.parametrize(("tax", "expected"), [("-3", "103"), ("3", "97"), ("0", "100")])
+def test_reserved_tax_only_signed_effect_and_canonical_category(representation, category, tax, expected):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    line = replace(adjustment("0", scope=scope, tax=disclosed(tax)), category=category)
+    result = tax_only_bridge(representation, baseline(scope=scope), (line,), expected)
+    assert result.adjustments[0].category == "tax_only"
+    assert result.figure.amount.value == Decimal(expected)
+    assert result.pretax_effect == 0 and result.tax_effect == Decimal(tax)
+    assert not result.gaps
+    assert line.tax_effect.sources[0] in result.figure.amount.sources
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+@pytest.mark.parametrize("case", ["pretax", "offsets", "unknown_plus_nonzero", "unknown_line_nonzero_component"])
+def test_tax_only_rejects_individual_pretax_contradictions(representation, case):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    unknown = Amount(None, None, explanation="Not disclosed")
+    line = adjustment("5" if case == "pretax" else "0", scope=scope, tax=disclosed("-3"))
+    if case == "offsets":
+        line = replace(line, components=(Component("p", disclosed("5")), Component("m", disclosed("-5"))))
+    elif case == "unknown_plus_nonzero":
+        line = replace(line, components=(Component("p", disclosed("5")), Component("unknown", unknown)))
+    elif case == "unknown_line_nonzero_component":
+        line = replace(line, pretax=unknown, components=(Component("p", disclosed("5")),))
+    with pytest.raises(ValueError, match="tax_only"):
+        tax_only_bridge(representation, baseline(scope=scope), (replace(line, category="Tax Only"),))
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+@pytest.mark.parametrize("case", ["unknown_pretax", "no_components", "unknown_components", "missing_tax", "aggregate_only"])
+def test_tax_only_missing_evidence_holds_completion(representation, case):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    line = replace(adjustment("0", scope=scope, tax=disclosed("-3")), category="tax_only")
+    unknown = Amount(None, None, explanation="Not disclosed")
+    kwargs = {}
+    if case == "unknown_pretax":
+        line = replace(line, pretax=unknown)
+        gap = Gap.ADJUSTMENT_UNAVAILABLE
+    elif case in ("no_components", "unknown_components"):
+        line = replace(line, components=() if case == "no_components" else (Component("unknown", unknown),))
+        gap = Gap.COMPONENT_COVERAGE_UNAVAILABLE
+    else:
+        line = replace(line, tax_effect=None)
+        gap = Gap.TAX_EFFECT_UNAVAILABLE
+        if case == "aggregate_only":
+            kwargs["aggregate_tax_effect"] = disclosed("-3")
+    result = tax_only_bridge(representation, baseline(scope=scope), (line,), **kwargs)
+    assert result.figure.amount.value is result.after_tax_effect is None
+    assert gap in result.gaps
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_tax_only_aggregate_requires_complete_line_allocation(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    reported = baseline(scope=scope)
+    line = replace(adjustment("0", scope=scope, tax=disclosed("-3")), category="tax_only")
+    ordinary = adjustment("12", scope=scope, adjustment_id="ordinary", tax=disclosed("2"))
+    aggregate = disclosed("-1", "aggregate tax disclosure")
+    for lines in ((replace(line, tax_effect=None), replace(ordinary, tax_effect=None)),
+                  (replace(line, tax_effect=None), ordinary), (line, replace(ordinary, tax_effect=None))):
+        result = tax_only_bridge(representation, reported, lines, aggregate_tax_effect=aggregate)
+        assert result.tax_effect is result.after_tax_effect is result.figure.amount.value is None
+        assert Gap.TAX_EFFECT_UNAVAILABLE in result.gaps
+    result = tax_only_bridge(representation, reported, (line, ordinary), "113", aggregate_tax_effect=aggregate)
+    assert result.figure.amount.value == 113 and result.tax_effect == -1 and not result.gaps
+    assert aggregate.sources[0] in result.figure.amount.sources
+    with pytest.raises(ValueError, match="reconcile.*aggregate"):
+        tax_only_bridge(representation, reported, (line, ordinary), aggregate_tax_effect=disclosed("1"))
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_tax_only_missing_tax_preserves_pretax_operating_result(representation):
+    line = replace(adjustment("0"), category="tax_only")
+    result = tax_only_bridge(representation, baseline(), (line,), aggregate_tax_effect=disclosed("-3"))
+    assert result.figure.amount.value == 100 and result.pretax_effect == 0
+    assert result.tax_effect is result.after_tax_effect is None
+    assert result.gaps == (Gap.TAX_EFFECT_UNAVAILABLE,)
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_tax_only_estimated_line_tax_preserves_evidence(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    tax = Amount(Decimal(-3), EvidenceKind.ESTIMATED, disclosed("-3").sources, "Documented tax allocation")
+    line = replace(adjustment("0", scope=scope, tax=tax), category="tax_only")
+    result = tax_only_bridge(representation, baseline(scope=scope), (line,), "103")
+    assert result.figure.amount.value == 103 and result.figure.amount.kind == EvidenceKind.ESTIMATED
+    assert result.adjustments[0].tax_effect is tax

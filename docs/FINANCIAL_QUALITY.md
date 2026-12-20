@@ -56,10 +56,16 @@ pretax effect minus the signed tax effect. Supply supported tax effects on
 each line or use one explicitly sourced aggregate tax effect for the entire
 bridge. Aggregate tax is associated with the documented ledger, not an
 independent adjustment. An empty ledger cannot carry a nonzero aggregate
-tax effect. A genuine tax-only adjustment can be recorded as an explicit
-line with a sourced zero pretax amount and zero component allocation,
-a sourced signed tax effect and (for Terminal normalisation) an economic
-rationale and methodology version. The ordinary duplicate-component,
+tax effect. The reserved category `tax_only` accepts case, whitespace,
+hyphen and underscore variants and stores the canonical spelling. Its
+line pretax amount and every component must be explicitly sourced zero.
+A known nonzero amount is invalid, even when components offset or other
+amounts are unavailable. Missing pretax or component evidence holds the
+bridge. A ledger containing a tax-only line requires sourced, signed
+per-line tax effects for after-tax completion. A bridge-wide tax amount
+may cross-check a complete allocation and is never added a second time.
+Terminal normalisation also requires an economic rationale and methodology
+version. The ordinary duplicate-component,
 scope, coverage and target checks still apply. A missing effect holds the after-tax calculation and any net-income
 result that requires it. A pretax operating-income result can still
 reconcile. Supply zero explicitly when the evidence supports zero tax.

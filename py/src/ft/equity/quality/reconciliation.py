@@ -103,8 +103,17 @@ def reconcile(
     if (not adjustments and aggregate_tax_effect is not None
             and aggregate_tax_effect.value is not None and aggregate_tax_effect.value != 0):
         raise ValueError("a nonzero aggregate tax effect cannot apply to an empty ledger")
-    if aggregate_tax_effect is not None and any(line.tax_effect is not None for line in adjustments):
-        raise ValueError("aggregate and per-adjustment tax effects cannot be combined")
+    tax_only = any(line.category == "tax_only" for line in adjustments)
+    line_tax = _known_sum(tuple(line.tax_effect for line in adjustments))
+    if aggregate_tax_effect is not None:
+        if tax_only:
+            # A bridge total cannot establish the tax effect of a specific
+            # line. Complete allocations may be checked against the total.
+            if (line_tax is not None and aggregate_tax_effect.value is not None
+                    and line_tax != aggregate_tax_effect.value):
+                raise ValueError("per-adjustment tax effects do not reconcile to the aggregate tax effect")
+        elif any(line.tax_effect is not None for line in adjustments):
+            raise ValueError("aggregate and per-adjustment tax effects cannot be combined")
 
     gaps: list[Gap] = []
     if not coverage_complete:
@@ -140,8 +149,8 @@ def reconcile(
         pretax = _known_sum(tuple(line.pretax for line in adjustments))
         tax = (
             aggregate_tax_effect.value
-            if aggregate_tax_effect is not None
-            else _known_sum(tuple(line.tax_effect for line in adjustments))
+            if aggregate_tax_effect is not None and not tax_only
+            else line_tax
         )
         if pretax is not None and tax is not None:
             after_tax = _sum_exact((pretax, tax.copy_negate()))
