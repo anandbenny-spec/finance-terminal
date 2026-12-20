@@ -211,12 +211,17 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
     # The most recent same-fiscal-start report is the only possible subtraction input.
     preceding: dict[tuple[int, date, int], _Period] = {}
     boundaries: dict[int, list[_Boundary]] = {}
+    transitions: dict[int, list[_Boundary]] = {}
     durations = {ordinal: duration for duration, ordinal in QUARTERS.items()}
     for report in reports:
         form = report.meta.form
         starts = report.starts
         if form in {"10-KT", "10-QT"}:
-            boundaries.pop(report.meta.cik, None)
+            # The report end establishes the next fiscal start even when
+            # the transition duration itself is ambiguous or absent.
+            transitions.setdefault(report.meta.cik, []).append(
+                _Boundary(report, report.meta.report_end + ONE_DAY, 4)
+            )
             # Transition periods may have irregular durations. Use the dominant observed exact start.
             dominant = Counter(
                 key[2] for key in report.facts.facts if key[2] is not None and key[3] == report.meta.report_end
@@ -226,8 +231,11 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
                 yield _Period(report, ranked[0][0], "transition", None, None)
             continue
         duration = report.fiscal_duration
+        transition = next((b for b in reversed(transitions.get(report.meta.cik, []))
+                           if b.report.meta.accepted < report.meta.accepted), None)
         previous = next((b for b in reversed(boundaries.get(report.meta.cik, []))
-                         if b.report.meta.accepted < report.meta.accepted), None)
+                         if b.report.meta.accepted < report.meta.accepted
+                         and (transition is None or b.fiscal_start > transition.end)), transition)
         anchor = None
         steps = None
         if previous:
@@ -240,7 +248,7 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
             next_ordinal = previous.ordinal % 4 + steps
             expected_form = "10-K" if next_ordinal == 4 else "10-Q"
             if form == expected_form:
-                # Only a calendar rooted in an observed annual boundary may
+                # Only a calendar rooted in an annual or transition boundary may
                 # override fp. A quarterly label alone is provisional and
                 # must not turn later trailing facts into fiscal YTD facts.
                 duration = durations[next_ordinal]
@@ -252,10 +260,13 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
         start = anchor if anchor in report.start_candidates.get(duration, ()) else (
             starts.get(duration) if anchor is None else None
         )
+        if transition is not None and start is not None and start <= transition.end:
+            start = None
         if start is None:
             if duration in ("6M", "9M"):
                 quarter = previous.end + ONE_DAY if anchor is not None and steps == 1 else starts.get("Q")
-                if quarter in report.start_candidates.get("Q", ()):
+                if (quarter in report.start_candidates.get("Q", ())
+                        and (transition is None or quarter > transition.end)):
                     # A quarter-only presentation is not evidence of a YTD value.
                     yield _Period(report, quarter, "quarter", quarter, None)
                     if anchor is not None:
@@ -271,7 +282,10 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
             quarter_start = previous.end + ONE_DAY
         else:
             quarter_start = prior.end + ONE_DAY if prior else starts.get("Q")
-        if quarter_start is not None and not 80 <= (report.meta.report_end - quarter_start).days + 1 <= 100:
+        if quarter_start is not None and (
+            not 80 <= (report.meta.report_end - quarter_start).days + 1 <= 100
+            or (transition is not None and quarter_start <= transition.end)
+        ):
             quarter_start = None
         p = _Period(report, start, edgar.YTD_KIND[duration], quarter_start, ordinal, prior)
         preceding[report.meta.cik, start, ordinal] = p
@@ -603,8 +617,14 @@ def _read_reports(
                     fp = entry.get("fp")
                     if isinstance(fp, str) and fp:
                         fiscal_periods.setdefault(entry["accn"], set()).add(fp)
-        for accession, facts in edgar.filings_of(cik, source).items():
+        filings = edgar.filings_of(cik, source)
+        for accession, facts in filings.items():
             yield _Report(submissions[accession], facts, frozenset(fiscal_periods.get(accession, ())))
+        # Accepted transition metadata is calendar evidence even when Company
+        # Facts contains no duration from that accession.
+        for accession, meta in submissions.items():
+            if meta.form in {"10-KT", "10-QT"} and accession not in filings:
+                yield _Report(meta, None)
 
 
 def load_sec_archive(

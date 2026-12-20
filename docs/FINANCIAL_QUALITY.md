@@ -96,16 +96,20 @@ label for individual facts: quarterly filings may include trailing six,
 nine or twelve months. For regular quarterly reports, an unambiguous `fp`
 identifies the expected fiscal duration, unless a preceding, already
 accepted report establishes a fiscal boundary rooted in an observed annual
-period. Only that verified calendar can correct a mislabeled filing; a
-filing-period label alone is provisional. Within the known fiscal year,
+period or transition end. Only that verified calendar can correct a
+mislabeled filing; a filing-period label alone is provisional. Within the known fiscal year,
 a gap of one or more quarters can be bridged when the report end is within
 the corresponding 80–100 days per quarter and the form matches the expected
 ordinal. The selected cumulative start must still be observed exactly.
 An intervening report with incompatible durations or later acceptance
 does not erase previously available verified evidence. A missing annual
-boundary cannot establish the next fiscal start, and an observed transition
-filing resets the calendar. When an adjacent boundary is unavailable, only
-an observed standalone quarter or an eligible preceding cumulative period
+boundary cannot establish the next fiscal start. A transition establishes
+the next fiscal start at its report end plus one day, only for filings
+accepted strictly after it. Prior calendar evidence cannot cross that
+transition, and the original periods of earlier-accepted filings remain
+stable. A cumulative fact still needs an exact observed start. When an
+adjacent boundary is unavailable, only an observed standalone quarter or an
+eligible preceding cumulative period
 can identify the quarter start. Competing starts without a fiscal anchor, and unknown quarterly
 ordinals without an anchor, produce no selected primary period. A verified
 quarter-only presentation preserves the fiscal boundary for subsequent filings

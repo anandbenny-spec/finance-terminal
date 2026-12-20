@@ -890,3 +890,78 @@ def test_late_intervening_quarter_does_not_hide_earlier_verified_boundary(tmp_pa
     historical = pick(data, R_AND_D, "2025-09-30", "nine_months", as_of=before_late)
     assert historical.amount.value == 60
     assert pick(data, R_AND_D, "2025-09-30", "nine_months") == historical
+
+
+@pytest.mark.parametrize("form", ["10-KT", "10-QT"])
+@pytest.mark.parametrize("view", ["original", "as_of"])
+def test_late_transition_does_not_reclassify_earlier_accession(tmp_path, form, view):
+    end = "2025-09-30"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2024-12-31", "2025-02-01T14:00:00Z", [], start="2024-01-01"),
+        filing("q1", "10-Q", "2025-03-31", "2025-05-01T14:00:00Z", [(RD, "USD", 15)]),
+        filing("late-transition", form, "2025-06-30", "2025-11-02T14:00:00Z", [(RD, "USD", 35)]),
+        filing("q3", "10-Q", end, "2025-11-01T14:00:00Z", [(RD, "USD", 60)], fp="Q2",
+               other=[(RD, "USD", "2025-04-01", end, 45), (RD, "USD", "2025-07-01", end, 25)]),
+    ])
+
+    def rows(cutoff=None):
+        return [r for r in data.observations(view=view, as_of=cutoff) if r.period_accession == "q3"]
+
+    historical = rows(datetime(2025, 11, 1, 14, tzinfo=UTC))
+    assert historical
+    assert rows(datetime(2025, 11, 2, 14, tzinfo=UTC)) == rows() == historical
+    assert [(r.period_kind, r.start, r.amount.value) for r in historical if r.concept == R_AND_D] == [
+        ("nine_months", date(2025, 1, 1), 60), ("quarter", date(2025, 7, 1), 25),
+    ]
+
+
+@pytest.mark.parametrize("form", ["10-KT", "10-QT"])
+@pytest.mark.parametrize("has_cumulative", [True, False])
+def test_transition_boundary_rejects_trailing_ytd_with_missing_q1(tmp_path, form, has_cumulative):
+    end = "2025-09-30"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2024-12-31", "2025-02-01T14:00:00Z", [], start="2024-01-01"),
+        filing("transition", form, "2025-03-31", "2025-05-01T14:00:00Z", [(RD, "USD", 12)]),
+        filing("new-q2", "10-Q", end, "2025-11-01T14:00:00Z", [(RD, "USD", 45)] if has_cumulative else [],
+               start="2025-04-01" if has_cumulative else None, fp="Q3",
+               other=[(RD, "USD", "2025-01-01", end, 60), (RD, "USD", "2025-07-01", end, 25)]),
+    ])
+    rows = [r for r in data.observations() if r.concept == R_AND_D and r.period_accession == "new-q2"]
+    expected = [("half_year", date(2025, 4, 1), 45)] if has_cumulative else []
+    assert [(r.period_kind, r.start, r.amount.value) for r in rows] == expected + [
+        ("quarter", date(2025, 7, 1), 25),
+    ]
+    assert all(r.status == "filed" and {s.accession for s in r.sources} == {"new-q2"} for r in rows)
+
+
+def test_late_transition_invalidates_old_calendar_for_subsequent_filings(tmp_path):
+    end = "2025-09-30"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("annual", "10-K", "2024-12-31", "2025-02-01T14:00:00Z", [], start="2024-01-01"),
+        filing("transition", "10-KT", "2025-03-31", "2025-08-02T14:00:00Z", [], start=None),
+        filing("june", "10-Q", "2025-06-30", "2025-08-01T14:00:00Z", [(RD, "USD", 35)],
+               other=[(RD, "USD", "2025-04-01", "2025-06-30", 20)]),
+        filing("september", "10-Q", end, "2025-11-01T14:00:00Z", [(RD, "USD", 45)],
+               start="2025-04-01", fp="Q3", other=[(RD, "USD", "2025-01-01", end, 60)]),
+    ])
+    historical = pick(data, R_AND_D, "2025-06-30", "half_year", as_of=datetime(2025, 8, 1, 14, tzinfo=UTC))
+    assert historical == pick(data, R_AND_D, "2025-06-30", "half_year")
+    assert historical.amount.value == 35
+    ytd = pick(data, R_AND_D, end, "half_year")
+    assert ytd.start == date(2025, 4, 1) and ytd.amount.value == 45
+    assert not any(r.status == "derived" for r in data.observations() if r.period_accession == "september")
+
+
+def test_transition_boundary_bridges_missing_week_based_quarters(tmp_path):
+    end = "2025-10-04"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("transition", "10-QT", "2024-12-28", "2025-01-31T14:00:00Z", [(RD, "USD", 12)],
+               start="2024-09-29"),
+        filing("new-q3", "10-Q", end, "2025-11-01T14:00:00Z", [(RD, "USD", 60)],
+               start="2024-12-29", fp="Q2", other=[(RD, "USD", "2025-04-06", end, 45),
+                                                   (RD, "USD", "2025-07-06", end, 25)]),
+    ])
+    rows = [r for r in data.observations() if r.concept == R_AND_D and r.period_accession == "new-q3"]
+    assert [(r.period_kind, r.start, r.amount.value) for r in rows] == [
+        ("nine_months", date(2024, 12, 29), 60), ("quarter", date(2025, 7, 6), 25),
+    ]
