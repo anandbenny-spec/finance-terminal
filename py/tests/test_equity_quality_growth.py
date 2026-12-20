@@ -307,3 +307,29 @@ def test_malformed_identity_is_held_even_when_both_years_match(field, value, rea
         Hold(reason, (2019,)), Hold(reason, (2020,)),
     )
     assert result.latest.growth.value is result.latest.absolute_change.value is result.cagr.value is None
+
+
+@pytest.mark.parametrize(("metric", "standard", "eligible"), [
+    ("us_filed_operating_income", "us_gaap", True),
+    ("us_filed_operating_income", "ind_as", False),
+    ("us_filed_operating_income", "indian_gaap", False),
+    ("indian_derived_ebit", "ind_as", True),
+    ("indian_derived_ebit", "indian_gaap", True),
+    ("indian_derived_ebit", "us_gaap", False),
+    ("net_income", "us_gaap", True),
+    ("net_income", "ind_as", True),
+    ("revenue", "indian_gaap", True),
+])
+def test_metric_must_be_compatible_with_accounting_standard(metric, standard, eligible):
+    rows = tuple(replace(row, metric=metric, basis=f"consolidated:{standard}:reported")
+                 for row in series(100, 110, 121))
+    result = calculate_growth(rows, end_year=2021, intervals=2)
+    estimates = (result.latest.growth, result.latest.absolute_change, result.cagr, result.mean,
+                 result.median, result.sample_stdev, result.mad)
+    if eligible:
+        assert all(estimate.value is not None and not estimate.holds for estimate in estimates)
+    else:
+        assert all(estimate.value is None for estimate in estimates)
+        assert all(hold.reason.value == "incompatible_metric_standard"
+                   for estimate in estimates for hold in estimate.holds)
+        assert all(estimate.holds for estimate in estimates)

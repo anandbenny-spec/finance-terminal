@@ -28,6 +28,7 @@ class AnnualObservation:
     millions), and basis as scope:accounting_standard:representation. Missing,
     malformed or mixed identities hold both rates and absolute changes.
     IDs and metric codes must be assigned from source evidence by the caller.
+    Known standard-specific metrics must match their accounting standard.
     """
 
     year: int
@@ -65,6 +66,7 @@ class HeldReason(StrEnum):
     MIXED_ENTITY = "mixed_entity"
     MISSING_METRIC = "missing_metric"
     INVALID_METRIC = "invalid_metric"
+    INCOMPATIBLE_METRIC_STANDARD = "incompatible_metric_standard"
     MIXED_METRIC = "mixed_metric"
     MISSING_UNIT_SCALE = "missing_unit_scale"
     INVALID_UNIT_SCALE = "invalid_unit_scale"
@@ -141,6 +143,18 @@ def _valid_basis(value: object) -> bool:
             and fields[2] in _REPRESENTATIONS)
 
 
+def _compatible_metric_standard(metric: str, basis: str) -> bool:
+    # Match the restricted metric identities in FQ-04 FinancialScope.
+    # Growth also accepts other canonical codes (e.g. revenue); it is not
+    # restricted to the adjustment-bridge metric enum.
+    standard = basis.split(":")[1]
+    if metric == "us_filed_operating_income":
+        return standard == "us_gaap"
+    if metric == "indian_derived_ebit":
+        return standard in {"ind_as", "indian_gaap"}
+    return True
+
+
 def _valid_unit_scale(value: object) -> bool:
     return type(value) is int
 
@@ -178,6 +192,9 @@ def _observation_holds(year: int, rows: list[AnnualObservation]) -> tuple[Hold, 
             reasons.append(missing)
         elif not valid(value):
             reasons.append(invalid)
+    if (_valid_metric(row.metric) and _valid_basis(row.basis)
+            and not _compatible_metric_standard(row.metric, row.basis)):
+        reasons.append(HeldReason.INCOMPATIBLE_METRIC_STANDARD)
     return tuple(Hold(reason, (year,)) for reason in reasons)
 
 
