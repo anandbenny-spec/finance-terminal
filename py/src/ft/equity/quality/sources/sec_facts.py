@@ -253,6 +253,17 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
                 # must not turn later trailing facts into fiscal YTD facts.
                 duration = durations[next_ordinal]
                 anchor = previous.end + ONE_DAY if previous.ordinal == 4 else previous.fiscal_start
+        # A known calendar bars a conflicting form or a cumulative quarter
+        # beyond its established fiscal year. An independently observed annual
+        # after a gap can re-establish a boundary if it does not overlap.
+        if previous is not None and anchor is None and (
+            steps is not None or form == "10-Q"
+            or starts.get("FY") is None or starts["FY"] <= previous.end
+        ):
+            quarter = previous.end + ONE_DAY if steps == 1 else starts.get("Q")
+            if quarter in report.start_candidates.get("Q", ()):
+                yield _Period(report, quarter, "quarter", quarter, None)
+            continue
         if duration is None:
             # No unambiguous filing-period metadata: do not infer an ordinal
             # from a trailing duration. There is no safe primary period.
@@ -335,6 +346,10 @@ class IssuerFacts:
                 other = simultaneous.setdefault(key_at_time, m.accession)
                 if other != m.accession:
                     raise ValueError(f"Simultaneous SEC filings have no verified order: {other}, {m.accession}.")
+            # Submission-only identities participate in collision detection,
+            # but ordinary metadata alone is not a period or amendment fact.
+            if report.facts is None and m.form not in {"10-KT", "10-QT"}:
+                continue
             if m.amendment:
                 if view == "as_of":
                     amendments.setdefault((m.cik, m.report_end, m.form.removesuffix("/A")), []).append(report)
@@ -504,9 +519,9 @@ def _check_share_vintage(
 
     def dependency(tag: str, unit: str) -> tuple[FactSource, ...]:
         for report in reversed(earlier):
-            candidates = report.sources(tag, unit, start, end)
-            if len(earlier) > 1:
-                candidates += report.other_unit_sources((tag,), unit, start, end)
+            candidates = report.sources(tag, unit, start, end) + report.other_unit_sources(
+                (tag,), unit, start, end
+            )
             if candidates:
                 return candidates
         return ()
@@ -517,7 +532,7 @@ def _check_share_vintage(
     dependencies = [(eps_tag, edgar.PER_SHARE, eps), (numerator_tag, edgar.MONEY, numerator)]
     if not numerator:
         dependencies.append(("NetIncomeLoss", edgar.MONEY, earnings))
-    if len(earlier) > 1 and any(s.unit != unit for _, unit, candidates in dependencies for s in candidates):
+    if any(s.unit != unit for _, unit, candidates in dependencies for s in candidates):
         return _Selection("held", "EPS or earnings evidence has an incompatible unit.", (shares, *earnings, *eps))
     evidence = [shares]
     for tag, unit, original in dependencies:
@@ -620,10 +635,10 @@ def _read_reports(
         filings = edgar.filings_of(cik, source)
         for accession, facts in filings.items():
             yield _Report(submissions[accession], facts, frozenset(fiscal_periods.get(accession, ())))
-        # Accepted transition metadata is calendar evidence even when Company
-        # Facts contains no duration from that accession.
+        # Keep submission identities even without facts for collision checks.
+        # Only original transition metadata is itself calendar evidence.
         for accession, meta in submissions.items():
-            if meta.form in {"10-KT", "10-QT"} and accession not in filings:
+            if accession not in filings:
                 yield _Report(meta, None)
 
 

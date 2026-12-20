@@ -965,3 +965,66 @@ def test_transition_boundary_bridges_missing_week_based_quarters(tmp_path):
     assert [(r.period_kind, r.start, r.amount.value) for r in rows] == [
         ("nine_months", date(2024, 12, 29), 60), ("quarter", date(2025, 7, 6), 25),
     ]
+
+
+@pytest.mark.parametrize("view", ["original", "as_of"])
+@pytest.mark.parametrize("anchor_form", ["10-K", "10-QT"])
+@pytest.mark.parametrize("scenario", ["year_end", "year_end_with_q3", "missing_annual"])
+@pytest.mark.parametrize("direct", [False, True])
+def test_contradicted_fiscal_ytd_preserves_only_direct_quarter(tmp_path, view, anchor_form, scenario, direct):
+    missing = scenario == "missing_annual"
+    end = "2026-03-31" if missing else "2025-12-31"
+    quarter = "2026-01-01" if missing else "2025-10-01"
+    value = 22 if missing else 23
+    entries = [filing("anchor", anchor_form, "2024-12-31", "2025-02-01T14:00:00Z", [],
+                      start="2024-01-01" if anchor_form == "10-K" else None)]
+    if scenario != "year_end":
+        entries.append(filing("valid-q3", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z", [(RD, "USD", 54)]))
+    entries.append(filing("contradiction", "10-Q", end, "2026-05-01T13:00:00Z" if missing else "2026-02-01T14:00:00Z",
+                          [(RD, "USD", 68 if missing else 66)], fp="Q3",
+                          start="2025-07-01" if missing else "2025-04-01",
+                          other=[(RD, "USD", quarter, end, value)] if direct else []))
+    data = make_inputs(tmp_path, "AAPL", entries)
+    rows = [r for r in data.observations(view=view) if r.concept == R_AND_D and r.period_accession == "contradiction"]
+    assert [(r.period_kind, r.start, r.amount.value, r.status) for r in rows] == (
+        [("quarter", date.fromisoformat(quarter), value, "filed")] if direct else []
+    )
+    if scenario != "year_end":
+        assert pick(data, R_AND_D, "2025-09-30", "nine_months", view=view).amount.value == 54
+
+
+@pytest.mark.parametrize("form", ["10-K", "10-K/A"])
+def test_submission_only_collision_obeys_view_and_cutoff(tmp_path, form):
+    accepted = "2026-02-01T14:00:00Z"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("a", "10-K", "2025-12-31", accepted, [(RD, "USD", 88)]),
+        filing("b", form, "2025-12-31", accepted, [], start=None),
+    ])
+    assert not list(data.observations(view="as_of", as_of=datetime(2026, 2, 1, 13, 59, tzinfo=UTC)))
+    with pytest.raises(ValueError, match="Simultaneous.*a, b"):
+        next(data.observations(view="as_of", as_of=datetime(2026, 2, 1, 14, tzinfo=UTC)))
+    if form == "10-K/A":
+        assert annual(data, R_AND_D).amount.value == 88
+    else:
+        with pytest.raises(ValueError, match="Simultaneous.*a, b"):
+            next(data.observations())
+
+
+@pytest.mark.parametrize(("tag", "suffix"), [(BASIC, "Basic"), (DILUTED, "Diluted")])
+@pytest.mark.parametrize("count", [500, 5_000_000])
+def test_mixed_unit_eps_is_held_at_original_and_repeated_denominator(tmp_path, tag, suffix, count):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "AAPL", [
+        filing("o", "10-K", end, "2026-02-01T14:00:00Z", [
+            (tag, "shares", count), (f"EarningsPerShare{suffix}", "USD/shares", 2),
+            (f"NetIncomeLossAvailableToCommonStockholders{suffix}", "USD", count * 2),
+            (f"EarningsPerShare{suffix}", "USD", 30),
+        ]),
+        filing("a", "10-K/A", end, "2026-02-03T14:00:00Z", [(tag, "shares", count)]),
+    ])
+    concept = f"{suffix.lower()}_weighted_average_shares"
+    for view in ("original", "as_of"):
+        row = pick(data, concept, end, "year", view=view)
+        assert row.status == "held" and row.amount.value is None
+        assert "incompatible unit" in row.amount.explanation
+        assert {s.unit for s in row.sources if s.tag == f"EarningsPerShare{suffix}"} == {"USD", "USD/shares"}
