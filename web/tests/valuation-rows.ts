@@ -43,6 +43,21 @@ export function lenderRun(over: Partial<CompanyValuationRow> = {}): CompanyValua
   });
 }
 
+/** Baseline growth falls between the grid's 7.5% and 10% steps, and its stored value differs from either cell. */
+export function baselineRun(over: Partial<CompanyValuationRow> = {}): CompanyValuationRow {
+  return run("dcf_default", {
+    result: 1345.67,
+    inputs: {
+      ...OPERATING_INPUTS,
+      company: { ...OPERATING_INPUTS.company, revenue_cagr_3y: input("0.0812", "fraction", "2026-03-31", "Revenue growth over the last three financial years (filings)") },
+      growth: { revenue_cagr_3y: "0.0812", used: "0.0812", clamped: false },
+      settings: { growth_clamp: ["-0.05", "0.25"] },
+      projection: { per_share: "1345.674" },
+    },
+    ...over,
+  });
+}
+
 export function cell(growth: number, margin: number, wacc: number, value: number | null, over: Partial<ValuationScenarioRow> = {}): ValuationScenarioRow {
   return { slug: "tcs", name: "TCS", market: "IN", currency: "INR", as_of: "2026-10-30", growth, ebit_margin: margin, wacc, value_per_share: value, state: value === null ? "not_applicable" : "value", reason: value === null ? "No value exists at these assumptions." : null, label: "model-implied", ...over };
 }

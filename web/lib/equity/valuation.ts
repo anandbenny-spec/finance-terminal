@@ -3,7 +3,7 @@
 // stored (CLAUDE.md §1: no number the database didn't return). This file only picks which run a company shows, reads
 // the inputs a run stored (each with its value, unit, as-of date and source) into the assumptions table's rows, and
 // finds the grid's centre and the cell a visitor's three choices name.
-import { formatCount, formatDate, formatShare, type Market } from "@/lib/format";
+import { formatCount, formatDate, formatFraction, formatShare, type Market } from "@/lib/format";
 import type { CompanyValuationRow, ForecastRow, ValuationScenarioRow } from "@/lib/queries/api";
 
 type Json = Record<string, unknown>;
@@ -47,6 +47,11 @@ export function leadKind(family: string | null | undefined): RunKind {
 
 export function runOf(rows: readonly CompanyValuationRow[], kind: CompanyValuationRow["kind"]): CompanyValuationRow | null {
   return rows.find((r) => r.kind === kind) ?? null;
+}
+
+/** The published baseline per share, never a projection field or a sensitivity cell. */
+export function baselineValue(run: CompanyValuationRow | null): number | null {
+  return run?.kind === "dcf_default" && run.status === "solved" && run.state === "value" ? num(run.result) : null;
 }
 
 /** The field policy that gates a run's figures (Spec 02A §3.3). */
@@ -234,10 +239,26 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
   const fin = storedInput(company.finance_cost_fy);
   const mcap = storedInput(company.market_cap);
   const bound = text(capital.cost_of_debt_bounded);
+  const baseline = run.kind === "dcf_default";
+  if (baseline) {
+    const growth = rec(inputs.growth) ?? {};
+    const historical = storedInput(company.revenue_cagr_3y);
+    const clamp = rec(inputs.settings)?.growth_clamp;
+    const low = Array.isArray(clamp) ? num(clamp[0]) : null;
+    const high = Array.isArray(clamp) ? num(clamp[1]) : null;
+    const clampNote = low !== null && high !== null ? ` (${formatFraction(low, 2)} to ${formatFraction(high, 2)})` : "";
+    rows.push(
+      historical
+        ? fromInput("growth-history", "Historical revenue growth, 3-year CAGR", "fraction", historical)
+        : derived("growth-history", "Historical revenue growth, 3-year CAGR", "fraction", growth.revenue_cagr_3y, null, DRIVER_SOURCE),
+      derived("growth-used", "Revenue growth a year, years 1 to 5", "fraction", growth.used, historical?.asOf ?? null, DRIVER_SOURCE,
+        growth.clamped === true ? `Historical growth limited to the model's range${clampNote}.` : growth.clamped === false ? "Historical growth used without adjustment." : null),
+    );
+  }
   rows.push(
-    fromInput("price", "Latest close", "price", storedInput(inputs.price)),
+    baseline ? null : fromInput("price", "Latest close", "price", storedInput(inputs.price)),
     fromInput("revenue", "Revenue, last four quarters", "money", storedInput(company.revenue_ttm)),
-    derived("margin", "EBIT margin, last three financial years", "fraction", drivers.margin, ebit3?.asOf ?? null, DRIVER_SOURCE, "EBIT divided by revenue, summed over the three years"),
+    derived("margin", "EBIT margin, last three financial years", "fraction", drivers.margin, ebit3?.asOf ?? null, DRIVER_SOURCE, baseline ? "EBIT divided by revenue, summed over the three years. Held constant throughout the projection and in perpetuity." : "EBIT divided by revenue, summed over the three years"),
     derived("tax-near", "Tax rate, years 1 to 5", "fraction", drivers.tax_effective, tax3?.asOf ?? null, DRIVER_SOURCE, text(notes.tax_rate_years_1_5)),
     derived("tax-far", "Tax rate, year 10 on", "fraction", drivers.tax_marginal, storedInput(market.marginal_tax)?.asOf ?? null, storedInput(market.marginal_tax)?.source ?? DRIVER_SOURCE, "The marginal rate; the rate moves to it in a straight line"),
     derived("s2c", "Sales to capital", "multiple", drivers.sales_to_capital, cap3?.asOf ?? null, DRIVER_SOURCE, "Revenue divided by invested capital at the start of each year, over three years"),
@@ -261,10 +282,17 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
     rows.push({ id: "weights", label: "Weights, equity and debt", kind: "fraction", value: we, value2: wd, held: null, asOf: mcap?.asOf ?? null, source: DRIVER_SOURCE, derived: true, note: WEIGHTS_NOTE[companyMarket] });
   }
   rows.push(
-    derived("wacc", "Cost of capital (WACC)", "fraction", capital.wacc ?? drivers.wacc, rf?.asOf ?? null, DRIVER_SOURCE),
-    derived("gt", "Terminal growth", "fraction", drivers.terminal_growth, rf?.asOf ?? null, DRIVER_SOURCE, "Set equal to the risk-free rate"),
+    derived("wacc", "Cost of capital (WACC)", "fraction", baseline ? drivers.wacc : capital.wacc ?? drivers.wacc, rf?.asOf ?? null, baseline ? "Derived by the model from company and market inputs" : DRIVER_SOURCE, baseline ? "Blends the cost of equity and after-tax cost of debt using their capital weights. Used to discount future cash flows." : null),
+    derived("gt", "Terminal growth", "fraction", drivers.terminal_growth, rf?.asOf ?? null, baseline ? rf?.source || "Stored model assumption" : DRIVER_SOURCE, baseline ? "Set equal to the risk-free rate. Revenue growth moves to this rate in years 6 to 10. In perpetuity, return on capital equals WACC." : "Set equal to the risk-free rate"),
     fromInput("shares", "Shares outstanding today", "shares", storedInput(company.shares)),
   );
+  if (baseline) {
+    rows.push(
+      fromInput("cash", "Cash and investments", "money", storedInput(company.cash_and_investments)),
+      fromInput("debt", "Debt", "money", storedInput(company.debt)),
+      fromInput("nci", "Non-controlling interests", "money", storedInput(company.nci)),
+    );
+  }
   return rows.filter((r): r is AssumptionRow => r !== null).map(inVisitorWords);
 }
 
@@ -273,6 +301,16 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
 
 export type GridOptions = { growth: number[]; margin: number[]; wacc: number[] };
 export type GridChoice = { growth: number; margin: number; wacc: number };
+
+/** A grid may exist without a solved baseline. Use the exact inputs only when they were published. */
+export function baselineChoice(run: CompanyValuationRow | null): GridChoice | null {
+  if (baselineValue(run) === null) return null;
+  const inputs = rec(run?.inputs);
+  const growth = num(rec(inputs?.growth)?.used);
+  const margin = num(rec(inputs?.drivers)?.margin);
+  const wacc = num(rec(inputs?.drivers)?.wacc);
+  return growth === null || margin === null || wacc === null ? null : { growth, margin, wacc };
+}
 
 const sortedUnique = (values: readonly (number | null)[]): number[] => [...new Set(values.filter((v): v is number => v !== null))].sort((a, b) => a - b);
 
@@ -290,14 +328,14 @@ function nearest(values: readonly number[], hint: number | null): number {
   return values.reduce((best, v) => (Math.abs(v - hint) < Math.abs(best - hint) ? v : best));
 }
 
-/** The grid's centre: the 3-year margin, the model's WACC and the growth step nearest the default run's, else the middle value. */
+/** The grid's starting steps nearest the published baseline inputs, or the middle steps if those inputs are unavailable. */
 export function gridCentre(options: GridOptions, defaultRun: CompanyValuationRow | null): GridChoice | null {
   if (options.growth.length === 0 || options.margin.length === 0 || options.wacc.length === 0) return null;
-  const inputs = rec(defaultRun?.inputs);
+  const choice = baselineChoice(defaultRun);
   return {
-    growth: nearest(options.growth, num(rec(inputs?.growth)?.used)),
-    margin: nearest(options.margin, num(rec(inputs?.drivers)?.margin)),
-    wacc: nearest(options.wacc, num(rec(inputs?.drivers)?.wacc)),
+    growth: nearest(options.growth, choice?.growth ?? null),
+    margin: nearest(options.margin, choice?.margin ?? null),
+    wacc: nearest(options.wacc, choice?.wacc ?? null),
   };
 }
 

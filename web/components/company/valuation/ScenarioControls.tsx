@@ -5,12 +5,12 @@
 // under selected assumptions": no valuation maths runs here, no comparison with the price (which this panel never
 // shows), no upside, and no colour on the value (Brief §11). A combination the grid skipped, or a cell with no value,
 // says so with its stored reason.
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Qualifier } from "@/components/data/Qualifier";
 import { Stat } from "@/components/data/Stat";
 import { StateNote } from "@/components/data/StateNote";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { cellOf, type GridChoice, type GridOptions } from "@/lib/equity/valuation";
+import { cellOf, visitorText, type GridChoice, type GridOptions } from "@/lib/equity/valuation";
 import { formatDate, formatFraction, formatPrice, type Currency } from "@/lib/format";
 import type { ValuationScenarioRow } from "@/lib/queries/api";
 
@@ -24,7 +24,7 @@ function Field({ id, label, value, options, onChange }: { id: string; label: str
       </label>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger id={id} aria-label={label}>
-          <SelectValue />
+          <SelectValue>{options.find((o) => o.value === value)?.label}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           {options.map((o) => (
@@ -43,28 +43,27 @@ export function ScenarioControls({
   options,
   initial,
   currency,
+  baseline = null,
 }: {
   rows: ValuationScenarioRow[];
   options: GridOptions;
   initial: GridChoice;
   currency: Currency;
+  baseline?: GridChoice | null;
 }) {
   const [growth, setGrowth] = useState(String(initial.growth));
   const [margin, setMargin] = useState(String(initial.margin));
   const [wacc, setWacc] = useState(String(initial.wacc));
-  const list = (values: number[], centre: number, decimals: number, tag: string) =>
-    values.map((v) => ({ value: String(v), label: `${formatFraction(v, decimals)}${v === centre ? ` (${tag})` : ""}` }));
-  const growthOptions = useMemo(() => list(options.growth, initial.growth, 1, "default"), [options.growth, initial.growth]);
-  const marginOptions = useMemo(() => list(options.margin, initial.margin, 1, "3-year level"), [options.margin, initial.margin]);
-  const waccOptions = useMemo(() => list(options.wacc, initial.wacc, 2, "model's own"), [options.wacc, initial.wacc]);
+  const list = (values: number[]) => values.map((v) => ({ value: String(v), label: formatFraction(v, 2) }));
   const cell = cellOf(rows, { growth: Number(growth), margin: Number(margin), wacc: Number(wacc) });
+  const startingMatchesBaseline = baseline && initial.growth === baseline.growth && initial.margin === baseline.margin && initial.wacc === baseline.wacc;
 
   let context: ReactNode;
   let value = "—";
   if (!cell) {
     context = <StateNote kind="empty">The stored grid has no value for this combination.</StateNote>;
-  } else if (cell.value_per_share === null) {
-    context = <StateNote kind={cell.state === "held" ? "held" : "unavailable"}>{cell.reason ?? "No value exists at these assumptions."}</StateNote>;
+  } else if (cell.state !== "value" || cell.value_per_share === null) {
+    context = <StateNote kind={cell.state === "held" ? "held" : "unavailable"}>{visitorText(cell.reason) ?? (cell.state === "held" ? "Held back until its checks pass." : "No value exists at these assumptions.")}</StateNote>;
   } else {
     value = formatPrice(cell.value_per_share, currency);
     context = cell.label && cell.label !== SCENARIO_LABEL ? <Qualifier>{cell.label}</Qualifier> : undefined;
@@ -72,11 +71,17 @@ export function ScenarioControls({
 
   return (
     <div className="grid gap-4 p-3 md:grid-cols-3">
-      <Field id="scenario-growth" label="Revenue growth a year, years 1 to 5" value={growth} options={growthOptions} onChange={setGrowth} />
-      <Field id="scenario-margin" label="EBIT margin" value={margin} options={marginOptions} onChange={setMargin} />
-      <Field id="scenario-wacc" label="Cost of capital (WACC)" value={wacc} options={waccOptions} onChange={setWacc} />
+      <p className="text-data text-ink-2 md:col-span-3">
+        {baseline
+          ? `Starting grid steps are closest to the stored baseline assumptions. ${startingMatchesBaseline ? "The initial steps match the baseline inputs." : "One or more initial steps differ from the baseline."}`
+          : "Starting grid steps are the middle available steps."} Choose any available combination.
+      </p>
+      <Field id="scenario-growth" label="Revenue growth a year, years 1 to 5" value={growth} options={list(options.growth)} onChange={setGrowth} />
+      <Field id="scenario-margin" label="EBIT margin" value={margin} options={list(options.margin)} onChange={setMargin} />
+      <Field id="scenario-wacc" label="Cost of capital (WACC)" value={wacc} options={list(options.wacc)} onChange={setWacc} />
+      <p className="text-meta text-ink-2 md:col-span-3">Growth moves to the model&apos;s terminal growth rate in years 6 to 10. The selected EBIT margin stays constant, and the terminal return on capital equals the selected WACC.</p>
       <div className="md:col-span-3" aria-live="polite">
-        <Stat className="px-0" label={SCENARIO_LABEL} value={value} unit={cell && cell.value_per_share !== null ? "per share" : undefined} context={context} asOf={cell ? `Grid run on ${formatDate(cell.as_of)}` : undefined} />
+        <Stat className="px-0" label={SCENARIO_LABEL} value={value} unit={cell?.state === "value" && cell.value_per_share !== null ? "per share" : undefined} context={context} asOf={cell ? `Grid as of ${formatDate(cell.as_of)}` : undefined} />
       </div>
     </div>
   );

@@ -12,11 +12,11 @@ import type { TaskFreshnessRow } from "@/lib/queries/api";
 import type { ValuationData } from "@/lib/queries/company";
 import { bannedWordsIn } from "@/tests/banned-words";
 import { company, page } from "@/tests/company-rows";
-import { OPERATING_INPUTS, POLICIES, cell, forecast, grid, lenderRun, run } from "@/tests/valuation-rows";
+import { OPERATING_INPUTS, POLICIES, baselineRun, cell, forecast, grid, lenderRun, run } from "@/tests/valuation-rows";
 
 const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const valuation = (over: Partial<ValuationData> = {}): ValuationData => ({
-  runs: [run("reverse_dcf"), run("dcf_default", { inputs: { growth: { used: "0.0812" }, drivers: { margin: "0.2412", wacc: "0.1021" } }, result: 1111 })],
+  runs: [run("reverse_dcf"), baselineRun()],
   scenarios: grid(), policies: POLICIES, imf: [forecast(IMF_GDP, "2026-10-13", "2027", 6.5), forecast(IMF_CPI, "2026-10-13", "2027", 4.1)],
   series: [{ key: IMF_GDP, name: "GDP", market: "IN", attribution: "Source: IMF, World Economic Outlook" }, { key: "fred.INDIRLTLT01STM", name: "India 10-year", market: "IN", attribution: "Source: OECD, via FRED" }], ...over,
 });
@@ -93,8 +93,112 @@ describe("the Valuation tab", () => {
         expect(t).toContain("Model-implied figures are held back until their checks pass.");
         expect(t).not.toContain("Implied revenue growth a year");
         expect(t).not.toContain("Latest close");
+        expect(t).not.toContain("Model-implied baseline value");
         expect(t).not.toContain("Model-implied value under selected assumptions");
       }
+    });
+  });
+
+  describe("stored DCF baseline", () => {
+    it("shows the exact stored result and inputs separately from the off-step starting scenario", () => {
+      const markup = html(valuation());
+      const baseline = text(markup.slice(markup.indexOf('aria-labelledby="panel-baseline"'), markup.indexOf('aria-labelledby="panel-scenario"')));
+      const scenario = text(markup.slice(markup.indexOf('aria-labelledby="panel-scenario"')));
+      expect(baseline).toContain("Model-implied baseline value ₹1,345.67 per share");
+      expect(baseline).toContain("Baseline as of 30 Oct 2026");
+      expect(baseline).toContain("Historical revenue growth, 3-year CAGR 8.12%");
+      expect(baseline).toContain("Revenue growth a year, years 1 to 5 8.12%");
+      expect(baseline).toContain("EBIT margin, last three financial years 24.12%");
+      expect(baseline).toContain("Cost of capital (WACC) 10.21%");
+      expect(baseline).toContain("Terminal growth 5.31%");
+      expect(baseline).toContain("Revenue growth moves to this rate in years 6 to 10. In perpetuity, return on capital equals WACC.");
+      expect(scenario).toContain("Starting grid steps are closest to the stored baseline assumptions.");
+      expect(scenario).toContain("One or more initial steps differ from the baseline.");
+      expect(scenario).toContain("Revenue growth a year, years 1 to 5 7.50%");
+      expect(scenario).toContain("EBIT margin 24.12%");
+      expect(scenario).toContain("Cost of capital (WACC) 10.21%");
+      expect(scenario).toContain("Model-implied value under selected assumptions ₹1,111.00 per share");
+      expect(scenario).not.toMatch(/\(default\)|\(3-year level\)|\(model's own\)/);
+      expect(scenario).not.toContain("₹1,345.67");
+      expect(baseline).not.toContain("₹1,111.00");
+    });
+    it("identifies starting steps that exactly match the baseline inputs", () => {
+      const def = baselineRun();
+      const t = text(html(valuation({ runs: [run("reverse_dcf"), baselineRun({ inputs: { ...def.inputs, growth: { used: "0.075" } } })] })));
+      expect(t).toContain("The initial steps match the baseline inputs.");
+      expect(t).not.toContain("One or more initial steps differ from the baseline.");
+    });
+    it("gates the baseline and grid independently of the reverse DCF", () => {
+      for (const status of ["hidden", "missing"]) {
+        const policies = POLICIES.filter((p) => p.field_key !== "equity.dcf_scenario");
+        if (status === "hidden") policies.push({ field_key: "equity.dcf_scenario", status: "hidden", label: null });
+        const t = text(html(valuation({ policies })));
+        expect(t).toContain("Implied revenue growth a year");
+        expect(t).toContain("Model-implied figures are held back until their checks pass.");
+        expect(t).not.toContain("₹1,345.67");
+        expect(t).not.toContain("₹1,111.00");
+        expect(t).not.toContain("8.12%");
+      }
+      const t = text(html(valuation({ policies: POLICIES.filter((p) => p.field_key === "equity.dcf_scenario") })));
+      expect(t).toContain("₹1,345.67");
+      expect(t).toContain("₹1,111.00");
+      expect(t).not.toContain("Implied revenue growth a year");
+    });
+    it("keeps the solved baseline visible when a grid is absent", () => {
+      const t = text(html(valuation({ scenarios: [] })));
+      expect(t).toContain("₹1,345.67 per share");
+      expect(t).toContain("No scenario grid is stored for this company yet.");
+    });
+    it("does not substitute a scenario when the baseline is missing", () => {
+      const t = text(html(valuation({ runs: [run("reverse_dcf")] })));
+      expect(t).toContain("No baseline DCF value has been published for this company yet.");
+      expect(t).not.toContain("Model-implied baseline value");
+      expect(t).toContain("₹1,111.00 per share");
+      expect(t).toContain("Starting grid steps are the middle available steps.");
+    });
+    it("shows an exact stored result even when its assumptions are absent", () => {
+      const t = text(html(valuation({ runs: [run("reverse_dcf"), baselineRun({ inputs: null })] })));
+      expect(t).toContain("₹1,345.67 per share");
+      expect(t).toContain("No assumptions are stored for this run.");
+      expect(t).toContain("Starting grid steps are the middle available steps.");
+    });
+    it("permits stored scenarios when a missing historical growth input prevents a baseline", () => {
+      const t = text(html(valuation({ runs: [run("reverse_dcf"), baselineRun({ status: "not_applicable", state: "not_applicable", result: null, reason: "Three years of revenue history are unavailable." })] })));
+      expect(t).toContain("Three years of revenue history are unavailable.");
+      expect(t).not.toContain("₹1,345.67");
+      expect(t).toContain("Starting grid steps are the middle available steps.");
+      expect(t).toContain("₹1,111.00 per share");
+    });
+    it("holds both values when the baseline or the entire grid is held", () => {
+      for (const v of [valuation({ runs: [run("reverse_dcf"), baselineRun({ state: "held", reason: "Held for checks." })] }), valuation({ scenarios: grid().map((c) => ({ ...c, state: "held", value_per_share: null })) })]) {
+        const t = text(html(v));
+        expect(t).not.toContain("₹1,345.67");
+        expect(t).not.toContain("₹1,111.00");
+        expect(t).not.toContain("8.12%");
+        expect(t).toContain("Model-implied figures are held back until their checks pass.");
+      }
+    });
+    it("keeps separate stored dates and avoids using baseline hints for a differently dated grid", () => {
+      const t = text(html(valuation({ runs: [run("reverse_dcf"), baselineRun({ as_of: "2026-11-06" })] })));
+      expect(t).toContain("Baseline as of 6 Nov 2026");
+      expect(t).toContain("Grid as of 30 Oct 2026");
+      expect(t).toContain("The baseline and scenario grid have different stored dates.");
+      expect(t).toContain("Starting grid steps are the middle available steps.");
+      expect(t).not.toContain("Starting grid steps are closest");
+    });
+    it("does not combine cells from different run dates", () => {
+      const scenarios = grid().map((c, i) => i === 0 ? { ...c, as_of: "2026-11-06" } : c);
+      const t = text(html(valuation({ scenarios })));
+      expect(t).toContain("The scenario grid contains different run dates. Update delayed.");
+      expect(t).toContain("₹1,345.67 per share");
+      expect(t).not.toContain("Model-implied value under selected assumptions");
+    });
+    it("keeps the last good baseline and grid visible when updates are delayed", () => {
+      const t = text(htmlFresh(taskRows(["equity.valuation"])));
+      expect(t).toContain("₹1,345.67 per share");
+      expect(t).toContain("₹1,111.00 per share");
+      expect(t).toContain("Baseline as of 30 Oct 2026");
+      expect(t).toContain("Update delayed");
     });
   });
 
@@ -172,6 +276,12 @@ describe("the Valuation tab", () => {
       const rows = [...grid().filter((r) => !(r.growth === 0.075 && r.ebit_margin === 0.2412 && r.wacc === 0.1021)), cell(0.075, 0.2412, 0.1021, null, { reason: "The cost of capital isn't above the terminal growth rate, so the model has no terminal value." })];
       expect(scenario(centre, rows)).toContain("The cost of capital isn't above the terminal growth rate");
       expect(scenario(centre, grid().filter((r) => r.growth !== 0.075))).toContain("The stored grid has no value for this combination.");
+    });
+    it("does not show a per-share value for a held cell", () => {
+      const rows = grid().map((c) => c.value_per_share === 1111 ? { ...c, state: "held" as const, reason: "Held for checks." } : c);
+      const t = scenario(centre, rows);
+      expect(t).toContain("Held for checks.");
+      expect(t).not.toContain("₹1,111.00");
     });
     it("names its three controls and starts from the grid's centre in the tab", () => {
       const t = text(html(valuation()));

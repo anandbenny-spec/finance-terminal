@@ -2,8 +2,8 @@
 // date and source, the grid's centre and the cell a choice names, and the IMF context. No valuation maths is tested
 // here because none runs in the browser: the cell read is the stored row, whatever its value.
 import { describe, expect, it } from "vitest";
-import { IMF_CPI, IMF_GDP, assumptionRows, visitorText, cellOf, gridCentre, gridOptions, imfContext, leadKind, leadOf, num, runOf, storedInput } from "@/lib/equity/valuation";
-import { OPERATING_INPUTS, forecast, grid, lenderRun, run } from "@/tests/valuation-rows";
+import { IMF_CPI, IMF_GDP, assumptionRows, baselineChoice, baselineValue, visitorText, cellOf, gridCentre, gridOptions, imfContext, leadKind, leadOf, num, runOf, storedInput } from "@/lib/equity/valuation";
+import { OPERATING_INPUTS, baselineRun, forecast, grid, lenderRun, run } from "@/tests/valuation-rows";
 
 describe("reading stored decimals", () => {
   it("reads strings and numbers, and nothing else", () => {
@@ -91,6 +91,38 @@ describe("the scenario grid", () => {
     expect(cellOf(rows, { growth: 0.075, margin: 0.2412, wacc: 0.1021 })?.value_per_share).toBe(1111);
     expect(cellOf(rows, { growth: 0.1, margin: 0.2112, wacc: 0.0921 })?.value_per_share).toBe(1200);
     expect(cellOf(rows, { growth: 0.2, margin: 0.2112, wacc: 0.0921 })).toBeNull();
+  });
+});
+
+describe("stored DCF baseline", () => {
+  it("uses the published per-share result and exact drivers, independently of the closest grid cell", () => {
+    const baseline = baselineRun();
+    expect(baselineValue(baseline)).toBe(1345.67);
+    expect(baselineChoice(baseline)).toEqual({ growth: 0.0812, margin: 0.2412, wacc: 0.1021 });
+    const centre = gridCentre(gridOptions(grid()), baseline)!;
+    expect(centre.growth).toBe(0.075);
+    expect(cellOf(grid(), centre)?.value_per_share).toBe(1111);
+    const rows = assumptionRows(baseline);
+    expect(rows.find((r) => r.id === "growth-used")).toMatchObject({ value: 0.0812, asOf: "2026-03-31" });
+    expect(rows.find((r) => r.id === "gt")).toMatchObject({ value: 0.0531 });
+    expect(rows.find((r) => r.id === "price")).toBeUndefined();
+  });
+  it("reads the actual projected growth, with the historical figure and stored clamp", () => {
+    const baseline = baselineRun();
+    const clamped = baselineRun({ inputs: { ...baseline.inputs, growth: { revenue_cagr_3y: "0.0812", used: "0.05", clamped: true }, settings: { growth_clamp: ["-0.05", "0.05"] } } });
+    const rows = assumptionRows(clamped);
+    expect(rows.find((r) => r.id === "growth-history")?.value).toBe(0.0812);
+    expect(rows.find((r) => r.id === "growth-used")).toMatchObject({ value: 0.05, note: "Historical growth limited to the model's range (−5.00% to 5.00%)." });
+    expect(gridCentre(gridOptions(grid()), clamped)?.growth).toBe(0.05);
+  });
+  it("holds unavailable results and never recovers one from projection JSON", () => {
+    for (const run of [null, baselineRun({ state: "held" }), baselineRun({ status: null }), baselineRun({ status: "not_applicable" }), baselineRun({ result: null })]) {
+      expect(baselineValue(run)).toBeNull();
+      expect(baselineChoice(run)).toBeNull();
+    }
+    expect(baselineValue(baselineRun({ result: 0 }))).toBe(0);
+    expect(baselineValue(baselineRun({ result: -12.34 }))).toBe(-12.34);
+    expect(baselineChoice(baselineRun({ inputs: null }))).toBeNull();
   });
 });
 

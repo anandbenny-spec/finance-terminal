@@ -116,6 +116,16 @@ describe("the valuation assumptions' dates", () => {
     expect(asOf(withFiledDates(lender, filedDates([]))).delivered).toBeNull();
     expect(asOf(withFiledDates(rows, filedDates([]))).revenue).toBeNull();
   });
+  it("dates the baseline historical growth and growth used to the filed financial year", () => {
+    const baseline = run("dcf_default", { market: "US", currency: "USD", inputs: {
+      ...HD_INPUTS,
+      growth: { used: "0.0812", revenue_cagr_3y: "0.0812", clamped: false },
+      company: { ...HD_INPUTS.company, revenue_cagr_3y: { value: "0.0812", unit: "fraction", as_of: "2026-01-31", source: "Revenue growth over the last three financial years" } },
+    } });
+    const baselineRows = assumptionRows(baseline, "US");
+    expect(asOf(withFiledDates(baselineRows, filedDates(HD)))).toMatchObject({ "growth-history": "2026-02-01", "growth-used": "2026-02-01" });
+    expect(asOf(withFiledDates(baselineRows, filedDates([])))).toMatchObject({ "growth-history": null, "growth-used": null });
+  });
 });
 
 describe("Home Depot's pages", () => {

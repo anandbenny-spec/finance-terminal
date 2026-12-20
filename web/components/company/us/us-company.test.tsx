@@ -67,7 +67,17 @@ const US_INPUTS = {
   },
   capital: { ...OPERATING_INPUTS.capital, cost_of_debt_bounded: null },
 };
-const usRun = (kind: "reverse_dcf" | "dcf_default") => run(kind, { ...US, slug: "us-aapl", name: "Apple", price: 228.52, inputs: US_INPUTS });
+const usRun = (kind: "reverse_dcf" | "dcf_default") => run(kind, {
+  ...US,
+  slug: "us-aapl",
+  name: "Apple",
+  price: 228.52,
+  ...(kind === "dcf_default" ? {
+    result: 234.56,
+    result_label: "Model-implied value under selected assumptions",
+    inputs: { ...US_INPUTS, growth: { revenue_cagr_3y: "0.0812", used: "0.0812", clamped: false }, drivers: { ...US_INPUTS.drivers, terminal_growth: "0.0412" } },
+  } : { inputs: US_INPUTS }),
+});
 const VALUATION = {
   runs: [usRun("reverse_dcf"), usRun("dcf_default")],
   scenarios: grid().map((c) => ({ ...c, slug: "us-aapl", market: "US" as const, currency: "USD" as const })),
@@ -216,6 +226,13 @@ describe("a US company's Valuation", () => {
     expect(t).toContain("Market capitalisation and debt as filed; lease liabilities aren't counted");
     expect(t).toContain("Interest expense over average debt");
     expect(t).not.toContain("results filings");
+  });
+  it("shows the stored baseline and nearest scenario in dollars with the US terminal rate", () => {
+    expect(t).toContain("Model-implied baseline value $234.56 per share");
+    expect(t).toContain("Revenue growth a year, years 1 to 5 8.12%");
+    expect(t).toContain("Terminal growth 4.12%");
+    expect(t).toContain("Model-implied value under selected assumptions $1,111.00 per share");
+    expect(t.split("Model-implied value under selected assumptions")).toHaveLength(2);
   });
   it("shows no internal task name or file key in the Assumptions table's Source column (Review 05, finding 3)", () => {
     expect(t).not.toMatch(/\b(equity|us|policy|core|ops|site|ai|semantic|api)\.[a-z_]+\b/);
