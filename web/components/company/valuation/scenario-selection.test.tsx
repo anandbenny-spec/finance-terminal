@@ -29,7 +29,7 @@ vi.mock("@/components/ui/select", () => ({
   SelectItem: () => null,
 }));
 
-const initial = { growth: 0.075, margin: 0.2412, wacc: 0.1021 };
+const initial = { growth: 0.075, margin: 0.2412, wacc: 0.11668682784 };
 const rows = grid();
 function render(cells = rows) {
   state.cursor = 0;
@@ -53,7 +53,7 @@ describe("selecting a stored scenario", () => {
     expect(render()).toContain("₹1,211.00");
     state.select.get("margin")!("0.2112");
     expect(render()).toContain("₹1,201.00");
-    state.select.get("wacc")!("0.0921");
+    state.select.get("wacc")!("0.10668682784");
     expect(render()).toContain("₹1,200.00");
     state.select.get("growth")!("0.075");
     expect(render()).toContain("₹1,100.00");

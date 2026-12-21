@@ -84,7 +84,7 @@ describe("a US company's dates resolved to its filed ends", () => {
 const HD_INPUTS = {
   ...OPERATING_INPUTS,
   company: Object.fromEntries(
-    Object.entries(OPERATING_INPUTS.company).map(([k, v]) => [k, { ...v, as_of: k === "revenue_ttm" ? "2026-07-31" : ["market_cap", "beta", "shares"].includes(k) ? "2026-11-13" : "2026-01-31" }]),
+    Object.entries(OPERATING_INPUTS.company).map(([k, v]) => [k, typeof v === "object" ? { ...v, as_of: k === "revenue_ttm" ? "2026-07-31" : ["market_cap", "beta", "shares"].includes(k) ? "2026-11-13" : "2026-01-31" } : v]),
   ),
   price: { ...OPERATING_INPUTS.price, as_of: "2026-11-13" },
 };
@@ -171,7 +171,7 @@ describe("Home Depot's pages", () => {
     expect(t).toContain("EBIT margin, last three financial years 24.12% 01 Feb 2026");
     expect(t).toContain("Tax rate, years 1 to 5 25.11% 01 Feb 2026");
     expect(t).toContain("Sales to capital 1.80× 01 Feb 2026");
-    expect(t).toContain("Cost of debt, before tax 7.31% 01 Feb 2026");
+    expect(t).toContain("Cost of debt, before tax 7.06% 01 Feb 2026");
     expect(t).toContain("Latest close $3,456.70 13 Nov 2026");
     expect(t).not.toMatch(/31 Jul 2026|31 Jan 2026/);
     const none = text(valuation([]));

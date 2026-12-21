@@ -63,49 +63,98 @@ export function runOf(rows: readonly CompanyValuationRow[], kind: CompanyValuati
   return rows.find((r) => r.kind === kind) ?? null;
 }
 
+const fraction = (v: unknown): number | null => {
+  const n = num(v);
+  return n !== null && Number.isFinite(n * 100) ? n : null;
+};
+
+// Decimal values from the engine are serialized with 28 digits; allow only arithmetic rounding.
+const close = (actual: number | null, expected: number): boolean =>
+  actual !== null && Number.isFinite(expected) && Math.abs(actual - expected) <= Math.max(1e-15, Math.abs(expected) * 1e-12);
+
+function observed(raw: unknown, unit: string): number | null {
+  const input = storedInput(raw);
+  return input && input.unit === unit && input.asOf && !input.held ? input.value : null;
+}
+
+function modelSteps(raw: unknown): number[] | null {
+  if (!Array.isArray(raw) || !raw.length) return null;
+  const values = raw.map(fraction);
+  return values.every((v): v is number => v !== null) && new Set(values).size === values.length ? values : null;
+}
+
+/** Check the dcf-1 assumptions against their source operands; no projected value is calculated here. */
+function operatingEvidence(run: CompanyValuationRow, requireDerived: boolean) {
+  const inputs = rec(run.inputs);
+  const company = rec(inputs?.company), market = rec(inputs?.market), settings = rec(inputs?.settings);
+  const drivers = rec(inputs?.drivers), capital = rec(inputs?.capital);
+  if (run.model_version !== "dcf-1" || run.valuation_family !== "operating" || !company || !market || !settings ||
+      company.key !== run.slug || company.family !== "operating" ||
+      (company.held !== undefined && (!Array.isArray(company.held) || company.held.length !== 0)) ||
+      [company, market].some((identity) => identity.market !== run.market || identity.currency !== run.currency)) return null;
+  const companyMoney = ["revenue_ttm", "ebit_ttm", "revenue_3fy", "ebit_3fy", "opening_capital_3fy", "market_cap",
+    "tax_3fy", "pbt_3fy", "cash_and_investments", "debt", "nci"];
+  const money = companyMoney.map((key) => observed(company[key], "money"));
+  if (!money.every((v): v is number => v !== null) || money.slice(0, 6).some((v) => v <= 0)) return null;
+  const [revenue, , rev3, ebit3, openingCapital, marketCap, tax, pbt, cash, debt, nci] = money;
+  const shares = observed(company.shares, "shares"), beta = observed(company.beta, "beta");
+  const rf = observed(market.risk_free, "fraction"), erp = observed(market.erp, "fraction"), marginal = observed(market.marginal_tax, "fraction");
+  const taxCap = fraction(settings.max_effective_tax), spread = fraction(settings.kd_spread);
+  const clamp = Array.isArray(settings.growth_clamp) && settings.growth_clamp.length === 2 ? settings.growth_clamp.map(fraction) : [];
+  const [low, high] = clamp;
+  const growthSteps = modelSteps(settings.grid_growth), marginSteps = modelSteps(settings.grid_margin_steps), waccSteps = modelSteps(settings.grid_wacc_steps);
+  if (debt < 0 || shares === null || shares <= 0 || beta === null || rf === null || rf <= -1 || erp === null ||
+      marginal === null || marginal < 0 || marginal > 1 || taxCap === null || taxCap <= 0 || taxCap >= 1 ||
+      spread === null || spread <= 0 || low == null || high == null || low <= -1 || low >= high ||
+      !growthSteps || growthSteps.some((step) => step <= -1) || !marginSteps || !waccSteps) return null;
+  const taxRate = pbt > 0 ? tax / pbt : marginal;
+  const effective = taxRate >= 0 && taxRate <= taxCap ? taxRate : marginal;
+  const ke = rf + beta * erp, we = marketCap / (marketCap + debt), wd = debt / (marketCap + debt);
+  let kd: number | null = null, raw: number | null = null, bound: string | null = null, wacc = ke;
+  if (debt > 0) {
+    const cost = observed(company.finance_cost_fy, "money"), opening = observed(company.debt_opening_fy, "money"), closing = observed(company.debt_closing_fy, "money");
+    const floor = observed(market.gross_yield, "fraction");
+    if (cost === null || opening === null || closing === null || opening + closing <= 0 || floor === null) return null;
+    raw = cost / ((opening + closing) / 2);
+    kd = Math.min(Math.max(raw, floor), floor + spread);
+    bound = raw < floor ? "floor" : raw > floor + spread ? "cap" : null;
+    wacc = we * ke + wd * kd * (1 - marginal);
+  }
+  const margin = ebit3 / rev3, salesToCapital = rev3 / openingCapital;
+  if (![margin, salesToCapital, wacc, effective, ke].every(Number.isFinite) ||
+      (requireDerived && (wacc <= 0 || wacc <= rf))) return null;
+  if (requireDerived || inputs?.drivers !== undefined || inputs?.capital !== undefined) {
+    if (!drivers || !capital) return null;
+    const weights = [num(capital.weight_equity), num(capital.weight_debt)];
+    if (weights.some((v) => v === null || v < 0 || v > 1) || !weights[0] || (debt > 0 && !weights[1]) ||
+        !close((weights[0] ?? 0) + (weights[1] ?? 0), 1) ||
+        (debt === 0 && (weights[0] !== 1 || weights[1] !== 0)) ||
+        (capital.cost_of_debt_bounded ?? null) !== bound) return null;
+    const exact = { revenue0: revenue, cash, debt, nci, shares, tax_marginal: marginal, terminal_growth: rf };
+    if (Object.entries(exact).some(([key, value]) => num(drivers[key]) !== value)) return null;
+    const derived = { margin, sales_to_capital: salesToCapital, tax_effective: effective, wacc };
+    if ((num(drivers.margin) ?? 0) <= 0 || (num(drivers.sales_to_capital) ?? 0) <= 0 ||
+        Object.entries(derived).some(([key, value]) => !close(num(drivers[key]), value))) return null;
+    const expected = { cost_of_equity: ke, weight_equity: we, weight_debt: wd, wacc, cost_of_debt: kd, cost_of_debt_raw: raw };
+    if (Object.entries(expected).some(([key, value]) => value === null ? capital[key] != null : !close(num(capital[key]), value))) return null;
+    if ([drivers.margin, drivers.tax_effective, drivers.wacc, capital.cost_of_equity, capital.wacc].some((v) => fraction(v) === null) ||
+        num(drivers.wacc) !== num(capital.wacc)) return null;
+  }
+  return { company, low, high, debt, rf, wacc, margin, growthSteps, marginSteps, waccSteps };
+}
+
 /** The published baseline per share, never a projection field or a sensitivity cell. */
 export function baselineValue(run: CompanyValuationRow | null): number | null {
-  if (!run || !calendarDate(run.as_of)) return null;
-  if (run.kind !== "dcf_default" || run.valuation_family !== "operating" || run.status !== "solved" || run.state !== "value" || run.model_version !== "dcf-1") return null;
-  const value = num(run.result);
-  const inputs = rec(run.inputs);
-  if (!inputs) return null;
-  const company = rec(inputs.company), market = rec(inputs.market), driver = rec(inputs.drivers);
-  if (!company || !market || !driver || company.family !== "operating" ||
-      (company.held != null && (!Array.isArray(company.held) || company.held.length !== 0))) return null;
-  for (const identity of [company, market]) {
-    if (identity.market !== run.market || identity.currency !== run.currency) return null;
-  }
-  const rf = storedInput(market.risk_free);
-  const wacc = num(driver.wacc), terminal = num(driver.terminal_growth);
-  if (wacc === null || terminal === null || wacc <= 0 || wacc <= terminal || !rf || rf.unit !== "fraction" ||
-      !rf.asOf || rf.held || terminal !== rf.value) return null;
-  const required = [rec(inputs.growth)?.used, driver.margin, driver.tax_effective, driver.tax_marginal,
-    driver.sales_to_capital, driver.revenue0, driver.cash, driver.debt, driver.nci, driver.shares];
-  if (required.some((v) => num(v) === null) || [driver.margin, driver.sales_to_capital, driver.revenue0, driver.shares].some((v) => (num(v) ?? 0) <= 0)) return null;
-  const validSource = (raw: unknown, unit: string, positive = false) => {
-    const input = storedInput(raw);
-    return input !== null && input.unit === unit && input.value !== null && input.asOf !== null && !input.held && (!positive || input.value > 0);
-  };
-  const positiveCompany = ["revenue_ttm", "ebit_ttm", "revenue_3fy", "ebit_3fy", "opening_capital_3fy", "market_cap"];
-  const otherCompany = ["tax_3fy", "pbt_3fy", "cash_and_investments", "debt", "nci"];
-  if (positiveCompany.some((key) => !validSource(company[key], "money", true)) ||
-      otherCompany.some((key) => !validSource(company[key], "money")) ||
-      !validSource(company.shares, "shares", true) || !validSource(company.beta, "beta") ||
-      !validSource(market.erp, "fraction") || !validSource(market.marginal_tax, "fraction") ||
-      !validSource(company.revenue_cagr_3y, "fraction") || (num(rec(company.debt)?.value) ?? -1) < 0) return null;
-  if ((num(rec(company.debt)?.value) ?? 0) > 0 && (!validSource(company.finance_cost_fy, "money") ||
-      !validSource(company.debt_opening_fy, "money") || !validSource(company.debt_closing_fy, "money") ||
-      !validSource(market.gross_yield, "fraction"))) return null;
-  const growth = rec(inputs.growth), clamp = rec(inputs.settings)?.growth_clamp;
-  const low = Array.isArray(clamp) ? num(clamp[0]) : null, high = Array.isArray(clamp) ? num(clamp[1]) : null;
-  const cagr = num(growth?.revenue_cagr_3y);
-  if (low === null || high === null || low >= high || cagr === null || cagr !== storedInput(company.revenue_cagr_3y)?.value ||
-      num(growth?.used) !== Math.min(Math.max(cagr, low), high) || wacc !== num(rec(inputs.capital)?.wacc)) return null;
-  const copied = [[company.revenue_ttm, driver.revenue0], [company.cash_and_investments, driver.cash],
-    [company.debt, driver.debt], [company.nci, driver.nci], [company.shares, driver.shares], [market.marginal_tax, driver.tax_marginal]];
-  if (copied.some(([input, derived]) => input !== undefined && (storedInput(input)?.value ?? null) !== num(derived))) return null;
-  return value;
+  if (!run || !calendarDate(run.as_of) || run.kind !== "dcf_default" || run.status !== "solved" || run.state !== "value") return null;
+  const evidence = operatingEvidence(run, true);
+  if (!evidence) return null;
+  const drivers = rec(rec(run.inputs)?.drivers), growth = rec(rec(run.inputs)?.growth);
+  const cagr = observed(evidence.company.revenue_cagr_3y, "fraction");
+  const wacc = fraction(drivers?.wacc);
+  if (wacc === null || wacc <= 0 || wacc <= evidence.rf || cagr === null || fraction(growth?.revenue_cagr_3y) !== cagr ||
+      fraction(growth?.used) !== Math.min(Math.max(cagr, evidence.low), evidence.high) ||
+      growth?.clamped !== (fraction(growth?.used) !== cagr)) return null;
+  return num(run.result);
 }
 
 /** Model figures depend on beta, and operating DCF on debt cost unless the stored run proves zero debt. */
@@ -116,11 +165,10 @@ export function valuationDependenciesShown(run: CompanyValuationRow | null, poli
   };
   if (!shown("equity.beta")) return false;
   if (lender || shown("equity.cost_of_debt")) return true;
-  const inputs = rec(run?.inputs);
-  const debt = storedInput(rec(inputs?.company)?.debt);
-  const weight = rec(inputs?.capital)?.weight_debt, driver = rec(inputs?.drivers)?.debt;
-  return debt?.unit === "money" && debt.value === 0 && !debt.held && debt.asOf !== null &&
-    (weight == null || num(weight) === 0) && (driver == null || num(driver) === 0);
+  if (!run || (run.kind !== "reverse_dcf" && run.kind !== "dcf_default")) return false;
+  const evidence = operatingEvidence(run, run.status === "solved");
+  const wacc = fraction(rec(rec(run.inputs)?.drivers)?.wacc);
+  return evidence?.debt === 0 && (run.status !== "solved" || (wacc !== null && wacc > 0 && wacc > evidence.rf));
 }
 
 /** The field policy that gates a run's figures (Spec 02A §3.3). */
@@ -156,9 +204,9 @@ export function leadOf(run: CompanyValuationRow): Lead {
   return {
     kind: run.kind === "implied_roe" ? "implied_roe" : "reverse_dcf",
     status: run.status,
-    implied: run.result,
-    delivered: run.delivered,
-    gap: num(inputs.gap),
+    implied: fraction(run.result),
+    delivered: fraction(run.delivered),
+    gap: fraction(inputs.gap),
     years,
     reason: run.reason,
     deliveredReason: run.delivered_reason,
@@ -324,8 +372,8 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
     const growth = rec(inputs.growth) ?? {};
     const historical = storedInput(company.revenue_cagr_3y);
     const clamp = rec(inputs.settings)?.growth_clamp;
-    const low = Array.isArray(clamp) ? num(clamp[0]) : null;
-    const high = Array.isArray(clamp) ? num(clamp[1]) : null;
+    const low = Array.isArray(clamp) ? fraction(clamp[0]) : null;
+    const high = Array.isArray(clamp) ? fraction(clamp[1]) : null;
     const clampNote = low !== null && high !== null ? ` (${formatFraction(low, 2)} to ${formatFraction(high, 2)})` : "";
     rows.push(
       historical
@@ -358,7 +406,11 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
   );
   const we = num(capital.weight_equity);
   const wd = num(capital.weight_debt);
-  if (we !== null && wd !== null) {
+  const equityValue = observed(company.market_cap, "money"), debtValue = observed(company.debt, "money");
+  if (we !== null && wd !== null && we > 0 && we <= 1 && wd >= 0 && wd <= 1 && close(we + wd, 1) &&
+      equityValue !== null && equityValue > 0 && debtValue !== null && debtValue >= 0 &&
+      (debtValue === 0 ? we === 1 && wd === 0 : wd > 0 && close(we, equityValue / (equityValue + debtValue)) &&
+        close(wd, debtValue / (equityValue + debtValue)))) {
     rows.push({ id: "weights", label: "Weights, equity and debt", kind: "fraction", value: we, value2: wd, held: null, asOf: mcap?.asOf ?? null, source: DRIVER_SOURCE, derived: true, note: WEIGHTS_NOTE[companyMarket] });
   }
   rows.push(
@@ -396,10 +448,11 @@ const sortedUnique = (values: readonly (number | null)[]): number[] => [...new S
 
 /** The distinct growth, margin and WACC values the stored grid holds. */
 export function gridOptions(rows: readonly ValuationScenarioRow[]): GridOptions {
+  const valid = rows.filter((r) => scenarioCoordinates(r));
   return {
-    growth: sortedUnique(rows.map((r) => r.growth)),
-    margin: sortedUnique(rows.map((r) => r.ebit_margin)),
-    wacc: sortedUnique(rows.map((r) => r.wacc)),
+    growth: sortedUnique(valid.map((r) => r.growth)),
+    margin: sortedUnique(valid.map((r) => r.ebit_margin)),
+    wacc: sortedUnique(valid.map((r) => r.wacc)),
   };
 }
 
@@ -426,7 +479,7 @@ export function gridRevision(rows: readonly ValuationScenarioRow[]): string | nu
   return key !== null && rows.every((r) => r.revision_key === key) ? key : null;
 }
 
-export type GridTerminal = { value: number; source: string; asOf: string | null };
+export type GridTerminal = { value: number; source: string; asOf: string | null; axes: GridOptions };
 
 /** The terminal assumption travels with each grid row, including when the default valuation is N/A.
  * Reject missing or inconsistent evidence, not just differently dated baseline inputs. */
@@ -436,16 +489,44 @@ export function gridTerminal(rows: readonly ValuationScenarioRow[]): GridTermina
     if (r.state === "held") return null;
     const input = storedInput(r.terminal_growth_assumption);
     const raw = rec(r.terminal_growth_assumption);
-    if (!input || input.value === null || input.held || raw?.unit !== "fraction" || !input.source || !input.asOf) return null;
-    return { value: input.value, asOf: input.asOf, source: visitorText(input.source) };
+    const axes = readScenarioAxes(r);
+    if (!input || input.value === null || input.held || raw?.unit !== "fraction" || !input.source || !input.asOf || !axes) return null;
+    return { value: input.value, asOf: input.asOf, source: visitorText(input.source), axes };
   };
   const published = rows.filter((r) => r.state !== "held");
   const first = published[0] && read(published[0]);
-  if (!first || !first.source) return null;
+  if (!first || !first.source || first.value <= -1) return null;
   return published.every((r) => {
     const t = read(r);
-    return t !== null && t.value === first.value && t.source === first.source && t.asOf === first.asOf;
+    return t !== null && t.value === first.value && t.source === first.source && t.asOf === first.asOf && sameAxes(t.axes, first.axes);
   }) ? first : null;
+}
+
+function readScenarioAxes(row: ValuationScenarioRow): GridOptions | null {
+  const axes = rec(row.scenario_axes);
+  if (axes?.model_version !== "dcf-1") return null;
+  const growth = modelSteps(axes.growth), margin = modelSteps(axes.margin), wacc = modelSteps(axes.wacc);
+  return growth && growth.every((g) => g > -1) && margin && wacc ? { growth, margin, wacc } : null;
+}
+
+function sameAxes(actual: GridOptions | null, expected: GridOptions): boolean {
+  return actual !== null && (["growth", "margin", "wacc"] as const).every((axis) =>
+    actual[axis].length === expected[axis].length && actual[axis].every((v, i) => axis === "growth" ? v === expected[axis][i] : close(v, expected[axis][i])));
+}
+
+/** A linked parent with usable inputs also substantiates the axes supplied by the grid API. */
+export function linkedGridAxesMatch(run: CompanyValuationRow, rows: readonly ValuationScenarioRow[]): boolean {
+  const evidence = operatingEvidence(run, run.status === "solved");
+  if (!evidence) return false;
+  const expected = { growth: evidence.growthSteps, margin: evidence.marginSteps.map((step) => evidence.margin + step),
+    wacc: evidence.waccSteps.map((step) => evidence.wacc + step) };
+  return rows.every((row) => sameAxes(readScenarioAxes(row), expected));
+}
+
+function scenarioCoordinates(row: ValuationScenarioRow, axes = readScenarioAxes(row)): boolean {
+  return axes !== null && typeof row.growth === "number" && row.growth > -1 && axes.growth.includes(row.growth) &&
+    typeof row.ebit_margin === "number" && row.ebit_margin > 0 && axes.margin.some((m) => m > 0 && close(row.ebit_margin, m)) &&
+    typeof row.wacc === "number" && axes.wacc.some((w) => close(row.wacc, w));
 }
 
 /** A published number must have finite coordinates and valid terminal economics. */
@@ -453,7 +534,8 @@ export function scenarioValue(row: ValuationScenarioRow | null, terminal: GridTe
   if (!row || row.state !== "value" || !calendarDate(row.as_of) || !terminal ||
       typeof row.growth !== "number" || typeof row.ebit_margin !== "number" || typeof row.wacc !== "number" ||
       !Number.isFinite(row.growth * 100) || !Number.isFinite(row.ebit_margin * 100) || !Number.isFinite(row.wacc * 100) ||
-      row.ebit_margin <= 0 || row.wacc <= 0 || row.wacc <= terminal.value) return null;
+      row.ebit_margin <= 0 || row.wacc <= 0 || row.wacc <= terminal.value || terminal.value <= -1 || !scenarioCoordinates(row, terminal.axes) ||
+      !terminal.axes.wacc.some((w) => w > 0 && w > terminal.value && close(row.wacc, w))) return null;
   return typeof row.value_per_share === "number" && Number.isFinite(row.value_per_share) ? row.value_per_share : null;
 }
 

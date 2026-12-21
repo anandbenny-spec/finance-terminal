@@ -40,13 +40,6 @@ language sql immutable returns null on null input set search_path = pg_catalog a
         then equity.dcf_decimal(input->>'value') end
 $$;
 
-create or replace function equity.dcf_debt_free(inputs jsonb) returns boolean
-language sql immutable set search_path = pg_catalog as $$
-  select coalesce(equity.dcf_observed_value(inputs #> '{company,debt}', 'money') = 0
-    and (inputs #>> '{capital,weight_debt}' is null or equity.dcf_decimal(inputs #>> '{capital,weight_debt}') = 0)
-    and (inputs #>> '{drivers,debt}' is null or equity.dcf_decimal(inputs #>> '{drivers,debt}') = 0), false)
-$$;
-
 -- A standalone grid needs every fixed operating input used by prepare(), except historical CAGR.
 -- Debt-cost operands are required only when the company's debt is positive.
 create or replace function equity.dcf_grid_evidence(inputs jsonb, market text, currency text) returns boolean
@@ -92,10 +85,132 @@ language sql immutable set search_path = pg_catalog as $$
     ), false)
 $$;
 
+-- The engine serializes Decimal values at 28-digit precision. Allow only arithmetic rounding,
+-- including division and cancellation, when comparing derived fractions/ratios to their operands.
+create or replace function equity.dcf_close(actual numeric, expected numeric) returns boolean
+language sql immutable returns null on null input set search_path = pg_catalog as $$
+  select abs(actual - expected) <= greatest(1e-15::numeric, abs(expected) * 1e-12::numeric)
+$$;
+
+-- Reconstruct only the assumptions (never the published valuation) from the stored operands and settings.
+-- Missing-CAGR parents can omit both derived sections; solved runs must supply and substantiate both.
+create or replace function equity.dcf_evidence(inputs jsonb, market text, currency text, slug text,
+    require_derived boolean) returns jsonb
+language plpgsql immutable set search_path = pg_catalog as $$
+declare
+  c jsonb := inputs->'company';
+  m jsonb := inputs->'market';
+  settings jsonb := inputs->'settings';
+  drivers jsonb := inputs->'drivers';
+  capital jsonb := inputs->'capital';
+  rf numeric; marginal numeric; debt numeric; equity_value numeric; rev numeric; margin numeric;
+  pbt numeric; effective numeric; tax_cap numeric; spread numeric; ke numeric; kd numeric; kd_raw numeric;
+  floor_rate numeric; average_debt numeric; bound text; we numeric; wd numeric; wacc numeric; sales_to_capital numeric;
+  low numeric; high numeric; axis text; step numeric; steps numeric[]; axes jsonb := '{}'::jsonb;
+  -- PostgreSQL numeric division otherwise chooses a scale that may be below Decimal precision.
+  precision_factor constant numeric := 1.00000000000000000000000000000000;
+  expected_drivers jsonb; expected_capital jsonb; item record;
+begin
+  if not equity.dcf_grid_evidence(inputs, market, currency) or jsonb_typeof(c->'key') is distinct from 'string' or c->>'key' is distinct from slug
+      or jsonb_typeof(settings) is distinct from 'object' then return null; end if;
+  rf := equity.dcf_observed_value(m->'risk_free','fraction');
+  marginal := equity.dcf_observed_value(m->'marginal_tax','fraction');
+  debt := equity.dcf_observed_value(c->'debt','money');
+  equity_value := equity.dcf_observed_value(c->'market_cap','money');
+  rev := equity.dcf_observed_value(c->'revenue_3fy','money');
+  margin := (equity.dcf_observed_value(c->'ebit_3fy','money') * precision_factor) / rev;
+  sales_to_capital := (rev * precision_factor) / equity.dcf_observed_value(c->'opening_capital_3fy','money');
+  pbt := equity.dcf_observed_value(c->'pbt_3fy','money');
+  tax_cap := equity.dcf_decimal(settings->>'max_effective_tax');
+  spread := equity.dcf_decimal(settings->>'kd_spread');
+  low := equity.dcf_decimal(settings #>> '{growth_clamp,0}');
+  high := equity.dcf_decimal(settings #>> '{growth_clamp,1}');
+  if jsonb_typeof(settings->'growth_clamp') is distinct from 'array' then return null; end if;
+  if not coalesce(jsonb_array_length(settings->'growth_clamp') = 2 and low > -1 and low < high
+      and rf > -1 and marginal between 0 and 1 and tax_cap > 0 and tax_cap < 1 and spread > 0, false)
+      then return null; end if;
+  effective := case when pbt > 0 then (equity.dcf_observed_value(c->'tax_3fy','money') * precision_factor) / pbt end;
+  if effective is null or effective < 0 or effective > tax_cap then effective := marginal; end if;
+  ke := rf + equity.dcf_observed_value(c->'beta','beta') * equity.dcf_observed_value(m->'erp','fraction');
+  we := (equity_value * precision_factor) / (equity_value + debt);
+  wd := (debt * precision_factor) / (equity_value + debt);
+  wacc := ke;
+  if debt > 0 then
+    average_debt := (equity.dcf_observed_value(c->'debt_opening_fy','money') + equity.dcf_observed_value(c->'debt_closing_fy','money')) / 2;
+    if average_debt is null or average_debt <= 0 then return null; end if;
+    kd_raw := (equity.dcf_observed_value(c->'finance_cost_fy','money') * precision_factor) / average_debt;
+    floor_rate := equity.dcf_observed_value(m->'gross_yield','fraction');
+    kd := least(greatest(kd_raw, floor_rate), floor_rate + spread);
+    bound := case when kd_raw < floor_rate then 'floor' when kd_raw > floor_rate + spread then 'cap' end;
+    wacc := we * ke + wd * kd * (1 - marginal);
+  end if;
+  if require_derived and (wacc <= 0 or wacc <= rf) then return null; end if;
+  expected_drivers := jsonb_build_object('revenue0',equity.dcf_observed_value(c->'revenue_ttm','money'),
+    'margin',margin,'tax_effective',effective,'tax_marginal',marginal,'sales_to_capital',sales_to_capital,
+    'wacc',wacc,'terminal_growth',rf,'cash',equity.dcf_observed_value(c->'cash_and_investments','money'),
+    'debt',debt,'nci',equity.dcf_observed_value(c->'nci','money'),'shares',equity.dcf_observed_value(c->'shares','shares'));
+  expected_capital := jsonb_build_object('cost_of_equity',ke,'weight_equity',we,'weight_debt',wd,'wacc',wacc,
+    'cost_of_debt',kd,'cost_of_debt_raw',kd_raw);
+  if require_derived or drivers is not null or capital is not null then
+    if jsonb_typeof(drivers) is distinct from 'object' or jsonb_typeof(capital) is distinct from 'object'
+        or not coalesce(equity.dcf_decimal(capital->>'weight_equity') > 0 and equity.dcf_decimal(capital->>'weight_equity') <= 1
+          and equity.dcf_decimal(capital->>'weight_debt') between 0 and 1
+          and (debt = 0 or equity.dcf_decimal(capital->>'weight_debt') > 0)
+          and equity.dcf_close(equity.dcf_decimal(capital->>'weight_equity') + equity.dcf_decimal(capital->>'weight_debt'),1), false)
+        or (debt = 0 and (equity.dcf_decimal(capital->>'weight_equity') is distinct from 1
+          or equity.dcf_decimal(capital->>'weight_debt') is distinct from 0))
+        or not coalesce(equity.dcf_decimal(drivers->>'margin') > 0 and equity.dcf_decimal(drivers->>'sales_to_capital') > 0, false)
+        or capital->>'cost_of_debt_bounded' is distinct from bound then return null; end if;
+    for item in select key, value from jsonb_each_text(expected_drivers) loop
+      if not coalesce(equity.dcf_close(equity.dcf_decimal(drivers->>item.key), item.value::numeric), false)
+          then return null; end if;
+    end loop;
+    for item in select key, value from jsonb_each_text(expected_capital) loop
+      if item.value is null then
+        if capital->>item.key is not null then return null; end if;
+      elsif not coalesce(equity.dcf_close(equity.dcf_decimal(capital->>item.key), item.value::numeric), false)
+          then return null;
+      end if;
+    end loop;
+  end if;
+  -- Every scenario coordinate comes from a stored setting and the reconstructed centre.
+  foreach axis in array array['grid_growth','grid_margin_steps','grid_wacc_steps'] loop
+    if jsonb_typeof(settings->axis) is distinct from 'array' then return null; end if;
+    steps := array[]::numeric[];
+    for step in select equity.dcf_decimal(value) from jsonb_array_elements_text(settings->axis) loop
+      if step is null or (axis = 'grid_growth' and step <= -1) or step = any(steps) then return null; end if;
+      steps := array_append(steps,step);
+    end loop;
+    if cardinality(steps) = 0 then return null; end if;
+    axes := axes || jsonb_build_object(
+      case axis when 'grid_growth' then 'growth' when 'grid_margin_steps' then 'margin' else 'wacc' end,
+      (select jsonb_agg(value + case axis when 'grid_growth' then 0 when 'grid_margin_steps' then margin else wacc end order by ord)
+       from unnest(steps) with ordinality x(value,ord)));
+  end loop;
+  return axes || jsonb_build_object('model_version','dcf-1');
+end
+$$;
+
+-- The same proof serves all public readers. sql_reader has no equity schema usage: this pure
+-- wrapper runs as the existing restricted semantic owner so it can call the invoker validators.
+-- It reads no tables and returns only a boolean about the supplied JSON.
+create or replace function equity.dcf_debt_free(inputs jsonb, market text, currency text, slug text,
+    version text, require_derived boolean) returns boolean
+language sql immutable security definer set search_path = pg_catalog as $$
+  select coalesce(version = 'dcf-1' and equity.dcf_observed_value(inputs #> '{company,debt}','money') = 0
+    and equity.dcf_evidence(inputs,market,currency,slug,require_derived) is not null
+    and (not require_derived or equity.dcf_decimal(inputs #>> '{drivers,wacc}') > greatest(0, equity.dcf_observed_value(inputs #> '{market,risk_free}','fraction'))), false)
+$$;
+alter function equity.dcf_debt_free(jsonb,text,text,text,text,boolean) owner to semantic_owner;
+
 revoke all on function equity.dcf_decimal(text), equity.dcf_observed_value(jsonb,text),
-  equity.dcf_debt_free(jsonb), equity.dcf_grid_evidence(jsonb,text,text) from public;
+  equity.dcf_grid_evidence(jsonb,text,text), equity.dcf_close(numeric,numeric),
+  equity.dcf_evidence(jsonb,text,text,text,boolean), equity.dcf_debt_free(jsonb,text,text,text,text,boolean) from public;
 grant execute on function equity.dcf_decimal(text), equity.dcf_observed_value(jsonb,text),
-  equity.dcf_debt_free(jsonb), equity.dcf_grid_evidence(jsonb,text,text) to anon, authenticated, service_role, semantic_owner;
+  equity.dcf_grid_evidence(jsonb,text,text), equity.dcf_close(numeric,numeric),
+  equity.dcf_evidence(jsonb,text,text,text,boolean), equity.dcf_debt_free(jsonb,text,text,text,text,boolean)
+  to anon, authenticated, service_role, semantic_owner;
+grant execute on function equity.dcf_debt_free(jsonb,text,text,text,text,boolean) to sql_reader;
 
 create or replace view api.company_valuation with (security_invoker = true) as
 with g as (
@@ -143,7 +258,7 @@ left join lateral (
 ) revision on r.kind = 'dcf_default'
 cross join g
 cross join lateral (select equity.dcf_observed_value(r.inputs #> '{market,risk_free}', 'fraction') as rate) parsed
-cross join lateral (select r.model_version = 'dcf-1' and equity.dcf_grid_evidence(r.inputs,e.market,e.currency) as valid) evidence
+cross join lateral (select r.model_version = 'dcf-1' and equity.dcf_evidence(r.inputs,e.market,e.currency,e.slug,r.status = 'solved') is not null as valid) evidence
 cross join lateral (
   select coalesce(evidence.valid and r.result::text not in ('NaN','Infinity','-Infinity')
     and equity.dcf_decimal(r.inputs #>> '{drivers,terminal_growth}') = parsed.rate
@@ -152,6 +267,7 @@ cross join lateral (
     and equity.dcf_decimal(r.inputs #>> '{settings,growth_clamp,0}') < equity.dcf_decimal(r.inputs #>> '{settings,growth_clamp,1}')
     and equity.dcf_decimal(r.inputs #>> '{growth,used}') = least(greatest(equity.dcf_decimal(r.inputs #>> '{growth,revenue_cagr_3y}'),
              equity.dcf_decimal(r.inputs #>> '{settings,growth_clamp,0}')),equity.dcf_decimal(r.inputs #>> '{settings,growth_clamp,1}'))
+    and (r.inputs #> '{growth,clamped}') = to_jsonb(equity.dcf_decimal(r.inputs #>> '{growth,used}') <> equity.dcf_decimal(r.inputs #>> '{growth,revenue_cagr_3y}'))
     and not exists (
       select 1 from (values
         (r.inputs #>> '{growth,used}', false), (r.inputs #>> '{drivers,margin}', true),
@@ -166,7 +282,7 @@ cross join lateral (
     and equity.dcf_decimal(r.inputs #>> '{drivers,wacc}') > parsed.rate
     and equity.dcf_decimal(r.inputs #>> '{drivers,wacc}') = equity.dcf_decimal(r.inputs #>> '{capital,wacc}'), false) as valid
 ) baseline
-cross join lateral (select equity.dcf_debt_free(r.inputs) as debt_free) dependency
+cross join lateral (select equity.dcf_debt_free(r.inputs,e.market,e.currency,e.slug,r.model_version,r.status = 'solved') as debt_free) dependency
 cross join lateral (select (case r.kind when 'reverse_dcf' then g.ig when 'implied_roe' then g.iroe else g.dcf end)
                            and (case r.kind when 'implied_roe' then c.valuation_family <> 'lender' or g.beta
                                  else c.valuation_family <> 'operating' or (g.beta and (g.cod or dependency.debt_free)) end) as shown,
@@ -180,7 +296,12 @@ cross join lateral (select (case r.kind when 'reverse_dcf' then g.ig when 'impli
 -- engine inputs and the legacy flat test shape. A malformed nested container is omitted, not passed through.
 cross join lateral (
   select case when jsonb_typeof(r.inputs) <> 'object' then null
-              when g.beta and g.cod then r.inputs
+              when g.beta and g.cod then case when r.kind = 'reverse_dcf' and not evidence.valid
+                -- A reverse result with both dependency gates open retains its existing publication policy.
+                -- Omit the paired derived weights if their evidence cannot substantiate them.
+                then case when jsonb_typeof(r.inputs->'capital')='object'
+                     then r.inputs #- '{capital,weight_equity}' #- '{capital,weight_debt}' else r.inputs - 'capital' end
+                else r.inputs end
               else coalesce((select jsonb_object_agg(j.key, case
                     when j.key in ('company','lender','capital','model') then
                       (select coalesce(jsonb_object_agg(n.key, n.value), '{}'::jsonb)
@@ -229,7 +350,9 @@ select e.slug, e.name, e.market, e.currency, r.as_of,
        case when g.dcf and g.dam and dependency.shown and k.eligible and evidence.valid
             then jsonb_build_object('value', r.inputs #> '{market,risk_free,value}',
                                     'unit', 'fraction', 'as_of', r.inputs #> '{market,risk_free,as_of}',
-                                    'source', r.inputs #> '{market,risk_free,source}') end as terminal_growth_assumption
+                                    'source', r.inputs #> '{market,risk_free,source}') end as terminal_growth_assumption,
+       case when g.dcf and g.dam and dependency.shown and k.eligible and evidence.valid
+            then parameters.data end as scenario_axes
 from r
 join equity.valuation_scenario sc on sc.run_id = r.id
 join core.entity e on e.id = r.entity_id
@@ -242,19 +365,27 @@ left join lateral (
 ) revision on r.kind = 'dcf_default'
 cross join g
 cross join lateral (select equity.dcf_observed_value(r.inputs #> '{market,risk_free}', 'fraction') as rate) parsed
-cross join lateral (select r.model_version = 'dcf-1' and equity.dcf_grid_evidence(r.inputs,e.market,e.currency) as valid) evidence
-cross join lateral (select g.beta and (g.cod or equity.dcf_debt_free(r.inputs)) as shown) dependency
+cross join lateral (select equity.dcf_evidence(r.inputs,e.market,e.currency,e.slug,r.status = 'solved') as data offset 0) parameters
+cross join lateral (select r.model_version = 'dcf-1' and parameters.data is not null as valid) evidence
+cross join lateral (select g.beta and (g.cod or equity.dcf_debt_free(r.inputs,e.market,e.currency,e.slug,r.model_version,r.status = 'solved')) as shown) dependency
 cross join lateral (select c.valuation_family = 'operating' as eligible,
-    sc.growth::text not in ('NaN','Infinity','-Infinity') and sc.ebit_margin::text not in ('NaN','Infinity','-Infinity')
-      and sc.wacc::text not in ('NaN','Infinity','-Infinity') as valid_axes) k
-cross join lateral (select evidence.valid and k.valid_axes and sc.ebit_margin > 0
-    and sc.wacc > parsed.rate and sc.wacc > 0 and sc.value_per_share::text not in ('NaN','Infinity','-Infinity') as valid_cell) cell
+    evidence.valid and sc.growth::text not in ('NaN','Infinity','-Infinity')
+    and sc.ebit_margin::text not in ('NaN','Infinity','-Infinity') and sc.wacc::text not in ('NaN','Infinity','-Infinity')
+    and sc.growth > -1 and sc.ebit_margin > 0
+    and exists (select 1 from jsonb_array_elements_text(parameters.data->'growth') x(value) where x.value::numeric = sc.growth)
+    and exists (select 1 from jsonb_array_elements_text(parameters.data->'margin') x(value) where x.value::numeric > 0 and equity.dcf_close(sc.ebit_margin,x.value::numeric))
+    and exists (select 1 from jsonb_array_elements_text(parameters.data->'wacc') x(value) where equity.dcf_close(sc.wacc,x.value::numeric)) as valid_axes) k
+cross join lateral (select k.valid_axes and sc.wacc > parsed.rate and sc.wacc > 0
+    and exists (select 1 from jsonb_array_elements_text(parameters.data->'wacc') x(value)
+      where x.value::numeric > 0 and x.value::numeric > parsed.rate and equity.dcf_close(sc.wacc,x.value::numeric))
+    and sc.value_per_share::text not in ('NaN','Infinity','-Infinity') as valid_cell) cell
 where not exists (select 1 from core.source s where s.is_suppressed and (
     s.key = 'damodaran' or (e.market = 'US' and s.key in ('sec','yfinance'))
     or (e.market = 'IN' and (s.key = 'nse' or (c.price_exchange = 'BSE' and s.key = 'bse')))));
 
 comment on column api.company_valuation.revision_key is 'Opaque snapshot comparison token for a published, eligible default DCF row; changes on a parent or grid tuple revision. Not a durable identifier.';
 comment on column api.valuation_scenarios.revision_key is 'Same snapshot comparison token as the grid parent default DCF row; null while held or ineligible.';
+comment on column api.valuation_scenarios.scenario_axes is 'Supported parent model and scenario coordinates derived from its stored settings and fixed evidence, withheld with the grid.';
 comment on column api.valuation_scenarios.terminal_growth_assumption is 'The grid parent dcf-1 run''s stored risk-free input (terminal growth), with its own value, unit, observation date and source; null when unavailable or held.';
 
 create or replace view api.priced_in_operating with (security_invoker = true) as
@@ -368,13 +499,14 @@ cross join lateral (select source_check.sources as sources,
   source_check.sources and (g.cod or exists (
     select 1 from equity.valuation_run r
     where r.entity_id = l.entity_id and r.kind = 'reverse_dcf' and r.as_of = l.price_date
-      and r.result = l.implied_growth and equity.dcf_debt_free(r.inputs)
+      and r.status = 'solved' and r.result = l.implied_growth and c.valuation_family = 'operating'
+      and l.valuation_family = 'operating' and equity.dcf_debt_free(r.inputs,e.market,e.currency,e.slug,r.model_version,true)
       and r.id = (select v.id from equity.valuation_run v where v.entity_id=r.entity_id and v.kind=r.kind and v.as_of=r.as_of order by v.id desc limit 1)
   )) as operating) dependency
 left join equity.peer_group pg on pg.key = c.peer_group_key;
 
 
--- Inline the zero-debt proof here: sql_reader has no equity schema or function execution grants.
+-- The pure zero-debt wrapper is the only validator executable by sql_reader.
 create or replace view semantic.company_valuations with (security_barrier = true) as
 with g as (   -- field policy, read once per query; a missing row is hidden (fails closed, Arch 01 §1.4)
   select coalesce(bool_or(status in ('shown','labelled')) filter (where field_key = 'equity.ebit_derived'), false) as ebit,
@@ -427,16 +559,8 @@ cross join lateral (select source_check.sources as sources,
   source_check.sources and (g.cod or exists (
     select 1 from equity.valuation_run r
     where r.entity_id = l.entity_id and r.kind = 'reverse_dcf' and r.as_of = l.price_date
-      and r.result = l.implied_growth and coalesce(r.inputs #>> '{company,debt,unit}' = 'money' and r.inputs #>> '{company,debt,held}' is null
-      and jsonb_typeof(r.inputs #> '{company,debt,source}') = 'string' and trim(r.inputs #>> '{company,debt,source}') <> ''
-      and case when r.inputs #>> '{company,debt,as_of}' ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
-                     and left(r.inputs #>> '{company,debt,as_of}',4) <> '0000'
-               then substring(r.inputs #>> '{company,debt,as_of}',9,2)::int <= extract(day from
-                 make_date(left(r.inputs #>> '{company,debt,as_of}',4)::int,substring(r.inputs #>> '{company,debt,as_of}',6,2)::int,1)
-                 + interval '1 month - 1 day') else false end
-      and length(r.inputs #>> '{company,debt,value}')<=128 and r.inputs #>> '{company,debt,value}' ~ '^[+-]?(0+(\.0*)?|\.0+)([eE][+-]?[0-9]{1,2})?$'
-      and (r.inputs #>> '{capital,weight_debt}' is null or (length(r.inputs #>> '{capital,weight_debt}')<=128 and r.inputs #>> '{capital,weight_debt}' ~ '^[+-]?(0+(\.0*)?|\.0+)([eE][+-]?[0-9]{1,2})?$'))
-      and (r.inputs #>> '{drivers,debt}' is null or (length(r.inputs #>> '{drivers,debt}')<=128 and r.inputs #>> '{drivers,debt}' ~ '^[+-]?(0+(\.0*)?|\.0+)([eE][+-]?[0-9]{1,2})?$')), false)
+      and r.status = 'solved' and r.result = l.implied_growth and c.valuation_family = 'operating'
+      and l.valuation_family = 'operating' and equity.dcf_debt_free(r.inputs,e.market,e.currency,e.slug,r.model_version,true)
       and r.id = (select v.id from equity.valuation_run v where v.entity_id=r.entity_id and v.kind=r.kind and v.as_of=r.as_of order by v.id desc limit 1)
   )) as operating) dependency
 where e.market in ('IN', 'US');

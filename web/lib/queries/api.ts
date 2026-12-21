@@ -753,6 +753,7 @@ export type ValuationScenarioRow = {
   /** Opaque revision of the grid parent and its own stored terminal assumption (FQ-01). */
   revision_key?: string | null;
   terminal_growth_assumption?: Record<string, unknown> | null;
+  scenario_axes?: Record<string, unknown> | null;
 };
 
 /** api.rate_decision_stats (0026): per company or peer group, bank, decision class and window: the excess-move statistics. Every figure is null while the field `equity.rate_sensitivity` is hidden; the statistics are null where n < 5 (the moves are listed instead). Excess moves are in percentage points of price change, excluding dividends. */

@@ -19,7 +19,7 @@ import { Stat, StatRow } from "@/components/data/Stat";
 import { StateNote } from "@/components/data/StateNote";
 import { Foot } from "@/components/policy/PanelFoot";
 import { DAMODARAN, SEC_EDGAR, YAHOO, sourceLineFor } from "@/lib/equity/company";
-import { GATE, assumptionRows, baselineChoice, baselineValue, calendarDate, cellKey, cellOf, gridCentre, gridOptions, gridRevision, gridTerminal, imfContext, leadKind, leadOf, publishedAssumptions, runOf, scenarioValue, valuationDependenciesShown, visitorText, type Lead } from "@/lib/equity/valuation";
+import { GATE, assumptionRows, baselineChoice, baselineValue, calendarDate, cellKey, cellOf, gridCentre, gridOptions, gridRevision, gridTerminal, linkedGridAxesMatch, imfContext, leadKind, leadOf, publishedAssumptions, runOf, scenarioValue, valuationDependenciesShown, visitorText, type Lead } from "@/lib/equity/valuation";
 import { FEEDS, PREVIEW_FEEDS } from "@/lib/feeds";
 import { NOT_AVAILABLE, formatCount, formatDate, formatFraction, formatFractionPoints, formatPrice } from "@/lib/format";
 import { IN_10Y, US_10Y } from "@/lib/policy/longrates";
@@ -120,9 +120,11 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
   const baselineTerminal = def ? assumptionRows(def, company.market).find((r) => r.id === "gt") : null;
   const contradictoryTerminal = matchingRevision && baseline !== null && terminal !== null && baselineTerminal != null &&
     (baselineTerminal?.value !== terminal.value || baselineTerminal?.asOf !== terminal.asOf || baselineTerminal?.source !== terminal.source);
+  const contradictoryAxes = matchingRevision && def?.inputs != null && !linkedGridAxesMatch(def, valuation.scenarios);
   const inconsistentValue = exactCell !== null && scenarioValue(exactCell, terminal) !== baseline;
-  const duplicateCells = new Set(valuation.scenarios.map((r) => cellKey(r.growth, r.ebit_margin, r.wacc))).size !== valuation.scenarios.length;
-  const startingRun = matchingRevision && !dcfHeld && !gridDependencyHeld && !invalidMatchingBaseline && !inconsistentValue && terminal && !contradictoryTerminal ? def : null;
+  const coordinates = valuation.scenarios.filter((r) => r.growth !== null && r.ebit_margin !== null && r.wacc !== null);
+  const duplicateCells = new Set(coordinates.map((r) => cellKey(r.growth, r.ebit_margin, r.wacc))).size !== coordinates.length;
+  const startingRun = matchingRevision && !dcfHeld && !gridDependencyHeld && !invalidMatchingBaseline && !inconsistentValue && terminal && !contradictoryTerminal && !contradictoryAxes ? def : null;
   const options = gridOptions(valuation.scenarios);
   const centre = gridCentre(options, startingRun);
   const assumptionTable = (r: NonNullable<typeof run>, caption: string) => {
@@ -212,7 +214,7 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
         footer={foot([...own, DAMODARAN, attribution(us ? US_10Y : IN_10Y)], !operating || mixedGridDates || gridIdentityMismatch || mixedGridRevisions ? null : gridDate)}
       >
         {!operating ? notApplicable : <Gated policies={valuation.policies} field={GATE.dcf_default} heldBackNote={HELD} showLabel={false}>
-          {dcfHeld || gridDependencyHeld || invalidMatchingBaseline || mixedGridDates || mixedGridRevisions || gridIdentityMismatch || inconsistentValue || contradictoryTerminal || duplicateCells ? (
+          {dcfHeld || gridDependencyHeld || invalidMatchingBaseline || mixedGridDates || mixedGridRevisions || gridIdentityMismatch || inconsistentValue || contradictoryTerminal || contradictoryAxes || duplicateCells ? (
             <div className="p-3">
               <StateNote kind={dcfHeld || gridDependencyHeld ? "held" : "delayed"}>{dcfHeld || gridDependencyHeld ? HELD : mixedGridDates ? "The scenario grid contains different run dates. Update delayed." : "The scenario grid has inconsistent stored revision or valuation evidence. Update delayed."}</StateNote>
             </div>

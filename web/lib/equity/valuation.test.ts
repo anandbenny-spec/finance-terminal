@@ -81,20 +81,20 @@ describe("assumptionRows", () => {
 describe("the scenario grid", () => {
   const rows = grid();
   it("offers the distinct values the grid holds", () => {
-    expect(gridOptions(rows)).toEqual({ growth: [0.05, 0.075, 0.1], margin: [0.2112, 0.2412, 0.2712], wacc: [0.0921, 0.1021, 0.1121] });
+    expect(gridOptions(rows)).toEqual({ growth: [0.05, 0.075, 0.1], margin: [0.2112, 0.2412, 0.2712], wacc: [0.10668682784, 0.11668682784, 0.12668682784] });
   });
   it("starts at the 3-year margin, the model's WACC and the growth step nearest the default run's", () => {
-    const def = run("dcf_default", { inputs: { growth: { used: "0.0812" }, drivers: { margin: "0.2412", wacc: "0.1021" } } });
-    expect(gridCentre(gridOptions(rows), def)).toEqual({ growth: 0.075, margin: 0.2412, wacc: 0.1021 });
+    const def = run("dcf_default", { inputs: { growth: { used: "0.0812" }, drivers: { margin: "0.2412", wacc: "0.11668682784" } } });
+    expect(gridCentre(gridOptions(rows), def)).toEqual({ growth: 0.075, margin: 0.2412, wacc: 0.11668682784 });
   });
   it("starts at the middle value when there is no default run, and nowhere when the grid is empty", () => {
-    expect(gridCentre(gridOptions(rows), null)).toEqual({ growth: 0.075, margin: 0.2412, wacc: 0.1021 });
+    expect(gridCentre(gridOptions(rows), null)).toEqual({ growth: 0.075, margin: 0.2412, wacc: 0.11668682784 });
     expect(gridCentre(gridOptions([]), null)).toBeNull();
   });
   it("reads the stored cell a choice names, not a computed one, and null for a skipped combination", () => {
-    expect(cellOf(rows, { growth: 0.075, margin: 0.2412, wacc: 0.1021 })?.value_per_share).toBe(1111);
-    expect(cellOf(rows, { growth: 0.1, margin: 0.2112, wacc: 0.0921 })?.value_per_share).toBe(1200);
-    expect(cellOf(rows, { growth: 0.2, margin: 0.2112, wacc: 0.0921 })).toBeNull();
+    expect(cellOf(rows, { growth: 0.075, margin: 0.2412, wacc: 0.11668682784 })?.value_per_share).toBe(1111);
+    expect(cellOf(rows, { growth: 0.1, margin: 0.2112, wacc: 0.10668682784 })?.value_per_share).toBe(1200);
+    expect(cellOf(rows, { growth: 0.2, margin: 0.2112, wacc: 0.10668682784 })).toBeNull();
   });
 });
 
@@ -102,7 +102,7 @@ describe("stored DCF baseline", () => {
   it("uses the published per-share result and exact drivers, independently of the closest grid cell", () => {
     const baseline = baselineRun();
     expect(baselineValue(baseline)).toBe(1345.67);
-    expect(baselineChoice(baseline)).toEqual({ growth: 0.0812, margin: 0.2412, wacc: 0.1021 });
+    expect(baselineChoice(baseline)).toEqual({ growth: 0.0812, margin: 0.2412, wacc: 0.11668682784 });
     const centre = gridCentre(gridOptions(grid()), baseline)!;
     expect(centre.growth).toBe(0.075);
     expect(cellOf(grid(), centre)?.value_per_share).toBe(1111);
@@ -113,7 +113,7 @@ describe("stored DCF baseline", () => {
   });
   it("reads the actual projected growth, with the historical figure and stored clamp", () => {
     const baseline = baselineRun();
-    const clamped = baselineRun({ inputs: { ...baseline.inputs, growth: { revenue_cagr_3y: "0.0812", used: "0.05", clamped: true }, settings: { growth_clamp: ["-0.05", "0.05"] } } });
+    const clamped = baselineRun({ inputs: { ...baseline.inputs, growth: { revenue_cagr_3y: "0.0812", used: "0.05", clamped: true }, settings: { ...OPERATING_INPUTS.settings, growth_clamp: ["-0.05", "0.05"] } } });
     const rows = assumptionRows(clamped);
     expect(rows.find((r) => r.id === "growth-history")?.value).toBe(0.0812);
     expect(rows.find((r) => r.id === "growth-used")).toMatchObject({ value: 0.05, note: "Historical growth limited to the model's range (−5.00% to 5.00%)." });

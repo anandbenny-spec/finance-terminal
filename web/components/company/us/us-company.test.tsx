@@ -67,11 +67,12 @@ const US_INPUTS = {
   price: { value: "228.52", unit: "money", as_of: "2026-11-06", source: "the latest close (Source: Yahoo Finance; equity.metrics)" },
   company: {
     ...OPERATING_INPUTS.company,
-    market: "US", currency: "USD", family: "operating",
+    key: "us-aapl", market: "US", currency: "USD", family: "operating",
     revenue_cagr_3y: { value: "0.0812", unit: "fraction", as_of: "2026-09-30", source: "SEC EDGAR revenue growth" },
     beta: { value: "1.12", unit: "beta", as_of: "2026-11-06", source: "bottom-up beta: Damodaran's US industry beta relevered at market D/E (equity.beta)", detail: { industry: "Computers/Peripherals" } },
   },
-  capital: { ...OPERATING_INPUTS.capital, cost_of_debt_bounded: null },
+  capital: { ...OPERATING_INPUTS.capital, cost_of_equity: "0.08824", cost_of_debt: "0.05", cost_of_debt_bounded: null, wacc: "0.0872252" },
+  drivers: { ...OPERATING_INPUTS.drivers, wacc: "0.0872252" },
 };
 const usRun = (kind: "reverse_dcf" | "dcf_default") => run(kind, {
   ...US,
@@ -82,12 +83,12 @@ const usRun = (kind: "reverse_dcf" | "dcf_default") => run(kind, {
     result: 234.56,
     revision_key: "fixture-us-revision-a",
     result_label: "Model-implied value under selected assumptions",
-    inputs: { ...US_INPUTS, settings: { growth_clamp: ["-0.05", "0.25"] }, growth: { revenue_cagr_3y: "0.0812", used: "0.0812", clamped: false }, drivers: { ...US_INPUTS.drivers, terminal_growth: "0.0412", tax_marginal: "0.25" } },
+    inputs: { ...US_INPUTS, settings: { ...OPERATING_INPUTS.settings, growth_clamp: ["-0.05", "0.25"] }, growth: { revenue_cagr_3y: "0.0812", used: "0.0812", clamped: false }, drivers: { ...US_INPUTS.drivers, terminal_growth: "0.0412", tax_marginal: "0.25" } },
   } : { inputs: US_INPUTS }),
 });
 const VALUATION = {
   runs: [usRun("reverse_dcf"), usRun("dcf_default")],
-  scenarios: grid().map((c) => ({ ...c, slug: "us-aapl", market: "US" as const, currency: "USD" as const, revision_key: "fixture-us-revision-a", terminal_growth_assumption: US_INPUTS.market.risk_free })),
+  scenarios: grid().map((c) => ({ ...c, wacc: c.wacc! + 0.0872252 - 0.11668682784, scenario_axes: { ...c.scenario_axes, wacc: [0.0772252, 0.0872252, 0.0972252] }, slug: "us-aapl", market: "US" as const, currency: "USD" as const, revision_key: "fixture-us-revision-a", terminal_growth_assumption: US_INPUTS.market.risk_free })),
   policies: POLICIES,
   imf: null,
   series: [{ key: "fred.DGS10", name: "US 10-year Treasury yield", market: "US" as const, attribution: "Source: U.S. Treasury, via Federal Reserve Board (H.15) and FRED" }],

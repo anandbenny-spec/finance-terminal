@@ -160,7 +160,8 @@ from (values
         "revenue_cagr_3y": {"value": "0.12", "unit": "fraction", "as_of": "2026-01-04", "source": "Synthetic filed input"},
         "market": "IN",
         "currency": "INR",
-        "family": "operating"
+        "family": "operating",
+        "key": "eq24-a"
       },
       "market": {
         "market": "IN",
@@ -175,7 +176,7 @@ from (values
         "tax_effective": "0.25",
         "tax_marginal": "0.25",
         "sales_to_capital": "2",
-        "wacc": "0.11",
+        "wacc": "0.1238",
         "terminal_growth": "0.05",
         "cash": "0",
         "debt": "0",
@@ -188,11 +189,13 @@ from (values
         "clamped": false
       },
       "settings": {
-        "growth_clamp": ["-0.05", "0.25"]
+        "growth_clamp": ["-0.05", "0.25"],
+        "kd_spread": "0.06", "max_effective_tax": "0.5",
+        "grid_growth": ["0.10"], "grid_margin_steps": ["0"], "grid_wacc_steps": ["-0.0138", "-0.0038"]
       },
       "capital": {
-        "wacc": "0.11",
-        "weight_debt": "0"
+        "wacc": "0.1238", "cost_of_equity": "0.1238",
+        "weight_equity": "1", "weight_debt": "0"
       }
     }'),
   ('eq24-b','reverse_dcf','2026-01-04','no_solution','At its return on capital, faster growth lowers the model''s value.',null,null,'{}'),

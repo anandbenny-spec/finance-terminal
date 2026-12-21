@@ -1,0 +1,798 @@
+{
+  "baseline": {
+    "inputs": {
+      "company": {
+        "key": "tcs",
+        "market": "IN",
+        "currency": "INR",
+        "family": "operating",
+        "revenue_ttm": {
+          "value": "10000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "ebit_ttm": {
+          "value": "2000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "revenue_3fy": {
+          "value": "27000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "ebit_3fy": {
+          "value": "5400000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "tax_3fy": {
+          "value": "1080000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "pbt_3fy": {
+          "value": "5400000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "opening_capital_3fy": {
+          "value": "13500000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "revenue_cagr_3y": {
+          "value": "0.12",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "finance_cost_fy": {
+          "value": "400000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "debt_opening_fy": {
+          "value": "4000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "debt_closing_fy": {
+          "value": "6000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "debt": {
+          "value": "5000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "cash_and_investments": {
+          "value": "2000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "nci": {
+          "value": "500000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "shares": {
+          "value": "100000000",
+          "unit": "shares",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "market_cap": {
+          "value": "45000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "beta": {
+          "value": "1",
+          "unit": "beta",
+          "as_of": "2026-10-30",
+          "source": "test"
+        }
+      },
+      "market": {
+        "market": "IN",
+        "currency": "INR",
+        "risk_free": {
+          "value": "0.06",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "gross_yield": {
+          "value": "0.075",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "erp": {
+          "value": "0.07",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "marginal_tax": {
+          "value": "0.25",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        }
+      },
+      "settings": {
+        "kd_spread": "0.06",
+        "growth_clamp": [
+          "-0.05",
+          "0.3"
+        ],
+        "grid_growth": [
+          "-0.05",
+          "-0.025",
+          "0.000",
+          "0.025",
+          "0.050",
+          "0.075",
+          "0.100",
+          "0.125",
+          "0.150",
+          "0.175",
+          "0.200",
+          "0.225",
+          "0.250",
+          "0.275",
+          "0.300"
+        ],
+        "grid_margin_steps": [
+          "-0.05",
+          "-0.025",
+          "0",
+          "0.025",
+          "0.05"
+        ],
+        "grid_wacc_steps": [
+          "-0.02",
+          "-0.01",
+          "0",
+          "0.01",
+          "0.02"
+        ],
+        "max_effective_tax": "0.5",
+        "near_cost_margin": "0.01"
+      },
+      "drivers": {
+        "revenue0": "10000000000",
+        "margin": "0.2",
+        "tax_effective": "0.2",
+        "tax_marginal": "0.25",
+        "sales_to_capital": "2",
+        "wacc": "0.12300",
+        "terminal_growth": "0.06",
+        "cash": "2000000000",
+        "debt": "5000000000",
+        "nci": "500000000",
+        "shares": "100000000"
+      },
+      "capital": {
+        "cost_of_equity": "0.13",
+        "cost_of_debt": "0.08",
+        "cost_of_debt_raw": "0.08",
+        "cost_of_debt_label": "derived",
+        "cost_of_debt_bounded": null,
+        "weight_equity": "0.9",
+        "weight_debt": "0.1",
+        "wacc": "0.12300"
+      },
+      "notes": {
+        "tax_rate_years_1_5": "effective: tax \u00f7 profit before tax over the three years"
+      },
+      "growth": {
+        "revenue_cagr_3y": "0.12",
+        "used": "0.12",
+        "clamped": false
+      },
+      "projection": {
+        "years": [
+          {
+            "year": 1,
+            "growth": "0.12",
+            "revenue": "11200000000.00",
+            "ebit": "2240000000.000",
+            "tax_rate": "0.2",
+            "nopat": "1792000000.0000",
+            "reinvestment": "600000000.00",
+            "fcff": "1192000000.0000",
+            "discount_factor": "0.8904719501335707925200356189",
+            "present_value": "1061442564.559216384683882458"
+          },
+          {
+            "year": 2,
+            "growth": "0.12",
+            "revenue": "12544000000.0000",
+            "ebit": "2508800000.00000",
+            "tax_rate": "0.2",
+            "nopat": "2007040000.000000",
+            "reinvestment": "672000000.0000",
+            "fcff": "1335040000.000000",
+            "discount_factor": "0.7929402939746845881745642199",
+            "present_value": "1058607010.067962912596570216"
+          },
+          {
+            "year": 3,
+            "growth": "0.12",
+            "revenue": "14049280000.000000",
+            "ebit": "2809856000.0000000",
+            "tax_rate": "0.2",
+            "nopat": "2247884800.00000000",
+            "reinvestment": "752640000.000000",
+            "fcff": "1495244800.00000000",
+            "discount_factor": "0.7060910899151242993540197862",
+            "present_value": "1055779030.521922049962741444"
+          },
+          {
+            "year": 4,
+            "growth": "0.12",
+            "revenue": "15735193600.00000000",
+            "ebit": "3147038720.000000000",
+            "tax_rate": "0.2",
+            "nopat": "2517630976.0000000000",
+            "reinvestment": "842956800.00000000",
+            "fcff": "1674674176.0000000000",
+            "discount_factor": "0.6287543098086592158094566217",
+            "present_value": "1052958605.685265089900507941"
+          },
+          {
+            "year": 5,
+            "growth": "0.12",
+            "revenue": "17623416832.0000000000",
+            "ebit": "3524683366.40000000000",
+            "tax_rate": "0.2",
+            "nopat": "2819746693.120000000000",
+            "reinvestment": "944111616.0000000000",
+            "fcff": "1875635077.120000000000",
+            "discount_factor": "0.5598880764102041102488482829",
+            "present_value": "1050145715.376221639081539531"
+          },
+          {
+            "year": 6,
+            "growth": "0.108",
+            "revenue": "19526745849.8560000000000",
+            "ebit": "3905349169.97120000000000",
+            "tax_rate": "0.21",
+            "nopat": "3085225844.2772480000000000",
+            "reinvestment": "951664508.9280000000000",
+            "fcff": "2133561335.3492480000000000",
+            "discount_factor": "0.4985646272575281480399361379",
+            "present_value": "1063718211.889471843272600970"
+          },
+          {
+            "year": 7,
+            "growth": "0.096",
+            "revenue": "21401313451.4421760000000000",
+            "ebit": "4280262690.28843520000000000",
+            "tax_rate": "0.22",
+            "nopat": "3338604898.424979456000000000",
+            "reinvestment": "937283800.7930880000000000",
+            "fcff": "2401321097.631891456000000000",
+            "discount_factor": "0.4439578159016279145502547978",
+            "present_value": "1066085269.783154338546299728"
+          },
+          {
+            "year": 8,
+            "growth": "0.084",
+            "revenue": "23199023781.36331878400000000",
+            "ebit": "4639804756.272663756800000000",
+            "tax_rate": "0.23",
+            "nopat": "3572649662.329951092736000000",
+            "reinvestment": "898855164.96057139200000000",
+            "fcff": "2673794497.369379700736000000",
+            "discount_factor": "0.3953319821029634145594432750",
+            "present_value": "1057036478.381033674481931442"
+          },
+          {
+            "year": 9,
+            "growth": "0.072",
+            "revenue": "24869353493.62147773644800000",
+            "ebit": "4973870698.724295547289600000",
+            "tax_rate": "0.24",
+            "nopat": "3780141731.030464615940096000",
+            "reinvestment": "835164856.12907947622400000",
+            "fcff": "2944976874.901385139716096000",
+            "discount_factor": "0.3520320410533957386994152048",
+            "present_value": "1036726220.126585500149382176"
+          },
+          {
+            "year": 10,
+            "growth": "0.06",
+            "revenue": "26361514703.23876640063488000",
+            "ebit": "5272302940.647753280126976000",
+            "tax_rate": "0.25",
+            "nopat": "3954227205.485814960095232000",
+            "reinvestment": "746080604.80864433209344000",
+            "fcff": "3208146600.677170628001792000",
+            "discount_factor": "0.3134746581063185562773065047",
+            "present_value": "1005672658.802224145930452294"
+          }
+        ],
+        "nopat_11": "4191480837.814963857700945920",
+        "terminal_value": "34077079982.23547851789386927",
+        "terminal_present_value": "10682300996.69293864972070522",
+        "operations": "21190472761.88599622832661342",
+        "equity": "17690472761.88599622832661342",
+        "per_share": "176.9047276188599622832661342"
+      }
+    },
+    "result": 176.9
+  },
+  "missing_cagr": {
+    "company": {
+      "key": "tcs",
+      "market": "IN",
+      "currency": "INR",
+      "family": "operating",
+      "revenue_ttm": {
+        "value": "10000000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "ebit_ttm": {
+        "value": "2000000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "revenue_3fy": {
+        "value": "27000000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "ebit_3fy": {
+        "value": "5400000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "tax_3fy": {
+        "value": "1080000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "pbt_3fy": {
+        "value": "5400000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "opening_capital_3fy": {
+        "value": "13500000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "revenue_cagr_3y": {
+        "value": null,
+        "unit": "fraction",
+        "as_of": null,
+        "source": "test",
+        "held": "Missing historical growth."
+      },
+      "finance_cost_fy": {
+        "value": "400000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "debt_opening_fy": {
+        "value": "4000000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "debt_closing_fy": {
+        "value": "6000000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "debt": {
+        "value": "5000000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "cash_and_investments": {
+        "value": "2000000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "nci": {
+        "value": "500000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "shares": {
+        "value": "100000000",
+        "unit": "shares",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "market_cap": {
+        "value": "45000000000",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "beta": {
+        "value": "1",
+        "unit": "beta",
+        "as_of": "2026-10-30",
+        "source": "test"
+      }
+    },
+    "market": {
+      "market": "IN",
+      "currency": "INR",
+      "risk_free": {
+        "value": "0.06",
+        "unit": "fraction",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "gross_yield": {
+        "value": "0.075",
+        "unit": "fraction",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "erp": {
+        "value": "0.07",
+        "unit": "fraction",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "marginal_tax": {
+        "value": "0.25",
+        "unit": "fraction",
+        "as_of": "2026-10-30",
+        "source": "test"
+      }
+    },
+    "settings": {
+      "kd_spread": "0.06",
+      "growth_clamp": [
+        "-0.05",
+        "0.3"
+      ],
+      "grid_growth": [
+        "-0.05",
+        "-0.025",
+        "0.000",
+        "0.025",
+        "0.050",
+        "0.075",
+        "0.100",
+        "0.125",
+        "0.150",
+        "0.175",
+        "0.200",
+        "0.225",
+        "0.250",
+        "0.275",
+        "0.300"
+      ],
+      "grid_margin_steps": [
+        "-0.05",
+        "-0.025",
+        "0",
+        "0.025",
+        "0.05"
+      ],
+      "grid_wacc_steps": [
+        "-0.02",
+        "-0.01",
+        "0",
+        "0.01",
+        "0.02"
+      ],
+      "max_effective_tax": "0.5",
+      "near_cost_margin": "0.01"
+    }
+  },
+  "reverse": {
+    "inputs": {
+      "company": {
+        "key": "tcs",
+        "market": "IN",
+        "currency": "INR",
+        "family": "operating",
+        "revenue_ttm": {
+          "value": "10000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "ebit_ttm": {
+          "value": "2000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "revenue_3fy": {
+          "value": "27000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "ebit_3fy": {
+          "value": "5400000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "tax_3fy": {
+          "value": "1080000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "pbt_3fy": {
+          "value": "5400000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "opening_capital_3fy": {
+          "value": "13500000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "revenue_cagr_3y": {
+          "value": "0.12",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "finance_cost_fy": {
+          "value": "400000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "debt_opening_fy": {
+          "value": "4000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "debt_closing_fy": {
+          "value": "6000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "debt": {
+          "value": "0",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "cash_and_investments": {
+          "value": "2000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "nci": {
+          "value": "500000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "shares": {
+          "value": "100000000",
+          "unit": "shares",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "market_cap": {
+          "value": "45000000000",
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "beta": {
+          "value": "1",
+          "unit": "beta",
+          "as_of": "2026-10-30",
+          "source": "test"
+        }
+      },
+      "market": {
+        "market": "IN",
+        "currency": "INR",
+        "risk_free": {
+          "value": "0.06",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "gross_yield": {
+          "value": "0.075",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "erp": {
+          "value": "0.07",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        },
+        "marginal_tax": {
+          "value": "0.25",
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "source": "test"
+        }
+      },
+      "settings": {
+        "kd_spread": "0.06",
+        "growth_clamp": [
+          "-0.05",
+          "0.3"
+        ],
+        "grid_growth": [
+          "-0.05",
+          "-0.025",
+          "0.000",
+          "0.025",
+          "0.050",
+          "0.075",
+          "0.100",
+          "0.125",
+          "0.150",
+          "0.175",
+          "0.200",
+          "0.225",
+          "0.250",
+          "0.275",
+          "0.300"
+        ],
+        "grid_margin_steps": [
+          "-0.05",
+          "-0.025",
+          "0",
+          "0.025",
+          "0.05"
+        ],
+        "grid_wacc_steps": [
+          "-0.02",
+          "-0.01",
+          "0",
+          "0.01",
+          "0.02"
+        ],
+        "max_effective_tax": "0.5",
+        "near_cost_margin": "0.01"
+      },
+      "price": {
+        "value": "211.57",
+        "unit": "money",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "delivered": {
+        "value": "0.10",
+        "unit": "fraction",
+        "as_of": "2026-10-30",
+        "source": "test"
+      },
+      "drivers": {
+        "revenue0": "10000000000",
+        "margin": "0.2",
+        "tax_effective": "0.2",
+        "tax_marginal": "0.25",
+        "sales_to_capital": "2",
+        "wacc": "0.13",
+        "terminal_growth": "0.06",
+        "cash": "2000000000",
+        "debt": "0",
+        "nci": "500000000",
+        "shares": "100000000"
+      },
+      "capital": {
+        "cost_of_equity": "0.13",
+        "cost_of_debt": null,
+        "cost_of_debt_raw": null,
+        "cost_of_debt_label": "derived",
+        "cost_of_debt_bounded": null,
+        "weight_equity": "1",
+        "weight_debt": "0",
+        "wacc": "0.13"
+      },
+      "notes": {
+        "tax_rate_years_1_5": "effective: tax \u00f7 profit before tax over the three years"
+      },
+      "reverse": {
+        "return_on_capital": "0.32",
+        "wacc": "0.13",
+        "range": [
+          "-0.20",
+          "0.50"
+        ],
+        "step": "0.01",
+        "value_at_low": "90.34742010351264050710251497",
+        "value_at_high": "976.316653875417519388332911",
+        "shape": "rising"
+      },
+      "outcome": "solved",
+      "gap": "0.0200"
+    },
+    "result": 0.12,
+    "price": 211.57,
+    "delivered": 0.1
+  },
+  "cell": {
+    "growth": -0.05,
+    "ebit_margin": 0.15,
+    "wacc": 0.103,
+    "value_per_share": 68.66
+  },
+  "axes": {
+    "model_version": "dcf-1",
+    "growth": [
+      -0.05,
+      -0.025,
+      0.0,
+      0.025,
+      0.05,
+      0.075,
+      0.1,
+      0.125,
+      0.15,
+      0.175,
+      0.2,
+      0.225,
+      0.25,
+      0.275,
+      0.3
+    ],
+    "margin": [
+      0.15,
+      0.175,
+      0.2,
+      0.225,
+      0.25
+    ],
+    "wacc": [
+      0.103,
+      0.113,
+      0.123,
+      0.133,
+      0.143
+    ]
+  }
+}
