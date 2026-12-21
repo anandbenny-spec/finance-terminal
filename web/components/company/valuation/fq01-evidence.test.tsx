@@ -4,18 +4,70 @@ import { CompanyView } from "@/components/company/CompanyView";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { assumptionRows, baselineValue, valuationDependenciesShown } from "@/lib/equity/valuation";
 import type { CompanyValuationRow, ValuationScenarioRow } from "@/lib/queries/api";
-import { page } from "@/tests/company-rows";
+import { company, page } from "@/tests/company-rows";
 import { baselineRun, cell, lenderRun, POLICIES, run } from "@/tests/valuation-rows";
 import engine from "@/tests/fixtures/fq01-engine-evidence.json";
+import missingCagrApi from "@/tests/fixtures/fq01-missing-cagr-api.json";
+import debtFreeApi from "@/tests/fixtures/fq01-missing-cagr-debt-free-api.json";
+import { formatPrice } from "@/lib/format";
 
 // The Python test re-generates these inputs using default_run, reverse_dcf and scenario_grid.
 const baseline = baselineRun(engine.baseline);
 const reverse = run("reverse_dcf", engine.reverse);
+const codClosed = POLICIES.filter((p) => p.field_key !== "equity.cost_of_debt");
 const gridCell = cell(engine.cell.growth, engine.cell.ebit_margin, engine.cell.wacc, engine.cell.value_per_share, {
   terminal_growth_assumption: engine.baseline.inputs.market.risk_free,
   scenario_axes: engine.axes,
 });
-const codClosed = POLICIES.filter((p) => p.field_key !== "equity.cost_of_debt");
+
+// Synthetic rows captured from api.company_valuation and api.valuation_scenarios
+// by the independent 3a86df5 verification after running the real engine and loader.
+// Only the synthetic company slug and opaque revision token are normalized for the fixtures.
+describe.each([
+  { name: "with debt", payload: missingCagrApi, policies: POLICIES },
+  { name: "debt-free with debt-cost policy closed", payload: debtFreeApi, policies: codClosed },
+])("FQ-01 persisted missing-CAGR grid ($name)", ({ payload, policies }) => {
+  const { parent, cell } = payload as { parent: CompanyValuationRow; cell: ValuationScenarioRow };
+  const value = formatPrice(cell.value_per_share!, "INR");
+  const renderApi = (scenario: ValuationScenarioRow, runs = [parent]) => renderToStaticMarkup(
+    <TooltipProvider><CompanyView data={page({ company: company({ slug: parent.slug, name: parent.name }), tab: "valuation", overview: null, valuation: { runs, scenarios: [scenario], policies, imf: [], series: [] } })} basis="consolidated" freshness={null}/></TooltipProvider>,
+  );
+
+  it("renders the stored value and terminal evidence with no solved baseline", () => {
+    expect(parent.revision_key).toBe(cell.revision_key);
+    expect(parent.result).toBeNull();
+    const html = renderApi(cell);
+    expect(html).toContain(value);
+    expect(html).toContain("Terminal growth: 6.00%");
+    expect(html).toContain("test, as of 30 Oct 2026");
+  });
+
+  it.each([
+    { value: "0.01" },
+    { as_of: "2026-10-29" },
+    { source: "Contradictory source" },
+    { source: "test (equity.metrics)" },
+    { value: "0.01", source: "Contradictory source" },
+  ])("withholds the linked grid when only terminal metadata differs (%j)", (change) => {
+    const scenario = { ...cell, terminal_growth_assumption: { ...cell.terminal_growth_assumption, ...change } };
+    const html = renderApi(scenario);
+    expect(html).toContain("inconsistent stored revision or valuation evidence");
+    expect(html).not.toContain(value);
+    expect(html).not.toContain("Terminal growth:");
+  });
+});
+
+it("preserves a standalone persisted grid with its own complete terminal evidence", () => {
+  const { parent, cell } = missingCagrApi as { parent: CompanyValuationRow; cell: ValuationScenarioRow };
+  const unrelated = { ...parent, revision_key: "unrelated-revision" };
+  for (const runs of [[], [unrelated]]) {
+    const html = renderToStaticMarkup(
+      <TooltipProvider><CompanyView data={page({ company: company({ slug: parent.slug, name: parent.name }), tab: "valuation", overview: null, valuation: { runs, scenarios: [cell], policies: POLICIES, imf: [], series: [] } })} basis="consolidated" freshness={null}/></TooltipProvider>,
+    );
+    expect(html).toContain(formatPrice(cell.value_per_share!, "INR"));
+    expect(html).toContain("Terminal growth: 6.00%");
+  }
+});
 const render = (runs: CompanyValuationRow[], scenarios: ValuationScenarioRow[] = [], policies = POLICIES) => renderToStaticMarkup(
   <TooltipProvider><CompanyView data={page({ tab: "valuation", overview: null, valuation: { runs, scenarios, policies, imf: [], series: [] } })} basis="consolidated" freshness={null}/></TooltipProvider>,
 );

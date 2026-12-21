@@ -1,0 +1,260 @@
+{
+  "parent": {
+    "slug": "synthetic",
+    "name": "Synthetic missing CAGR",
+    "market": "IN",
+    "currency": "INR",
+    "valuation_family": "operating",
+    "kind": "dcf_default",
+    "as_of": "2026-10-30",
+    "status": "not_applicable",
+    "state": "not_applicable",
+    "reason": "Missing historical growth.",
+    "price": 100,
+    "result": null,
+    "result_label": "model-implied",
+    "delivered": null,
+    "delivered_reason": null,
+    "inputs": {
+      "market": {
+        "erp": {
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "value": "0.07",
+          "source": "test"
+        },
+        "market": "IN",
+        "currency": "INR",
+        "risk_free": {
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "value": "0.06",
+          "source": "test"
+        },
+        "gross_yield": {
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "value": "0.075",
+          "source": "test"
+        },
+        "marginal_tax": {
+          "unit": "fraction",
+          "as_of": "2026-10-30",
+          "value": "0.25",
+          "source": "test"
+        }
+      },
+      "company": {
+        "key": "synthetic",
+        "nci": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "500000000",
+          "source": "test"
+        },
+        "beta": {
+          "unit": "beta",
+          "as_of": "2026-10-30",
+          "value": "1",
+          "source": "test"
+        },
+        "debt": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "5000000000",
+          "source": "test"
+        },
+        "family": "operating",
+        "market": "IN",
+        "shares": {
+          "unit": "shares",
+          "as_of": "2026-10-30",
+          "value": "100000000",
+          "source": "test"
+        },
+        "pbt_3fy": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "5400000000",
+          "source": "test"
+        },
+        "tax_3fy": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "1080000000",
+          "source": "test"
+        },
+        "currency": "INR",
+        "ebit_3fy": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "5400000000",
+          "source": "test"
+        },
+        "ebit_ttm": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "2000000000",
+          "source": "test"
+        },
+        "market_cap": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "45000000000",
+          "source": "test"
+        },
+        "revenue_3fy": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "27000000000",
+          "source": "test"
+        },
+        "revenue_ttm": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "10000000000",
+          "source": "test"
+        },
+        "debt_closing_fy": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "6000000000",
+          "source": "test"
+        },
+        "debt_opening_fy": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "4000000000",
+          "source": "test"
+        },
+        "finance_cost_fy": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "400000000",
+          "source": "test"
+        },
+        "revenue_cagr_3y": {
+          "held": "Missing historical growth.",
+          "unit": "fraction",
+          "as_of": null,
+          "value": null,
+          "source": "test"
+        },
+        "opening_capital_3fy": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "13500000000",
+          "source": "test"
+        },
+        "cash_and_investments": {
+          "unit": "money",
+          "as_of": "2026-10-30",
+          "value": "2000000000",
+          "source": "test"
+        }
+      },
+      "settings": {
+        "kd_spread": "0.06",
+        "grid_growth": [
+          "-0.05",
+          "-0.025",
+          "0.000",
+          "0.025",
+          "0.050",
+          "0.075",
+          "0.100",
+          "0.125",
+          "0.150",
+          "0.175",
+          "0.200",
+          "0.225",
+          "0.250",
+          "0.275",
+          "0.300"
+        ],
+        "growth_clamp": [
+          "-0.05",
+          "0.3"
+        ],
+        "grid_wacc_steps": [
+          "-0.02",
+          "-0.01",
+          "0",
+          "0.01",
+          "0.02"
+        ],
+        "near_cost_margin": "0.01",
+        "grid_margin_steps": [
+          "-0.05",
+          "-0.025",
+          "0",
+          "0.025",
+          "0.05"
+        ],
+        "max_effective_tax": "0.5"
+      }
+    },
+    "model_version": "dcf-1",
+    "source_key": "nse",
+    "revision_key": "test-debt"
+  },
+  "cell": {
+    "slug": "synthetic",
+    "name": "Synthetic missing CAGR",
+    "market": "IN",
+    "currency": "INR",
+    "as_of": "2026-10-30",
+    "growth": -0.05,
+    "ebit_margin": 0.15,
+    "wacc": 0.103,
+    "value_per_share": 68.66,
+    "state": "value",
+    "reason": null,
+    "label": "model-implied",
+    "revision_key": "test-debt",
+    "terminal_growth_assumption": {
+      "unit": "fraction",
+      "as_of": "2026-10-30",
+      "value": "0.06",
+      "source": "test"
+    },
+    "scenario_axes": {
+      "wacc": [
+        0.103,
+        0.113,
+        0.123,
+        0.133,
+        0.143
+      ],
+      "growth": [
+        -0.05,
+        -0.025,
+        0.0,
+        0.025,
+        0.05,
+        0.075,
+        0.1,
+        0.125,
+        0.15,
+        0.175,
+        0.2,
+        0.225,
+        0.25,
+        0.275,
+        0.3
+      ],
+      "margin": [
+        0.15,
+        0.175,
+        0.2,
+        0.225,
+        0.25
+      ],
+      "model_version": "dcf-1"
+    }
+  },
+  "counts": [
+    375,
+    1
+  ]
+}

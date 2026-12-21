@@ -491,11 +491,11 @@ export function gridTerminal(rows: readonly ValuationScenarioRow[]): GridTermina
     const raw = rec(r.terminal_growth_assumption);
     const axes = readScenarioAxes(r);
     if (!input || input.value === null || input.held || raw?.unit !== "fraction" || !input.source || !input.asOf || !axes) return null;
-    return { value: input.value, asOf: input.asOf, source: visitorText(input.source), axes };
+    return { value: input.value, asOf: input.asOf, source: input.source, axes };
   };
   const published = rows.filter((r) => r.state !== "held");
   const first = published[0] && read(published[0]);
-  if (!first || !first.source || first.value <= -1) return null;
+  if (!first || !visitorText(first.source) || first.value <= -1) return null;
   return published.every((r) => {
     const t = read(r);
     return t !== null && t.value === first.value && t.source === first.source && t.asOf === first.asOf && sameAxes(t.axes, first.axes);
@@ -514,10 +514,12 @@ function sameAxes(actual: GridOptions | null, expected: GridOptions): boolean {
     actual[axis].length === expected[axis].length && actual[axis].every((v, i) => axis === "growth" ? v === expected[axis][i] : close(v, expected[axis][i])));
 }
 
-/** A linked parent with usable inputs also substantiates the axes supplied by the grid API. */
-export function linkedGridAxesMatch(run: CompanyValuationRow, rows: readonly ValuationScenarioRow[]): boolean {
+/** A linked parent's fixed inputs substantiate the grid axes and terminal observation, even without historical CAGR. */
+export function linkedGridEvidenceMatch(run: CompanyValuationRow, rows: readonly ValuationScenarioRow[], terminal: GridTerminal | null): boolean {
   const evidence = operatingEvidence(run, run.status === "solved");
   if (!evidence) return false;
+  const riskFree = storedInput(rec(rec(run.inputs)?.market)?.risk_free);
+  if (terminal && (evidence.rf !== terminal.value || riskFree?.asOf !== terminal.asOf || riskFree?.source !== terminal.source)) return false;
   const expected = { growth: evidence.growthSteps, margin: evidence.marginSteps.map((step) => evidence.margin + step),
     wacc: evidence.waccSteps.map((step) => evidence.wacc + step) };
   return rows.every((row) => sameAxes(readScenarioAxes(row), expected));

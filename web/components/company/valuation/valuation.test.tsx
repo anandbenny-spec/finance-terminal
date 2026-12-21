@@ -351,9 +351,9 @@ describe("FQ-01 revision-linked grid evidence", () => {
     const markup = html(v, over);
     return text(markup.slice(markup.indexOf('aria-labelledby="panel-scenario"')));
   };
-  it("shows the grid's own rate and source even with no baseline, a missing growth baseline, or a newer unrelated one", () => {
+  it("shows the grid's own rate and source with no baseline or an unrelated baseline", () => {
     const scenarios = grid().map((r) => ({ ...r, terminal_growth_assumption: { value: "0.0442", unit: "fraction", as_of: "2026-09-15", source: "Stored grid rate" } }));
-    for (const runs of [[], [baselineRun({ status: "not_applicable", state: "not_applicable", result: null })], [baselineRun({ as_of: "2026-11-06", revision_key: "fixture-newer" })]]) {
+    for (const runs of [[], [baselineRun({ status: "not_applicable", state: "not_applicable", result: null, revision_key: "fixture-unrelated" })], [baselineRun({ as_of: "2026-11-06", revision_key: "fixture-newer" })]]) {
       const t = section(valuation({ runs, scenarios }));
       expect(t).toContain("Terminal growth: 4.42% (set equal to the risk-free rate; Stored grid rate, as of 15 Sep 2026)");
       expect(t).not.toContain("5.31%");

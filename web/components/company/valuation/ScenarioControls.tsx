@@ -86,7 +86,7 @@ export function ScenarioControls({
       <Field id="scenario-growth" label="Revenue growth a year, years 1 to 5" value={growth} options={list(options.growth)} onChange={setGrowth} />
       <Field id="scenario-margin" label="EBIT margin" value={margin} options={list(options.margin)} onChange={setMargin} />
       <Field id="scenario-wacc" label="Cost of capital (WACC)" value={wacc} options={list(options.wacc)} onChange={setWacc} />
-      <p className="text-meta text-ink-2 md:col-span-3">{terminal ? <>Terminal growth: {formatFraction(terminal.value, 2)} (set equal to the risk-free rate; {terminal.source}{terminal.asOf ? `, as of ${formatDate(terminal.asOf)}` : ""}). Growth moves to this rate in years 6 to 10.</> : "Terminal growth assumption is unavailable for this stored grid."} {terminal && "The selected EBIT margin stays constant, and the terminal return on capital equals the selected WACC."}</p>
+      <p className="text-meta text-ink-2 md:col-span-3">{terminal ? <>Terminal growth: {formatFraction(terminal.value, 2)} (set equal to the risk-free rate; {visitorText(terminal.source)}{terminal.asOf ? `, as of ${formatDate(terminal.asOf)}` : ""}). Growth moves to this rate in years 6 to 10.</> : "Terminal growth assumption is unavailable for this stored grid."} {terminal && "The selected EBIT margin stays constant, and the terminal return on capital equals the selected WACC."}</p>
       <div className="md:col-span-3" aria-live="polite">
         <Stat className="px-0" label={SCENARIO_LABEL} value={value} unit={storedValue !== null ? "per share" : undefined} context={context} asOf={calendarDate(cell?.as_of) ? `Grid price date ${formatDate(cell?.as_of)}` : undefined} />
       </div>
