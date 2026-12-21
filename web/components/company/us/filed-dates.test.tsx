@@ -144,6 +144,7 @@ describe("Home Depot's pages", () => {
   const hdPage = (over: Parameters<typeof page>[0]) => page({ company: company(HOME_DEPOT), indexNames: { "dow-jones": "Dow Jones Industrial Average" }, today: "2026-11-15", ...over });
   const overview = (filed?: FiledEnd[]) => html(hdPage({ overview: { prices: [], metrics, peers: [], filed } }));
   const POLICIES: FieldPolicyRow[] = [
+    { field_key: "equity.beta", status: "labelled", label: "derived" },
     { field_key: "equity.implied_growth", status: "labelled", label: "model-implied" },
     { field_key: "equity.cost_of_debt", status: "labelled", label: "derived" },
   ];

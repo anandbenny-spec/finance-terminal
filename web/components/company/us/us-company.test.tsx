@@ -58,6 +58,8 @@ const POLICIES: FieldPolicyRow[] = [
 const US_INPUTS = {
   ...OPERATING_INPUTS,
   market: {
+    market: "US", currency: "USD",
+    gross_yield: { ...OPERATING_INPUTS.market.gross_yield, value: "0.0412", source: "US Treasury yield" },
     risk_free: { value: "0.0412", unit: "fraction", as_of: "2026-11-06", source: "10-year Treasury yield (Federal Reserve Board, H.15, via FRED), not netted of a US default spread", detail: { us_10y_pct: "4.12" } },
     erp: { value: "0.042", unit: "fraction", as_of: "2026-11-01", source: "Implied equity risk premium of a mature market, with no country risk premium (Aswath Damodaran, NYU Stern: ERPbymonth)", detail: { mature_erp_pct: "4.20" } },
     marginal_tax: { value: "0.25", unit: "fraction", as_of: "2026-01-01", source: "US federal and state marginal rate (Damodaran)" },
@@ -65,6 +67,8 @@ const US_INPUTS = {
   price: { value: "228.52", unit: "money", as_of: "2026-11-06", source: "the latest close (Source: Yahoo Finance; equity.metrics)" },
   company: {
     ...OPERATING_INPUTS.company,
+    market: "US", currency: "USD", family: "operating",
+    revenue_cagr_3y: { value: "0.0812", unit: "fraction", as_of: "2026-09-30", source: "SEC EDGAR revenue growth" },
     beta: { value: "1.12", unit: "beta", as_of: "2026-11-06", source: "bottom-up beta: Damodaran's US industry beta relevered at market D/E (equity.beta)", detail: { industry: "Computers/Peripherals" } },
   },
   capital: { ...OPERATING_INPUTS.capital, cost_of_debt_bounded: null },
@@ -78,7 +82,7 @@ const usRun = (kind: "reverse_dcf" | "dcf_default") => run(kind, {
     result: 234.56,
     revision_key: "fixture-us-revision-a",
     result_label: "Model-implied value under selected assumptions",
-    inputs: { ...US_INPUTS, growth: { revenue_cagr_3y: "0.0812", used: "0.0812", clamped: false }, drivers: { ...US_INPUTS.drivers, terminal_growth: "0.0412" } },
+    inputs: { ...US_INPUTS, settings: { growth_clamp: ["-0.05", "0.25"] }, growth: { revenue_cagr_3y: "0.0812", used: "0.0812", clamped: false }, drivers: { ...US_INPUTS.drivers, terminal_growth: "0.0412", tax_marginal: "0.25" } },
   } : { inputs: US_INPUTS }),
 });
 const VALUATION = {

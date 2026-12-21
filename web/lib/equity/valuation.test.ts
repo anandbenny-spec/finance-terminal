@@ -11,6 +11,9 @@ describe("reading stored decimals", () => {
     expect(num(2)).toBe(2);
     expect(num("")).toBeNull();
     expect(num("x")).toBeNull();
+    expect(num("0x1")).toBeNull();
+    expect(num("1e-999")).toBeNull();
+    expect(num(".0")).toBe(0);
     expect(num(null)).toBeNull();
     expect(storedInput({ value: "1.5", unit: "beta", as_of: "2026-10-30", source: "s" })).toMatchObject({ value: 1.5, unit: "beta", asOf: "2026-10-30", source: "s", held: null });
     expect(storedInput({ value: null, unit: "money", as_of: null, source: "s", held: "Not filed." })?.held).toBe("Not filed.");

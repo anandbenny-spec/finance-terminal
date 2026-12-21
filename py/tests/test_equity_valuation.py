@@ -244,7 +244,35 @@ def test_wacc_at_or_below_terminal_growth_is_na():
         per_share(replace(prepare(company(), market(), SETTINGS)[0], wacc=Decimal("0.06")), Decimal("0.1"))
 
 
-@pytest.mark.parametrize("name", ["revenue_ttm", "ebit_3fy", "opening_capital_3fy", "debt", "cash_and_investments",
+def test_zero_wacc_with_negative_terminal_growth_is_unavailable_without_losing_valid_grid_cells():
+    c = company(debt=i(0))
+    m = market(risk_free=i("-0.01", "fraction"), erp=i("0.01", "fraction"))
+    run = default_run(c, m, SETTINGS)
+    assert run.status == "not_applicable" and run.value_per_share is None
+    assert run.reason == dcf_module.NONPOSITIVE_WACC
+    d, _, _ = prepare(c, m, SETTINGS, check_wacc=False)
+    assert d.wacc == 0 and d.terminal_growth == Decimal("-0.01")
+    for evaluate in (per_share, project):
+        with pytest.raises(NotApplicable, match="cost of capital is zero"):
+            evaluate(d, Decimal("0.12"))
+    grid = scenario_grid(c, m, SETTINGS)
+    zero = [cell for cell in grid.cells if cell.wacc == 0]
+    assert zero and all(cell.value_per_share is None and cell.reason == dcf_module.NONPOSITIVE_WACC for cell in zero)
+    assert any(cell.wacc > 0 and cell.value_per_share is not None for cell in grid.cells)
+
+
+def test_negative_wacc_above_negative_terminal_growth_is_unavailable():
+    c = company(debt=i(0))
+    m = market(risk_free=i("-0.01", "fraction"), erp=i("0.005", "fraction"))
+    run = default_run(c, m, SETTINGS)
+    assert run.status == "not_applicable" and run.value_per_share is None
+    assert run.reason == dcf_module.NONPOSITIVE_WACC
+    grid = scenario_grid(c, m, SETTINGS)
+    assert any(cell.wacc > 0 and cell.value_per_share is not None for cell in grid.cells)
+    assert all(cell.value_per_share is None for cell in grid.cells if cell.wacc <= 0)
+
+
+@pytest.mark.parametrize("name", ["revenue_ttm", "ebit_ttm", "opening_capital_3fy", "debt", "cash_and_investments",
                                   "nci", "shares", "market_cap", "beta", "finance_cost_fy", "tax_3fy"])
 def test_any_held_input_makes_the_model_na_with_that_input_s_own_reason(name):
     why = f"Held for the test: {name}."

@@ -7,6 +7,7 @@ The valuation task's inputs are built from the engine on the worked example's sy
 the assemble step has its own tests (test_equity_assemble, test_equity_reverse), so the task test replaces only `fetch`."""
 import itertools
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -381,6 +382,70 @@ def test_a_full_pass_writes_the_runs_and_the_grid_and_a_rerun_changes_nothing():
     assert status == "success" and rows_written == 0                             # unchanged inputs: nothing written
     assert q("select id, inputs::text, result from equity.valuation_run where entity_id = any(%s) order by id", ids) \
         == before
+
+
+def test_grid_only_loader_revision_and_unchanged_rerun_have_consistent_tokens():
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company','vt-fq01-revision','Synthetic revision','IN','INR',true) returning id""").fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating','NSE')", (eid,))
+            conn.execute("update core.field_policy set status='labelled', label='model-implied' where field_key='equity.dcf_scenario'")
+            co = synthetic("vt-fq01-revision", eid)
+            fetched = Fetched(DAY, market(), [co])
+            task = EquityValuation()
+            task.load(conn, fetched, None)
+
+            def tokens():
+                conn.execute("set local role anon")
+                try:
+                    baseline = conn.execute("""select revision_key, result from api.company_valuation
+                        where slug=%s and kind='dcf_default'""", (co.slug,)).fetchone()
+                    grid = conn.execute("select distinct revision_key from api.valuation_scenarios where slug=%s",
+                                        (co.slug,)).fetchall()
+                    assert baseline[0] and baseline[1] is not None and grid == [(baseline[0],)]
+                    return baseline[0]
+                finally:
+                    conn.execute("reset role")
+
+            first = tokens()
+            assert task.load(conn, fetched, None) == 0
+            assert tokens() == first
+            cell = next(c for c in co.grid if c.value_per_share is not None)
+            co.grid = tuple(replace(c, value_per_share=c.value_per_share + Decimal(1)) if c is cell else c for c in co.grid)
+            task.load(conn, fetched, None)
+            assert task.result["runs_updated"] == 0
+            assert task.result["scenarios_written"] == len(co.grid)
+            assert tokens() != first
+        finally:
+            conn.rollback()
+
+
+def test_missing_cagr_run_publishes_independent_grid_with_complete_fixed_inputs():
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company','vt-fq01-no-cagr','Synthetic missing CAGR','IN','INR',true) returning id""").fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating','NSE')", (eid,))
+            conn.execute("update core.field_policy set status='labelled', label='model-implied' where field_key in "
+                         "('equity.dcf_scenario','equity.beta','equity.cost_of_debt')")
+            slug = "vt-fq01-no-cagr"
+            c = company(key=slug, revenue_cagr_3y=Input.withheld("Historical growth missing.", "fraction", "test"))
+            m = market()
+            base = default_run(c, m, SETTINGS)
+            assert base.status == "not_applicable" and "drivers" not in base.inputs
+            grid = scenario_grid(c, m, SETTINGS)
+            co = CompanyRuns(eid, c.key, c.family, DAY, [from_result(base, Decimal(100))], grid.cells)
+            EquityValuation().load(conn, Fetched(DAY, m, [co]), None)
+            conn.execute("set local role anon")
+            baseline = conn.execute("""select state,result,revision_key from api.company_valuation
+                where slug=%s and kind='dcf_default'""", (c.key,)).fetchone()
+            assert baseline[:2] == ('not_applicable', None) and baseline[2]
+            actual = conn.execute("""select count(*), count(value_per_share), count(distinct revision_key), min(revision_key)
+                from api.valuation_scenarios where slug=%s""", (c.key,)).fetchone()
+            assert actual == (len(grid.cells), sum(cell.value_per_share is not None for cell in grid.cells), 1, baseline[2])
+        finally:
+            conn.rollback()
 
 
 def test_a_changed_input_updates_the_run_in_place_and_a_new_date_replaces_the_grid():

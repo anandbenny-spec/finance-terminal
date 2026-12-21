@@ -19,7 +19,7 @@ import { Stat, StatRow } from "@/components/data/Stat";
 import { StateNote } from "@/components/data/StateNote";
 import { Foot } from "@/components/policy/PanelFoot";
 import { DAMODARAN, SEC_EDGAR, YAHOO, sourceLineFor } from "@/lib/equity/company";
-import { GATE, assumptionRows, baselineChoice, baselineValue, cellOf, gridCentre, gridOptions, gridRevision, gridTerminal, imfContext, leadKind, leadOf, publishedAssumptions, runOf, visitorText, type Lead } from "@/lib/equity/valuation";
+import { GATE, assumptionRows, baselineChoice, baselineValue, calendarDate, cellKey, cellOf, gridCentre, gridOptions, gridRevision, gridTerminal, imfContext, leadKind, leadOf, publishedAssumptions, runOf, scenarioValue, valuationDependenciesShown, visitorText, type Lead } from "@/lib/equity/valuation";
 import { FEEDS, PREVIEW_FEEDS } from "@/lib/feeds";
 import { NOT_AVAILABLE, formatCount, formatDate, formatFraction, formatFractionPoints, formatPrice } from "@/lib/format";
 import { IN_10Y, US_10Y } from "@/lib/policy/longrates";
@@ -82,7 +82,8 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
   const def = operating ? runOf(runs.filter((r) => r.valuation_family === "operating"), "dcf_default") : null;
   const notApplicable = <div className="p-3"><StateNote kind="unavailable">Operating DCF is not applicable to this valuation family.{lender ? " A lender's debt is its raw material, so an operating-cash-flow model doesn't apply." : ""}</StateNote></div>;
   const gridIdentityMismatch = valuation.scenarios.some((r) => !belongs(r));
-  const lead = run && !(run.state === "held" && run.status === "solved") ? leadOf(run) : null;
+  const leadDependencyHeld = (operating || lender) && !valuationDependenciesShown(run, valuation.policies, lender);
+  const lead = run && !leadDependencyHeld && !(run.state === "held" && run.status === "solved") ? leadOf(run) : null;
   const us = company.market === "US";
   // The company's own data sources: NSE for India; SEC EDGAR (filings) and Yahoo Finance (prices) for the US.
   const own = us ? [SEC_EDGAR, YAHOO] : [sourceLineFor(company.price_source_key)];
@@ -99,22 +100,29 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
 
   const imf = valuation.imf ? imfContext(valuation.imf, data.today) : null;
   const gridHeld = valuation.scenarios.length > 0 && valuation.scenarios.every((r) => r.state === "held");
-  const dcfHeld = def?.state === "held" || gridHeld;
+  const dcfHeld = def?.state === "held" || gridHeld || !valuationDependenciesShown(def, valuation.policies);
   const baseline = dcfHeld ? null : baselineValue(def);
   const baselineReason = dcfHeld
     ? (def?.state === "held" ? visitorText(def.reason) ?? HELD : HELD)
-    : visitorText(def?.reason ?? null) ?? "No baseline DCF value has been published for this company yet.";
-  const gridDate = valuation.scenarios[0]?.as_of ?? null;
+    : visitorText(def?.reason ?? null) ?? (def?.status === "solved" ? "Stored baseline evidence is unavailable or inconsistent." : "No baseline DCF value has been published for this company yet.");
+  const gridDate = calendarDate(valuation.scenarios[0]?.as_of);
   const mixedGridDates = valuation.scenarios.some((r) => r.as_of !== gridDate);
   const matchingDate = def !== null && def.as_of === gridDate && !mixedGridDates;
   const revision = gridRevision(valuation.scenarios);
   const mixedGridRevisions = revision === null && valuation.scenarios.some((r) => r.revision_key != null);
   const matchingRevision = revision !== null && def?.revision_key === revision && matchingDate;
+  const gridDependencyHeld = !valuationDependenciesShown(null, valuation.policies) &&
+    !(matchingRevision && valuationDependenciesShown(def, valuation.policies));
+  const invalidMatchingBaseline = matchingRevision && def?.status === "solved" && def.state === "value" && baseline === null;
   const choice = baselineChoice(def);
   const exactCell = matchingRevision && choice ? cellOf(valuation.scenarios, choice) : null;
-  const inconsistentValue = exactCell?.state === "value" && exactCell.value_per_share !== baseline;
-  const startingRun = matchingRevision && !dcfHeld && !inconsistentValue ? def : null;
   const terminal = gridTerminal(valuation.scenarios);
+  const baselineTerminal = def ? assumptionRows(def, company.market).find((r) => r.id === "gt") : null;
+  const contradictoryTerminal = matchingRevision && baseline !== null && terminal !== null && baselineTerminal != null &&
+    (baselineTerminal?.value !== terminal.value || baselineTerminal?.asOf !== terminal.asOf || baselineTerminal?.source !== terminal.source);
+  const inconsistentValue = exactCell !== null && scenarioValue(exactCell, terminal) !== baseline;
+  const duplicateCells = new Set(valuation.scenarios.map((r) => cellKey(r.growth, r.ebit_margin, r.wacc))).size !== valuation.scenarios.length;
+  const startingRun = matchingRevision && !dcfHeld && !gridDependencyHeld && !invalidMatchingBaseline && !inconsistentValue && terminal && !contradictoryTerminal ? def : null;
   const options = gridOptions(valuation.scenarios);
   const centre = gridCentre(options, startingRun);
   const assumptionTable = (r: NonNullable<typeof run>, caption: string) => {
@@ -137,7 +145,7 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
         footer={foot([...own, DAMODARAN], run?.as_of ?? null)}
       >
         <Gated policies={valuation.policies} field={GATE[kind]} heldBackNote={HELD} showLabel={false}>
-          {lead ? <LeadBody lead={lead} lender={lender} /> : !lender && !operating ? notApplicable : none}
+          {leadDependencyHeld ? <div className="p-3"><StateNote kind="held">{HELD}</StateNote></div> : lead ? <LeadBody lead={lead} lender={lender} /> : !lender && !operating ? notApplicable : none}
         </Gated>
       </Panel>
 
@@ -167,7 +175,7 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
         footer={foot([...own, DAMODARAN, attribution(us ? US_10Y : IN_10Y)], run?.as_of ?? null)}
       >
         <Gated policies={valuation.policies} field={GATE[kind]} heldBackNote={HELD} showLabel={false}>
-          {run && (operating || lender) && !(run.state === "held" && run.status === "solved") && run.status !== null ? (
+          {leadDependencyHeld ? <div className="p-3"><StateNote kind="held">{HELD}</StateNote></div> : run && (operating || lender) && !(run.state === "held" && run.status === "solved") && run.status !== null ? (
             assumptionTable(run, `each input to the ${lender ? "implied return on equity" : "reverse DCF"}`)
           ) : !operating && !lender ? notApplicable : none}
         </Gated>
@@ -176,14 +184,14 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
       <Panel
         title="Stored DCF baseline"
         titleId="panel-baseline"
-        subtitle="The model's published original assumptions and per-share value. Percentages are rounded for display."
+        subtitle="The stored model value and assumptions. The price date and individual input observation dates can differ. Percentages are rounded for display."
         variant="flush"
-        footer={foot([...own, DAMODARAN, attribution(us ? US_10Y : IN_10Y)], def?.as_of ?? null)}
+        footer={foot([...own, DAMODARAN, attribution(us ? US_10Y : IN_10Y)], calendarDate(def?.as_of))}
       >
         {!operating ? notApplicable : <Gated policies={valuation.policies} field={GATE.dcf_default} heldBackNote={HELD} showLabel={false}>
           {def && baseline !== null ? (
             <>
-              <Stat label="Model-implied baseline value" value={formatPrice(baseline, company.currency)} unit="per share" asOf={`Baseline as of ${formatDate(def.as_of)}`} />
+              <Stat label="Model-implied baseline value" value={formatPrice(baseline, company.currency)} unit="per share" asOf={`Baseline price date ${formatDate(def.as_of)}`} />
               {assumptionTable(def, "stored baseline DCF assumptions")}
             </>
           ) : (
@@ -204,9 +212,9 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
         footer={foot([...own, DAMODARAN, attribution(us ? US_10Y : IN_10Y)], !operating || mixedGridDates || gridIdentityMismatch || mixedGridRevisions ? null : gridDate)}
       >
         {!operating ? notApplicable : <Gated policies={valuation.policies} field={GATE.dcf_default} heldBackNote={HELD} showLabel={false}>
-          {dcfHeld || mixedGridDates || mixedGridRevisions || gridIdentityMismatch || inconsistentValue ? (
+          {dcfHeld || gridDependencyHeld || invalidMatchingBaseline || mixedGridDates || mixedGridRevisions || gridIdentityMismatch || inconsistentValue || contradictoryTerminal || duplicateCells ? (
             <div className="p-3">
-              <StateNote kind={dcfHeld ? "held" : "delayed"}>{dcfHeld ? HELD : mixedGridDates ? "The scenario grid contains different run dates. Update delayed." : "The scenario grid has inconsistent stored revision or valuation evidence. Update delayed."}</StateNote>
+              <StateNote kind={dcfHeld || gridDependencyHeld ? "held" : "delayed"}>{dcfHeld || gridDependencyHeld ? HELD : mixedGridDates ? "The scenario grid contains different run dates. Update delayed." : "The scenario grid has inconsistent stored revision or valuation evidence. Update delayed."}</StateNote>
             </div>
           ) : centre ? (
             <>
@@ -217,7 +225,7 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
                 rows={valuation.scenarios.map((r) => ({
                   slug: r.slug, name: r.name, market: r.market, currency: r.currency, as_of: r.as_of,
                   growth: r.growth, ebit_margin: r.ebit_margin, wacc: r.wacc,
-                  value_per_share: r.state === "value" ? r.value_per_share : null, state: r.state, reason: r.reason, label: r.label,
+                  value_per_share: scenarioValue(r, terminal), state: r.state, reason: r.reason, label: r.label,
                 }))}
                 options={options}
                 initial={centre}

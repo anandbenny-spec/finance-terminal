@@ -13,11 +13,19 @@ const rec = (v: unknown): Json | null => (v !== null && typeof v === "object" &&
 /** A stored decimal (the engine writes them as strings) or number as a number; null for anything else. */
 export function num(v: unknown): number | null {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
-  if (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) return Number(v);
+  if (typeof v === "string" && v.length <= 128 && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,2})?$/.test(v) && Number.isFinite(Number(v))) return Number(v);
   return null;
 }
 
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
+
+/** Use the same calendar validation as the display formatters. */
+export function calendarDate(v: unknown): string | null {
+  const date = text(v);
+  if (!date) return null;
+  try { formatDate(date); } catch { return null; }
+  return date;
+}
 
 /** One input the engine stored: a value with its unit, as-of date and source, or the reason it is held. */
 export type StoredInput = { value: number | null; unit: string; asOf: string | null; source: string; held: string | null; detail: Json };
@@ -25,12 +33,18 @@ export type StoredInput = { value: number | null; unit: string; asOf: string | n
 export function storedInput(v: unknown): StoredInput | null {
   const r = rec(v);
   if (!r) return null;
+  const asOf = calendarDate(r.as_of);
+  const unit = text(r.unit);
+  const source = text(r.source);
+  const held = text(r.held);
+  const value = num(r.value);
+  const invalid = !unit || !source || (r.as_of != null && !asOf) || (r.held != null && !held) || (unit === "fraction" && value !== null && !Number.isFinite(value * 100));
   return {
-    value: num(r.value),
-    unit: text(r.unit) ?? "fraction",
-    asOf: text(r.as_of),
-    source: text(r.source) ?? "",
-    held: text(r.held),
+    value: invalid || held ? null : value,
+    unit: unit ?? "",
+    asOf,
+    source: source ?? "",
+    held: held ?? (invalid ? "Stored input evidence is unavailable or inconsistent." : null),
     detail: rec(r.detail) ?? {},
   };
 }
@@ -51,7 +65,62 @@ export function runOf(rows: readonly CompanyValuationRow[], kind: CompanyValuati
 
 /** The published baseline per share, never a projection field or a sensitivity cell. */
 export function baselineValue(run: CompanyValuationRow | null): number | null {
-  return run?.kind === "dcf_default" && run.valuation_family === "operating" && run.status === "solved" && run.state === "value" ? num(run.result) : null;
+  if (!run || !calendarDate(run.as_of)) return null;
+  if (run.kind !== "dcf_default" || run.valuation_family !== "operating" || run.status !== "solved" || run.state !== "value" || run.model_version !== "dcf-1") return null;
+  const value = num(run.result);
+  const inputs = rec(run.inputs);
+  if (!inputs) return null;
+  const company = rec(inputs.company), market = rec(inputs.market), driver = rec(inputs.drivers);
+  if (!company || !market || !driver || company.family !== "operating" ||
+      (company.held != null && (!Array.isArray(company.held) || company.held.length !== 0))) return null;
+  for (const identity of [company, market]) {
+    if (identity.market !== run.market || identity.currency !== run.currency) return null;
+  }
+  const rf = storedInput(market.risk_free);
+  const wacc = num(driver.wacc), terminal = num(driver.terminal_growth);
+  if (wacc === null || terminal === null || wacc <= 0 || wacc <= terminal || !rf || rf.unit !== "fraction" ||
+      !rf.asOf || rf.held || terminal !== rf.value) return null;
+  const required = [rec(inputs.growth)?.used, driver.margin, driver.tax_effective, driver.tax_marginal,
+    driver.sales_to_capital, driver.revenue0, driver.cash, driver.debt, driver.nci, driver.shares];
+  if (required.some((v) => num(v) === null) || [driver.margin, driver.sales_to_capital, driver.revenue0, driver.shares].some((v) => (num(v) ?? 0) <= 0)) return null;
+  const validSource = (raw: unknown, unit: string, positive = false) => {
+    const input = storedInput(raw);
+    return input !== null && input.unit === unit && input.value !== null && input.asOf !== null && !input.held && (!positive || input.value > 0);
+  };
+  const positiveCompany = ["revenue_ttm", "ebit_ttm", "revenue_3fy", "ebit_3fy", "opening_capital_3fy", "market_cap"];
+  const otherCompany = ["tax_3fy", "pbt_3fy", "cash_and_investments", "debt", "nci"];
+  if (positiveCompany.some((key) => !validSource(company[key], "money", true)) ||
+      otherCompany.some((key) => !validSource(company[key], "money")) ||
+      !validSource(company.shares, "shares", true) || !validSource(company.beta, "beta") ||
+      !validSource(market.erp, "fraction") || !validSource(market.marginal_tax, "fraction") ||
+      !validSource(company.revenue_cagr_3y, "fraction") || (num(rec(company.debt)?.value) ?? -1) < 0) return null;
+  if ((num(rec(company.debt)?.value) ?? 0) > 0 && (!validSource(company.finance_cost_fy, "money") ||
+      !validSource(company.debt_opening_fy, "money") || !validSource(company.debt_closing_fy, "money") ||
+      !validSource(market.gross_yield, "fraction"))) return null;
+  const growth = rec(inputs.growth), clamp = rec(inputs.settings)?.growth_clamp;
+  const low = Array.isArray(clamp) ? num(clamp[0]) : null, high = Array.isArray(clamp) ? num(clamp[1]) : null;
+  const cagr = num(growth?.revenue_cagr_3y);
+  if (low === null || high === null || low >= high || cagr === null || cagr !== storedInput(company.revenue_cagr_3y)?.value ||
+      num(growth?.used) !== Math.min(Math.max(cagr, low), high) || wacc !== num(rec(inputs.capital)?.wacc)) return null;
+  const copied = [[company.revenue_ttm, driver.revenue0], [company.cash_and_investments, driver.cash],
+    [company.debt, driver.debt], [company.nci, driver.nci], [company.shares, driver.shares], [market.marginal_tax, driver.tax_marginal]];
+  if (copied.some(([input, derived]) => input !== undefined && (storedInput(input)?.value ?? null) !== num(derived))) return null;
+  return value;
+}
+
+/** Model figures depend on beta, and operating DCF on debt cost unless the stored run proves zero debt. */
+export function valuationDependenciesShown(run: CompanyValuationRow | null, policies: readonly FieldPolicyRow[], lender = false): boolean {
+  const shown = (key: string) => {
+    const matches = policies.filter((p) => p.field_key === key);
+    return matches.length === 1 && (matches[0].status === "shown" || matches[0].status === "labelled");
+  };
+  if (!shown("equity.beta")) return false;
+  if (lender || shown("equity.cost_of_debt")) return true;
+  const inputs = rec(run?.inputs);
+  const debt = storedInput(rec(inputs?.company)?.debt);
+  const weight = rec(inputs?.capital)?.weight_debt, driver = rec(inputs?.drivers)?.debt;
+  return debt?.unit === "money" && debt.value === 0 && !debt.held && debt.asOf !== null &&
+    (weight == null || num(weight) === 0) && (driver == null || num(driver) === 0);
 }
 
 /** The field policy that gates a run's figures (Spec 02A §3.3). */
@@ -161,6 +230,8 @@ function inVisitorWords(row: AssumptionRow): AssumptionRow {
 
 function fromInput(id: string, label: string, kind: AssumptionKind, input: StoredInput | null, note: string | null = null): AssumptionRow | null {
   if (!input) return null;
+  const expectedUnit = kind === "price" ? "money" : kind;
+  if (input.unit !== expectedUnit) return { id, label, kind, value: null, held: "Stored input unit is unavailable or inconsistent.", asOf: input.asOf, source: input.source, derived: false, note: null };
   return { id, label, kind, value: input.value, held: input.held, asOf: input.asOf, source: input.source, derived: false, note };
 }
 
@@ -174,7 +245,7 @@ function derived(
   note: string | null = null,
 ): AssumptionRow | null {
   const v = num(value);
-  if (v === null) return null;
+  if (v === null || (kind === "fraction" && !Number.isFinite(v * 100))) return null;
   return { id, label, kind, value: v, held: null, asOf, source, derived: true, note };
 }
 
@@ -187,7 +258,7 @@ const pct = (v: unknown, decimals = 2): string | null => {
 function edition(v: unknown): string | null {
   const t = text(v);
   if (!t) return null;
-  return /^\d{4}-\d{2}-\d{2}$/.test(t) ? formatDate(t) : t;
+  return /^\d{4}-\d{2}-\d{2}$/.test(t) ? (calendarDate(t) ? formatDate(t) : null) : t;
 }
 
 function riskFreeNote(d: Json): string | null {
@@ -321,7 +392,7 @@ export function baselineChoice(run: CompanyValuationRow | null): GridChoice | nu
   return growth === null || margin === null || wacc === null ? null : { growth, margin, wacc };
 }
 
-const sortedUnique = (values: readonly (number | null)[]): number[] => [...new Set(values.filter((v): v is number => v !== null))].sort((a, b) => a - b);
+const sortedUnique = (values: readonly (number | null)[]): number[] => [...new Set(values.filter((v): v is number => typeof v === "number" && Number.isFinite(v * 100)))].sort((a, b) => a - b);
 
 /** The distinct growth, margin and WACC values the stored grid holds. */
 export function gridOptions(rows: readonly ValuationScenarioRow[]): GridOptions {
@@ -365,15 +436,25 @@ export function gridTerminal(rows: readonly ValuationScenarioRow[]): GridTermina
     if (r.state === "held") return null;
     const input = storedInput(r.terminal_growth_assumption);
     const raw = rec(r.terminal_growth_assumption);
-    if (!input || input.value === null || input.held || raw?.unit !== "fraction" || !input.source) return null;
+    if (!input || input.value === null || input.held || raw?.unit !== "fraction" || !input.source || !input.asOf) return null;
     return { value: input.value, asOf: input.asOf, source: visitorText(input.source) };
   };
-  const first = rows[0] && read(rows[0]);
+  const published = rows.filter((r) => r.state !== "held");
+  const first = published[0] && read(published[0]);
   if (!first || !first.source) return null;
-  return rows.every((r) => {
+  return published.every((r) => {
     const t = read(r);
     return t !== null && t.value === first.value && t.source === first.source && t.asOf === first.asOf;
   }) ? first : null;
+}
+
+/** A published number must have finite coordinates and valid terminal economics. */
+export function scenarioValue(row: ValuationScenarioRow | null, terminal: GridTerminal | null): number | null {
+  if (!row || row.state !== "value" || !calendarDate(row.as_of) || !terminal ||
+      typeof row.growth !== "number" || typeof row.ebit_margin !== "number" || typeof row.wacc !== "number" ||
+      !Number.isFinite(row.growth * 100) || !Number.isFinite(row.ebit_margin * 100) || !Number.isFinite(row.wacc * 100) ||
+      row.ebit_margin <= 0 || row.wacc <= 0 || row.wacc <= terminal.value) return null;
+  return typeof row.value_per_share === "number" && Number.isFinite(row.value_per_share) ? row.value_per_share : null;
 }
 
 export const cellKey = (g: number | null, m: number | null, w: number | null): string => `${g}|${m}|${w}`;

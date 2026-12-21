@@ -12,11 +12,36 @@ insert into equity.valuation_run (entity_id,kind,as_of,status,reason,price,resul
 select id, 'dcf_default', '2026-12-18', case when market = 'US' then 'not_applicable' else 'solved' end,
        case when market = 'US' then 'Missing historical growth.' end, 100,
        case when market = 'IN' then 123.45 end,
-       jsonb_build_object('company', '{"beta":{"value":"1.23","detail":{"unlevered_beta":"0.9"}},"shares":{"value":"10"}}'::jsonb,
+       jsonb_build_object('company', '{
+            "revenue_ttm": {"value": "100", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "ebit_ttm": {"value": "20", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "revenue_3fy": {"value": "300", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "ebit_3fy": {"value": "60", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "tax_3fy": {"value": "15", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "pbt_3fy": {"value": "60", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "opening_capital_3fy": {"value": "150", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "cash_and_investments": {"value": "0", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "debt": {"value": "10", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "nci": {"value": "0", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "shares": {"value": "10", "unit": "shares", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "market_cap": {"value": "100", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "beta": {"value": "1.23", "unit": "beta", "as_of": "2026-12-17", "source": "Synthetic filed input", "detail": {"unlevered_beta": "0.9"}},
+            "finance_cost_fy": {"value": "1", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "debt_opening_fy": {"value": "10", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "debt_closing_fy": {"value": "10", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
+            "revenue_cagr_3y": {"value": "0.10", "unit": "fraction", "as_of": "2026-12-17", "source": "Synthetic filed input"}
+         }'::jsonb || jsonb_build_object('market',market,'currency',currency,'family','operating')
+          || case when market='US' then '{"revenue_cagr_3y":{"unit":"fraction","value":null,"held":"Missing historical growth.","source":"Synthetic filings","as_of":null}}'::jsonb else '{}'::jsonb end,
+         'drivers', jsonb_build_object('terminal_growth',case when market = 'IN' then '0.05' else '0.04' end,'margin','0.20','wacc','0.09','tax_effective','0.25','tax_marginal','0.25','sales_to_capital','2','revenue0','100','cash','0','debt','10','nci','0','shares','10'),
+         'growth', '{"used":"0.10","revenue_cagr_3y":"0.10","clamped":false}'::jsonb,
+         'settings', '{"growth_clamp":["-0.05","0.25"]}'::jsonb,
          'capital', '{"cost_of_debt":"0.08","cost_of_debt_raw":"0.07","cost_of_debt_bounded":"floor","cost_of_debt_label":"derived","cost_of_equity":"0.10","wacc":"0.09"}'::jsonb,
-         'market', jsonb_build_object('risk_free',jsonb_build_object('unit','fraction','value',case when market = 'IN' then '0.05' else '0.04' end,'source',case when market = 'IN' then 'Synthetic India rate' else 'Synthetic US rate' end,'as_of','2026-12-17')),
+         'market', '{"erp":{"value":"0.06","unit":"fraction","as_of":"2026-12-17","source":"Synthetic filed input"},"gross_yield":{"value":"0.07","unit":"fraction","as_of":"2026-12-17","source":"Synthetic filed input"},"marginal_tax":{"value":"0.25","unit":"fraction","as_of":"2026-12-17","source":"Synthetic filed input"}}'::jsonb || jsonb_build_object('market',market,'currency',currency,'risk_free',jsonb_build_object('unit','fraction','value',case when market = 'IN' then '0.05' else '0.04' end,'source',case when market = 'IN' then 'Synthetic India rate' else 'Synthetic US rate' end,'as_of','2026-12-17')),
          'beta','legacy-beta','cost_of_debt','legacy-debt','unknown_private_section','not public'), 'dcf-1'
 from core.entity where slug in ('fq01-test-in','fq01-test-us');
+-- A missing CAGR default run returns only raw company/market/settings, while its independent grid still computes.
+update equity.valuation_run set inputs = inputs - 'drivers' - 'capital' - 'growth'
+where entity_id=(select id from core.entity where slug='fq01-test-us');
 insert into equity.valuation_run (entity_id,kind,as_of,status,price,result,inputs,model_version)
 select id, 'implied_roe','2026-12-18','solved',100,0.15,
        '{"lender":{"beta":{"value":"1.25"},"pb":{"value":"2"}},"model":{"cost_of_equity":"0.1","terminal_growth":"0.05"}}', 'implied-roe-1'
@@ -27,16 +52,41 @@ from equity.valuation_run r join core.entity e on r.entity_id = e.id where e.slu
 update core.field_policy set status = 'labelled', label = 'model-implied' where field_key in ('equity.dcf_scenario','equity.implied_roe');
 update core.field_policy set status = 'hidden' where field_key in ('equity.beta','equity.cost_of_debt');
 set local role anon;
-select case when count(*) = 2 and bool_and(inputs #> '{company,beta}' is null and inputs #> '{capital,cost_of_debt}' is null
- and inputs #> '{capital,cost_of_debt_raw}' is null and inputs #> '{capital,cost_of_debt_label}' is null
- and inputs #> '{capital,cost_of_debt_bounded}' is null and inputs #> '{capital,cost_of_equity}' is null
- and not inputs ? 'beta' and not inputs ? 'cost_of_debt' and not inputs ? 'unknown_private_section'
- and inputs #>> '{company,shares,value}' = '10' and inputs #>> '{capital,wacc}' = '0.09')
- then 'PASS ' else 'FAIL ' end || 'nested and legacy fields hidden; independently permitted inputs retained'
+select case when count(*) = 2 and bool_and(state='held' and inputs is null and result is null and revision_key is null)
+ then 'PASS ' else 'FAIL ' end || 'both closed dependencies hold all operating output and nested evidence'
 from api.company_valuation where slug in ('fq01-test-in','fq01-test-us');
-select case when count(*) = 1 and bool_and(inputs #> '{lender,beta}' is null and inputs #> '{model,cost_of_equity}' is null and inputs #>> '{lender,pb,value}' = '2')
+select case when count(*) = 2 and bool_and(state='held' and value_per_share is null and growth is null and terminal_growth_assumption is null)
+ then 'PASS ' else 'FAIL ' end || 'both closed dependencies hold scenarios and axes'
+from api.valuation_scenarios where slug in ('fq01-test-in','fq01-test-us');
+select case when count(*) = 1 and bool_and(state='held' and inputs is null and result is null)
  then 'PASS ' else 'FAIL ' end || 'lender beta and dependent cost of equity hidden'
 from api.company_valuation where slug = 'fq01-test-lender';
+reset role;
+update core.field_policy set status='labelled' where field_key='equity.beta';
+set local role authenticated;
+select case when count(*)=2 and bool_and(state='held' and inputs is null and result is null) then 'PASS ' else 'FAIL ' end || 'debt-cost gate alone holds operating models with unproven zero debt'
+from api.company_valuation where slug in ('fq01-test-in','fq01-test-us');
+select case when count(*)=1 and bool_and(state='value' and result=0.15) then 'PASS ' else 'FAIL ' end || 'lender remains independent of debt-cost gate'
+from api.company_valuation where slug='fq01-test-lender';
+reset role;
+select inputs as debt_original from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in' \gset
+update equity.valuation_run set inputs=jsonb_set(jsonb_set(jsonb_set(inputs,'{company,debt}','{"value":"0","unit":"money","source":"Synthetic debt","as_of":"2026-12-17"}'),'{drivers,debt}','"0"'),'{capital,weight_debt}','"0"')
+where entity_id=(select id from core.entity where slug='fq01-test-in');
+set local role anon;
+select case when count(*)=1 and bool_and(v.state='value' and v.result=123.45 and s.state='value' and s.value_per_share=123.45 and v.inputs #> '{capital,cost_of_debt}' is null
+ and v.inputs #> '{capital,cost_of_debt_raw}' is null and v.inputs #> '{capital,cost_of_debt_label}' is null and v.inputs #> '{capital,cost_of_debt_bounded}' is null
+ and not v.inputs ? 'cost_of_debt' and not v.inputs ? 'unknown_private_section' and v.inputs #>> '{company,beta,value}'='1.23' and v.inputs #>> '{company,shares,value}'='10')
+ then 'PASS ' else 'FAIL ' end || 'debt-free exception retains permitted evidence and redacts nested and legacy debt costs'
+from api.company_valuation v join api.valuation_scenarios s using(slug) where v.slug='fq01-test-in';
+reset role;
+update equity.valuation_run set inputs=:'debt_original'::jsonb where entity_id=(select id from core.entity where slug='fq01-test-in');
+update core.field_policy set status='labelled' where field_key='equity.cost_of_debt';
+update core.field_policy set status='hidden' where field_key='equity.beta';
+set local role anon;
+select case when count(*)=3 and bool_and(state='held' and result is null and inputs is null) then 'PASS ' else 'FAIL ' end || 'beta gate alone holds both operating and lender models' from api.company_valuation where slug like 'fq01-test-%';
+reset role;
+update core.field_policy set status='labelled' where field_key='equity.beta';
+set local role anon;
 select case when count(*) = 2 and bool_and(v.revision_key is not null and v.revision_key = s.revision_key and v.currency = s.currency
  and s.terminal_growth_assumption->>'value' = case when s.market = 'US' then '0.04' else '0.05' end
  and s.terminal_growth_assumption->>'source' = case when s.market = 'US' then 'Synthetic US rate' else 'Synthetic India rate' end
@@ -47,7 +97,7 @@ from api.company_valuation v join api.valuation_scenarios s using (slug) where v
 select revision_key as original_revision from api.company_valuation where slug = 'fq01-test-in' \gset
 reset role;
 -- An in-place revision changes the baseline and grid without changing price date or the three coordinates.
-update equity.valuation_run set result = 155.67, inputs = jsonb_set(inputs,'{company,shares,value}','"8"')
+update equity.valuation_run set result = 155.67, inputs = jsonb_set(jsonb_set(inputs,'{company,shares,value}','"8"'),'{drivers,shares}','"8"')
 where entity_id = (select id from core.entity where slug = 'fq01-test-in');
 update equity.valuation_scenario set value_per_share = 155.67 where run_id = (select r.id from equity.valuation_run r join core.entity e on e.id = r.entity_id where e.slug = 'fq01-test-in');
 set local role anon;
@@ -56,10 +106,43 @@ select case when count(*) = 1 and bool_and(v.revision_key <> :'original_revision
  then 'PASS ' else 'FAIL ' end || 'same-date revision changes token and preserves stored precision'
 from api.company_valuation v join api.valuation_scenarios s using (slug) where v.slug = 'fq01-test-in';
 reset role;
+-- Same parent, grid-only correction must invalidate an earlier independently fetched baseline token.
+set local role anon;
+select revision_key as before_grid_change from api.company_valuation where slug = 'fq01-test-in' \gset
+reset role;
+update equity.valuation_scenario set value_per_share = 155.68 where run_id = (select r.id from equity.valuation_run r join core.entity e on e.id = r.entity_id where e.slug = 'fq01-test-in');
+set local role anon;
+select case when count(*) = 1 and bool_and(v.revision_key <> :'before_grid_change' and v.revision_key = s.revision_key and v.result = 155.67 and s.value_per_share = 155.68)
+ then 'PASS ' else 'FAIL ' end || 'grid-only correction invalidates independently read prior token'
+from api.company_valuation v join api.valuation_scenarios s using (slug) where v.slug = 'fq01-test-in';
+reset role;
+-- Invalid economics, malformed dates and nonfinite numbers never publish a cell.
+insert into equity.valuation_scenario (run_id,growth,ebit_margin,wacc,value_per_share)
+select r.id, 0.10, 0.20, x.wacc, x.result from equity.valuation_run r join core.entity e on e.id = r.entity_id
+cross join (values (0.04::numeric,777::numeric),(0.08,'Infinity'::numeric),(0.11,'NaN'::numeric)) x(wacc,result) where e.slug = 'fq01-test-in';
+set local role authenticated;
+select case when count(*) = 3 and bool_and(state='not_applicable' and value_per_share is null) then 'PASS ' else 'FAIL ' end || 'invalid WACC or nonfinite grid values withheld'
+from api.valuation_scenarios where slug='fq01-test-in' and wacc in (0.04,0.08,0.11);
+reset role;
+update equity.valuation_run set inputs=jsonb_set(inputs,'{market,risk_free,as_of}','"2026-02-30"') where entity_id=(select id from core.entity where slug='fq01-test-us');
+set local role anon;
+select case when count(*)=1 and bool_and(value_per_share is null and terminal_growth_assumption is null) then 'PASS ' else 'FAIL ' end || 'impossible observation date holds terminal evidence and cell'
+from api.valuation_scenarios where slug='fq01-test-us';
+reset role;
+update equity.valuation_run set inputs=jsonb_set(inputs,'{market,risk_free,as_of}','"2026-12-17"') where entity_id=(select id from core.entity where slug='fq01-test-us');
+update equity.valuation_run set inputs=jsonb_set(inputs,'{company,currency}','"USD"') where entity_id=(select id from core.entity where slug='fq01-test-in');
+set local role anon;
+select case when count(*)=1 and bool_and(result is null and state='not_applicable' and inputs is null) then 'PASS ' else 'FAIL ' end || 'mislabeled company currency withholds baseline'
+from api.company_valuation where slug='fq01-test-in';
+select case when count(*)=4 and bool_and(value_per_share is null and terminal_growth_assumption is null) then 'PASS ' else 'FAIL ' end || 'mislabeled company currency withholds grid'
+from api.valuation_scenarios where slug='fq01-test-in';
+reset role;
+update equity.valuation_run set inputs=jsonb_set(inputs,'{company,currency}','"INR"') where entity_id=(select id from core.entity where slug='fq01-test-in');
+delete from equity.valuation_scenario where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in') and wacc<>0.09;
 -- Missing policy rows fail closed while the main model gate remains open.
 delete from core.field_policy where field_key in ('equity.beta','equity.cost_of_debt');
 set local role authenticated;
-select case when count(*) = 1 and bool_and(inputs #> '{company,beta}' is null and inputs #> '{capital,cost_of_debt}' is null and result = 155.67)
+select case when count(*) = 1 and bool_and(inputs is null and result is null and state='held')
  then 'PASS ' else 'FAIL ' end || 'missing policies fail closed for authenticated readers'
 from api.company_valuation where slug = 'fq01-test-in';
 reset role;
@@ -93,6 +176,144 @@ select case when count(*) = 2 and bool_and(v.state = 'held' and v.result is null
 from api.company_valuation v join api.valuation_scenarios s using (slug) where v.slug in ('fq01-test-in','fq01-test-us');
 reset role;
 update core.field_policy set status = 'labelled' where field_key = 'equity.dcf_scenario';
+-- Each bad payload has a valid entity and otherwise ordinary numeric result. Validate the stored evidence as data.
+insert into core.entity(kind,slug,name,market,currency,is_published)
+select 'company','fq01-bad-'||x.key,'FQ01 malformed evidence','IN','INR',true from (values
+ ('rate'),('unit'),('date'),('source'),('drivers'),('version'),('result'),('empty'),('shares'),('missing-input'),('wrong-unit')) x(key);
+insert into equity.company(entity_id,valuation_family,price_exchange)
+select id,'operating','NSE' from core.entity where slug like 'fq01-bad-%';
+insert into equity.valuation_run(entity_id,kind,as_of,status,result,inputs,model_version)
+select e.id,'dcf_default','2026-12-18','solved',case when e.slug='fq01-bad-result' then 'NaN'::numeric else 80 end,
+  case e.slug
+    when 'fq01-bad-rate' then jsonb_set(r.inputs,'{market,risk_free,value}','"Infinity"')
+    when 'fq01-bad-unit' then jsonb_set(r.inputs,'{market,risk_free,unit}','"money"')
+    when 'fq01-bad-date' then r.inputs #- '{market,risk_free,as_of}'
+    when 'fq01-bad-source' then jsonb_set(r.inputs,'{market,risk_free,source}','[]')
+    when 'fq01-bad-drivers' then jsonb_set(r.inputs,'{drivers,terminal_growth}','"0.06"')
+    when 'fq01-bad-empty' then '{}'::jsonb
+    when 'fq01-bad-shares' then jsonb_set(r.inputs,'{company,shares,value}','"999"')
+    when 'fq01-bad-missing-input' then r.inputs #- '{company,ebit_ttm}'
+    when 'fq01-bad-wrong-unit' then jsonb_set(r.inputs,'{company,cash_and_investments,unit}','"fraction"')
+    else r.inputs end,
+  case when e.slug='fq01-bad-version' then 'dcf-2' else 'dcf-1' end
+from core.entity e cross join equity.valuation_run r join core.entity parent on parent.id=r.entity_id
+where e.slug like 'fq01-bad-%' and parent.slug='fq01-test-in';
+insert into equity.valuation_scenario(run_id,growth,ebit_margin,wacc,value_per_share)
+select r.id,0.10,0.20,0.09,80 from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug like 'fq01-bad-%';
+set local role authenticated;
+select case when count(*)=11 and bool_and(result is null and state='not_applicable') then 'PASS ' else 'FAIL ' end || 'malformed solved baselines cannot publish a result'
+from api.company_valuation where slug like 'fq01-bad-%';
+select case when count(*)=10 and bool_and(value_per_share is null and terminal_growth_assumption is null) then 'PASS ' else 'FAIL ' end || 'malformed independent grid terminal evidence cannot publish a result'
+from api.valuation_scenarios where slug like 'fq01-bad-%' and slug<>'fq01-bad-result';
+select case when count(*)=1 and bool_and(state='value' and value_per_share=80) then 'PASS ' else 'FAIL ' end || 'independent valid grid survives a nonfinite baseline result'
+from api.valuation_scenarios where slug='fq01-bad-result';
+reset role;
+-- The current DCF expression divides by WACC, even if risk-free growth is negative.
+update equity.valuation_run set inputs=jsonb_set(jsonb_set(inputs,'{market,risk_free,value}','"-0.01"'),'{drivers,terminal_growth}','"-0.01"')
+where entity_id=(select id from core.entity where slug='fq01-test-us');
+insert into equity.valuation_scenario (run_id,growth,ebit_margin,wacc,value_per_share)
+select r.id,0.10,0.20,w.wacc,80 from equity.valuation_run r join core.entity e on e.id=r.entity_id cross join (values (0::numeric),(-0.005::numeric)) w(wacc) where e.slug='fq01-test-us';
+set local role anon;
+select case when count(*)=2 and bool_and(state='not_applicable' and value_per_share is null and terminal_growth_assumption->>'value'='-0.01') then 'PASS ' else 'FAIL ' end || 'nonpositive WACC withheld even above negative terminal growth'
+from api.valuation_scenarios where slug='fq01-test-us' and wacc<=0;
+reset role;
+delete from equity.valuation_scenario where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-us') and wacc<0;
+select case when count(*)=2 and bool_and('security_invoker=true'=any(reloptions)
+ and has_table_privilege('anon',oid,'select') and has_table_privilege('authenticated',oid,'select') and has_table_privilege('service_role',oid,'select')
+ and not has_table_privilege('sql_reader',oid,'select') and not has_table_privilege('job_writer',oid,'select')) then 'PASS ' else 'FAIL ' end || 'API views retain invoker security and existing reader grants'
+from pg_class where oid in ('api.company_valuation'::regclass,'api.valuation_scenarios'::regclass);
+select case when count(*)=4 and bool_and(not prosecdef and provolatile='i' and not has_function_privilege('sql_reader',oid,'execute')
+ and not has_function_privilege('job_writer',oid,'execute') and has_function_privilege('anon',oid,'execute'))
+ then 'PASS ' else 'FAIL ' end || 'pure validators are invoker-only and preserve sql_reader and job_writer function restrictions'
+from pg_proc where pronamespace='equity'::regnamespace and proname in ('dcf_decimal','dcf_observed_value','dcf_debt_free','dcf_grid_evidence');
+-- The same dependent model results are available through priced-in tables and stored screener snapshots.
+update core.field_policy set status='labelled',label='model-implied' where field_key='equity.implied_growth';
+insert into equity.valuation_run(entity_id,kind,as_of,status,result,delivered,inputs,model_version)
+select r.entity_id,'reverse_dcf',r.as_of,'solved',0.13,0.10,
+  jsonb_set(r.inputs,'{company,debt}','{"unit":"money","value":"10","source":"Synthetic debt","as_of":"2026-12-17"}'), 'dcf-1'
+from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in' and r.kind='dcf_default';
+insert into equity.screener_snapshot(entity_id,snapshot_date,price_date,valuation_family,implied_growth,delivered_growth,implied_roe,delivered_roe,pe_ttm,notes)
+select id,'2026-12-19','2026-12-18',case when slug='fq01-test-lender' then 'lender' else 'operating' end,
+  case when slug='fq01-test-in' then 0.13 end,case when slug='fq01-test-in' then 0.10 end,
+  case when slug='fq01-test-lender' then 0.15 end,case when slug='fq01-test-lender' then 0.10 end,12,
+  '{"implied_growth":{"value":"0.13"},"implied_roe":{"value":"0.15"}}'
+from core.entity where slug in ('fq01-test-in','fq01-test-lender');
+update core.field_policy set status='hidden' where field_key='equity.cost_of_debt';
+set local role anon;
+select case when (select count(*) from api.priced_in_operating where slug='fq01-test-in' and state='held' and implied is null and gap_rank is null)=1
+ and (select count(*) from api.screener where slug='fq01-test-in' and implied_growth is null and growth_gap is null and not notes ? 'implied_growth' and pe_ttm=12 and delivered_growth=0.10)=1
+ and (select count(*) from api.priced_in_lenders where slug='fq01-test-lender' and state='value' and implied=0.15)=1
+ then 'PASS ' else 'FAIL ' end || 'dependent priced-in and screener growth held while independent lender and financial fields remain';
+reset role;
+set local role sql_reader;
+select case when (select count(*) from semantic.company_valuations where company='FQ01 synthetic IN' and implied_growth is null and growth_gap is null and pe_ttm=12)=1
+ and (select count(*) from semantic.company_valuations where company='FQ01 synthetic Lender' and implied_roe=0.15)=1
+ then 'PASS ' else 'FAIL ' end || 'command-bar valuations apply the same debt-dependent policy';
+reset role;
+update equity.valuation_run set inputs=jsonb_set(jsonb_set(jsonb_set(inputs,'{company,debt,value}','".0"'),'{drivers,debt}','"0."'),'{capital,weight_debt}','"0E-2"')
+where entity_id=(select id from core.entity where slug='fq01-test-in') and kind='reverse_dcf';
+set local role anon;
+select case when (select count(*) from api.priced_in_operating where slug='fq01-test-in' and state='value' and implied=0.13)=1
+ and (select count(*) from api.screener where slug='fq01-test-in' and implied_growth=0.13 and growth_gap=0.03)=1
+ then 'PASS ' else 'FAIL ' end || 'confirmed debt-free reverse run restores its matching screener and priced-in fields';
+reset role;
+set local role sql_reader;
+select case when (select count(*) from semantic.company_valuations where company='FQ01 synthetic IN' and implied_growth=0.13 and growth_gap=0.03)=1 then 'PASS ' else 'FAIL ' end || 'semantic debt-free proof accepts the same finite decimal representations';
+reset role;
+update core.field_policy set status='hidden' where field_key='equity.beta';
+set local role authenticated;
+select case when (select count(*) from api.priced_in_operating where slug='fq01-test-in' and state='held' and implied is null)=1
+ and (select count(*) from api.priced_in_lenders where slug='fq01-test-lender' and state='held' and implied is null)=1
+ and (select count(*) from api.screener where slug in ('fq01-test-in','fq01-test-lender') and implied_growth is null and implied_roe is null and growth_gap is null and roe_gap is null and not notes ? 'implied_growth' and not notes ? 'implied_roe')=2
+ then 'PASS ' else 'FAIL ' end || 'beta gate prevents reconstruction through other public model outputs';
+reset role;
+update core.field_policy set status='labelled' where field_key in ('equity.beta','equity.cost_of_debt');
+-- Own-market suppression: India uses NSE filings and its price exchange; US uses SEC and Yahoo; both use Damodaran.
+insert into core.entity(kind,slug,name,market,currency,is_published) values ('company','fq01-bse','FQ01 BSE-priced','IN','INR',true);
+insert into equity.company(entity_id,valuation_family,price_exchange) select id,'operating','BSE' from core.entity where slug='fq01-bse';
+insert into equity.valuation_run(entity_id,kind,as_of,status,result,inputs,model_version)
+select e.id,'dcf_default',r.as_of,'solved',r.result,r.inputs,r.model_version
+from core.entity e cross join equity.valuation_run r join core.entity source on source.id=r.entity_id
+where e.slug='fq01-bse' and source.slug='fq01-test-in' and r.kind='dcf_default';
+insert into equity.valuation_scenario(run_id,growth,ebit_margin,wacc,value_per_share)
+select r.id,0.10,0.20,0.09,80 from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-bse';
+update core.source set is_suppressed=true where key='sec';
+set local role anon;
+select case when (select count(*) from api.company_valuation where slug='fq01-test-us')=0
+ and (select count(*) from api.valuation_scenarios where slug='fq01-test-us')=0
+ and (select count(*) from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-us')=0
+ and (select count(*) from api.valuation_scenarios where slug in ('fq01-test-in','fq01-bse'))=2
+ then 'PASS ' else 'FAIL ' end || 'SEC suppression hides US valuations including base RLS and retains India';
+reset role;
+set local role service_role;
+select case when (select count(*) from api.valuation_scenarios where slug='fq01-test-us')=0
+ and (select count(*) from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-us')=1
+ then 'PASS ' else 'FAIL ' end || 'privileged raw access remains but service API respects source suppression';
+reset role;
+update core.source set is_suppressed=false where key='sec';
+update core.source set is_suppressed=true where key='yfinance';
+set local role authenticated;
+select case when (select count(*) from api.company_valuation where slug='fq01-test-us')=0 and (select count(*) from api.valuation_scenarios where slug='fq01-test-us')=0
+ and (select count(*) from api.valuation_scenarios where slug='fq01-test-in')=1
+ then 'PASS ' else 'FAIL ' end || 'Yahoo suppression hides US valuations for authenticated readers and retains India';
+reset role;
+update core.source set is_suppressed=false where key='yfinance';
+update core.source set is_suppressed=true where key='nse';
+set local role anon;
+select case when (select count(*) from api.valuation_scenarios where slug in ('fq01-test-in','fq01-bse'))=0
+ and (select count(*) from api.company_valuation where slug='fq01-test-us')=1
+ and (select count(*) from api.valuation_scenarios where slug='fq01-test-us')=2
+ then 'PASS ' else 'FAIL ' end || 'NSE suppression hides both Indian valuation paths and retains unrelated US';
+reset role;
+update core.source set is_suppressed=false where key='nse';
+update core.source set is_suppressed=true where key='bse';
+set local role authenticated;
+select case when (select count(*) from api.valuation_scenarios where slug='fq01-bse')=0
+ and (select count(*) from api.valuation_scenarios where slug='fq01-test-in')=1
+ and (select count(*) from api.valuation_scenarios where slug='fq01-test-us')=2
+ then 'PASS ' else 'FAIL ' end || 'BSE suppression hides the BSE-priced valuation and retains unrelated NSE and US';
+reset role;
+update core.source set is_suppressed=false where key='bse';
 update core.source set is_suppressed = true where key = 'damodaran';
 set local role anon;
 select case when (select count(*) from api.company_valuation where slug like 'fq01-test-%') = 0
