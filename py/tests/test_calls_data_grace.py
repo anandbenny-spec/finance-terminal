@@ -18,7 +18,9 @@ from moto.server import ThreadedMotoServer
 JOB, ADMIN = dsn("job_writer"), dsn("postgres")
 PORT = 5697
 BUILD = "grace-test"
+MADE: list[str] = []                # the market series this module added
 D = date
+TODAY = D(2026, 10, 22)               # the last close at the market-series tests' clock
 
 
 def q(sql, *a):
@@ -27,7 +29,32 @@ def q(sql, *a):
         return cur.fetchall() if cur.description else []
 
 
+def feed(end: date) -> series.Data:
+    """The market-series tests' sources with values of their own: raw files are stored once by content, and those tests
+    count theirs as new."""
+    data = series.Data(end=end)
+    data.fred["DGS10"] = dict.fromkeys(data.fred["DGS10"], "3.97")
+    data.fred["DEXINUS"] = dict.fromkeys(data.fred["DEXINUS"], "87.10")
+    data.fred["INDIRLTLT01STM"] = dict.fromkeys(data.fred["INDIRLTLT01STM"], "6.71")
+    data.fred["SP500"] = {d: f"{float(v) + 500}" for d, v in data.fred["SP500"].items()}
+    data.yahoo["^GSPC"] = {d: v + 500 for d, v in data.yahoo["^GSPC"].items()}
+    data.yahoo["INR=X"] = dict.fromkeys(data.yahoo["INR=X"], 87.2)
+    return data
+
+
+def make_series() -> str:
+    prefix = series.make_series()
+    MADE.append(prefix)
+    return prefix
+
+
 def wipe():
+    while MADE:                                        # other tests list every published market series
+        mine = "(select id from core.series where key like %s)"
+        prefix = MADE.pop() + ".%"
+        for table in ("core.observation_revision", "core.observation"):
+            q(f"delete from {table} where series_id in {mine}", prefix)
+        q("delete from core.series where key like %s", prefix)
     us.wipe()
     nse.wipe()
     rates.wipe()
@@ -84,7 +111,7 @@ def ran(result):
 @pytest.mark.db
 def test_a_normal_weekday_load_keeps_every_page_up_and_never_moves_the_limit():
     # Yesterday: every series loaded, Apple's prices, and an Indian bonus announced for a later ex-date.
-    prefix, data = series.make_series(), series.Data(end=D(2026, 10, 21))
+    prefix, data = make_series(), feed(end=D(2026, 10, 21))
     data.yahoo_live = {}
     ran(series.series_run(prefix, data, now=datetime(2026, 10, 22, 10, 0, tzinfo=UTC)))
     us.make("AAPL")
@@ -103,7 +130,7 @@ def test_a_normal_weekday_load_keeps_every_page_up_and_never_moves_the_limit():
     before = q("select clock_timestamp()")[0][0]
 
     # Today: a new close for every series, a new US price and dividend, and the bonus reaches its ex-date.
-    fresh = series.Data(end=D(2026, 10, 22))
+    fresh = feed(TODAY)
     fresh.yahoo_live = {}
     # the sources' levels count from the first day, so yesterday's values are the same in both
     tr = ran(series.series_run(prefix, fresh))
@@ -133,13 +160,13 @@ def test_a_normal_weekday_load_keeps_every_page_up_and_never_moves_the_limit():
 
 @pytest.mark.db
 def test_a_value_a_source_corrects_removes_every_page_at_once():
-    prefix, data = series.make_series(), series.Data()
+    prefix, data = make_series(), feed(TODAY)
     ran(series.series_run(prefix, data))
     prepare("@earnings")
     ran(series.series_run(prefix, data))
     assert pages()["@earnings"][0]                                                  # nothing new: kept
     prepare("@earnings")
-    data.fred["DGS10"][D(2026, 10, 21)] = "4.02"
+    data.fred["DGS10"][D(2026, 10, 21)] = "3.98"
     tr = ran(series.series_run(prefix, data))
     assert "1 of" in series.check(tr, "revisions")["detail"]
     assert pages() == {}
