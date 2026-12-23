@@ -48,6 +48,15 @@ export async function pendingScopes(db, buildId) {
   return rows;
 }
 
+// A missing queue fixture must never look like a successful empty drain.
+export async function confirmQueue(db) {
+  const { rows: [state] } = await db.query(`
+    select (select count(*) from calls_delivery.revision where scope in ('@shared', '@earnings')) = 2
+           and (select count(*) from calls_delivery.render_slot) = 1 as initialized
+  `);
+  if (!state.initialized) throw Error("Calls queue is not initialized");
+}
+
 export async function publish(db, buildId, task, token, result) {
   await db.query("begin");
   try {

@@ -43,8 +43,11 @@ async function readResponse(request: Request, requestId: string): Promise<Respon
   console.info(JSON.stringify({ ...context, event: "arrival" }));
   try {
     if (!build || !connectionString) throw new Error("not configured");
+    const previewCa = process.env.CALLS_PREVIEW_READER_DB_CA;
+    if (previewCa && new URL(connectionString).search) throw new Error("invalid reader TLS configuration");
     const db = new Client({
       connectionString,
+      ...(previewCa && { ssl: { ca: previewCa, rejectUnauthorized: true } }),
       application_name: "calls-artifact-reader",
       connectionTimeoutMillis: 4_000,
       statement_timeout: 4_000,
