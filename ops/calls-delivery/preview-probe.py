@@ -17,6 +17,7 @@ WITHHELD = b"Prepared page temporarily unavailable"
 MAX_BODY = 16 * 1024**2
 PATH = re.compile(r"/companies/[a-z0-9-]+/calls(?:/[a-z0-9-]{1,40})?|/earnings")
 SEGMENT_URL = re.compile(r"(.*)\.segments(/.*)\.segment\.rsc")
+GRACE = {"clockExpired": "clock", "superseded": "data"}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
@@ -105,7 +106,7 @@ def score(args):
     records = [json.loads(line) for line in args.capture.read_text().splitlines()]
     visitor_logs, audit_result = audit_attempts(args, records)
     scenarios = {"daily-dispatch": 5, "missed-dispatch": 40, "skipped-sweep": 40, "expiry": 40,
-                 "interrupted-worker": 40}
+                 "data-update": 40, "interrupted-worker": 40}
     limit = scenarios[timeline["scenario"]]
     dispatch, runner, restore = (when(timeline[field]) for field in ("dispatch", "runnerStart", "restore"))
     require(invalidation <= dispatch <= runner <= restore, "invalid dispatch or startup timeline")
@@ -129,9 +130,10 @@ def score(args):
         require(any(r.get("status") == 200 and when(r["received"]) < invalidation for r in samples),
                 f"missing pre-invalidation baseline for {label}")
         withdrawals = []
-        # A clock deadline alone keeps the last page for up to 2 hours (lib/calls-delivery/grace.mjs), and this
-        # scenario's 40-minute limit falls inside that. Any other invalidation withdraws it at once.
-        clock_only = timeline["scenario"] == "expiry"
+        # A clock deadline, or new data that corrects and removes nothing, keeps the last page for up to 2 hours
+        # (lib/calls-delivery/grace.mjs, migration 0059), and these scenarios' 40-minute limit falls inside that. The
+        # reader logs which it was. Any other invalidation withdraws it at once.
+        keeps = {"expiry": "clockExpired", "data-update": "superseded"}.get(timeline["scenario"])
         previous = [r for r in samples if r.get("status") == 200 and when(r["received"]) < invalidation][-1]
         kept = 0
         for sample in samples:
@@ -149,7 +151,7 @@ def score(args):
             require(len(outcomes) == 1, f"missing or ambiguous primary read outcome for {label}")
             result = outcomes[0]
             if sample.get("status") == 503:
-                require(not (clock_only and recovery_attempt), f"page withdrawn inside the clock grace for {label}")
+                require(not (keeps and recovery_attempt), f"page withdrawn inside the {GRACE.get(keeps)} grace for {label}")
                 directives = (sample.get("cacheControl") or "").split(",")
                 require(sample["withheldOnly"] is True and "no-store" in {d.strip().lower() for d in directives},
                         f"unsafe 503 for {label}")
@@ -168,9 +170,9 @@ def score(args):
                     f"200 did not match the primary read for {label}")
             if not recovery_attempt:
                 continue
-            if clock_only and started < published and all(
+            if keeps and started < published and all(
                     sample[key] == previous[key] for key in ("digest", "renderId", "revision")):
-                require(result.get("clockExpired") is True, f"the kept page was not logged as clock-expired for {label}")
+                require(result.get(keeps) is True, f"the kept page was not logged as {keeps} for {label}")
                 kept += 1
                 continue
             require(all(sample[key] == expected[key] for key in ("digest", "renderId", "revision")) and
@@ -179,8 +181,8 @@ def score(args):
             started_before_manifest_completion += started < published
             first.setdefault(label, received)
         require(label in first, f"no digest-matched 200 for {label}")
-        if clock_only:
-            require(kept, f"no kept page observed after the deadline for {label}")
+        if keeps:
+            require(kept, f"no kept page observed after the invalidation for {label}")
         else:
             require(any(started < first[label] for started in withdrawals),
                     f"missing withdrawal observation for {label}")

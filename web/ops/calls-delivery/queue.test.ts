@@ -1,5 +1,6 @@
 // The 2-hour clock grace (#620; Anand, 23 Dec 2026) as the worker writes it. ops/calls-delivery/verify.mjs runs the same
 // statements against a real database, and supabase/tests/run_tests_0058.sh checks what the reader's login then sees.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CLOCK_GRACE_MS } from "../../lib/calls-delivery/grace.mjs";
 import { pendingScopes, publish } from "./queue.mjs";
@@ -35,6 +36,19 @@ describe("the clock grace", () => {
     await pendingScopes(db, "build");
     expect(db.seen[0].sql).toContain("m.valid_until - $2::double precision * interval '1 millisecond' <= statement_timestamp()");
     expect(db.seen[0].values).toEqual(["build", CLOCK_GRACE_MS]);
+  });
+
+  it("is the same length as the limit the database puts on ordinary new data (0059)", () => {
+    const sql = readFileSync(new URL("../../../supabase/migrations/20261223005900_calls_data_grace.sql", import.meta.url), "utf8");
+    const limits = [...sql.matchAll(/changed_at \+ interval '(\d+) hours'/g)].map((m) => Number(m[1]) * 3_600_000);
+    expect(limits).toEqual([CLOCK_GRACE_MS, CLOCK_GRACE_MS, CLOCK_GRACE_MS]);
+  });
+
+  it("puts pages no visitor can see first, then the ones closest to their limit", async () => {
+    const db = database(() => ({ rows: [] }));
+    await pendingScopes(db, "build");
+    expect(db.seen[0].sql).toContain("left join calls_delivery.page_state m on m.build_id = $1 and m.scope = r.scope");
+    expect(db.seen[0].sql).toContain("order by greatest(coalesce(m.serve_until, '-infinity'), statement_timestamp()), r.changed_at, r.scope");
   });
 
   it("never installs a page whose data moved while it was being prepared", async () => {

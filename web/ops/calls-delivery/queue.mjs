@@ -34,19 +34,21 @@ export async function finishAttempt(db, token) {
   await db.query("update calls_delivery.render_slot set expires_at = '-infinity' where token = $1", [token]);
 }
 
+// Most urgent first (#620; Anand, 23 Dec 2026): pages no visitor can see, then the ones closest to their limit. A load that
+// keeps writing keeps every page due, so the order decides which are replaced in time.
 export async function pendingScopes(db, buildId) {
   const { rows } = await db.query(`
     select r.scope, r.revision, shared.revision as shared_revision, list.revision as list_revision
     from calls_delivery.revision r
     cross join calls_delivery.revision shared
     cross join calls_delivery.revision list
-    left join calls_delivery.manifest m on m.build_id = $1 and m.scope = r.scope
+    left join calls_delivery.page_state m on m.build_id = $1 and m.scope = r.scope
     where r.scope <> '@shared' and shared.scope = '@shared' and list.scope = '@earnings'
       and (m.revision is distinct from r.revision or m.shared_revision is distinct from shared.revision
            -- Due from the clock deadline itself; the reader keeps the old page for the grace that follows it.
            or m.valid_until - $2::double precision * interval '1 millisecond' <= statement_timestamp()
            or (m.discovery_revision is not null and m.discovery_revision <> list.revision))
-    order by r.changed_at, r.scope
+    order by greatest(coalesce(m.serve_until, '-infinity'), statement_timestamp()), r.changed_at, r.scope
   `, [buildId, CLOCK_GRACE_MS]);
   return rows;
 }

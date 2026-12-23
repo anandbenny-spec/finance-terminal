@@ -172,9 +172,10 @@ function check(label) {
   console.log(`PASS ${label}`);
 }
 
+// Prepared for the data as it stands. A page kept while its replacement is prepared (0059) is current but superseded.
 async function ready(scope) {
   return until(async () => (await db.query(`
-    select render_token from calls_delivery.current_manifest where build_id = $1 and scope = $2
+    select render_token from calls_delivery.current_manifest where build_id = $1 and scope = $2 and not superseded
   `, [build, scope])).rows[0]?.render_token);
 }
 
@@ -191,6 +192,16 @@ async function firstWithdrawn(phase) {
   ];
   if (evidenceSegment) variants.push([quarter, { ...rsc, "Next-Router-Segment-Prefetch": evidenceSegment }]);
   await Promise.all(variants.map(([path, headers]) => request(phase, path, { headers, status: 503, noEvidence: true })));
+}
+
+// Ordinary new data keeps the last page, byte for byte, with no Data API read, logged as superseded.
+async function firstKept(phase, before) {
+  const reads = dataReads;
+  const after = (await request(phase, before.path, { headers: before.headers })).record;
+  assert.equal(after.sha256, before.sha256);
+  assert.equal(after.renderId, before.renderId);
+  assert.equal(dataReads, reads);
+  await until(() => evidence.events.some((e) => e.requestId === after.id && e.superseded === true && e.clockExpired === false));
 }
 
 async function withAnonymous(sql) {
@@ -318,26 +329,30 @@ try {
   check("A committed unrelated job write preserved every revision, the render ID and the response digest");
 
   await stop(worker);
+  let kept = [];
+  for (const [path, headers] of [[fixture, {}], [quarter, {}], [quarter, rsc], [list, {}]]) kept.push((await request("before new data", path, { headers })).record);
   await db.query("update core.event set status = 'stored' where slug = 'q2-fy27' and event_type = 'earnings_call'");
   const shifted = await withAnonymous(onlyCalls);
   assert.equal(shifted.find((row) => row.is_default).call_slug, "q2-fy27");
-  await firstWithdrawn("default shift");
+  for (const before of kept) await firstKept("default shift", before);
   assert.equal((await request("scoped default shift control", control)).record.sha256, untouched.sha256);
   worker = startWorker("worker-b");
   await allReady();
   await request("default shift rebuilt", fixture, { expect: /Q2 FY27 call: what was said/ });
-  check("Changing is_default without adding a call rebuilt the affected default, quarters and list while the control stayed ready");
+  check("Changing is_default without adding a call rebuilt the affected default, quarters and list while the control stayed ready, with the last pages up until then");
 
   await stop(worker);
+  kept = [];
+  for (const [path, headers] of [[fixture, {}], [quarter, rsc], [list, {}]]) kept.push((await request("before publication", path, { headers })).record);
   await db.query("update core.event set is_published = true where slug = 'q3-fy27' and event_type = 'earnings_call'");
-  await firstWithdrawn("publication");
+  for (const before of kept) await firstKept("publication", before);
   assert.equal((await request("scoped publication control", control)).record.sha256, untouched.sha256);
   worker = startWorker("worker-c");
   await allReady();
   await request("publication rebuilt default", fixture, { expect: /Q3 FY27 call: what was said/ });
   await request("publication rebuilt quarter", fixture + "/q3-fy27", { expect: /Q3 FY27 call: what was said/ });
   await request("publication rebuilt list", list, { expect: /Q3 FY27/ });
-  check("Publishing a stored quarter queued and automatically replaced that company and the earnings list");
+  check("Publishing a stored quarter queued and automatically replaced that company and the earnings list, with the last pages up until then");
 
   for (const [label, change] of [["event-only suppression", eventSource], ["document-only suppression", documentSource], ["field gate closure", fieldGate]]) {
     await stop(worker);
@@ -444,10 +459,10 @@ try {
   await until(async () => (await withAnonymous("select status from api.task_freshness where label='Fixture clock'"))[0]?.status === "stale");
   // Only the clock expired: the last page stays up (Anand, 23 Dec 2026), logged as clock-expired, with no Data API read.
   const readsInGrace = dataReads;
-  const kept = (await request("clock deadline keeps the last page", quarter, { expect: /fixture evidence quote/ })).record;
+  const pastDeadline = (await request("clock deadline keeps the last page", quarter, { expect: /fixture evidence quote/ })).record;
   await request("clock deadline keeps navigation", quarter, { headers: rsc, expectRsc: true });
   assert.equal(dataReads, readsInGrace);
-  await until(() => evidence.events.some((e) => e.requestId === kept.id && e.clockExpired === true));
+  await until(() => evidence.events.some((e) => e.requestId === pastDeadline.id && e.clockExpired === true));
   // The grace covers the clock alone. A gate closed inside it withdraws everything at once.
   await fieldGate(true);
   await firstWithdrawn("gate closed inside the clock grace");
@@ -477,6 +492,35 @@ try {
   const fresh = (await request("replaced inside the grace", quarter, { expect: /fixture evidence quote/ })).record;
   assert.notEqual(fresh.renderId, old.renderId);
   check("A page past its grace is withdrawn, and a drain replaces a page inside its grace with no withdrawal between");
+
+  // A daily load's first write starts the 2 hours, its later ones can't move them, and a correction inside them wins.
+  const freshness = () => db.query("update core.task_freshness set last_checked_at = clock_timestamp() where label = 'Fixture clock'");
+  const limit = async () => (await db.query("select valid_until, superseded from calls_delivery.current_manifest where build_id = $1 and scope = 'calls-fixture'", [build])).rows[0];
+  const earlier = (interval) => db.query("update calls_delivery.change set changed_at = changed_at - $1::interval", [interval]);
+  await freshness();
+  const first = await limit();
+  assert.equal(first.superseded, true);
+  await firstKept("a daily load", fresh);
+  for (let i = 0; i < 3; i++) await freshness();
+  assert.equal((await limit()).valid_until.getTime(), first.valid_until.getTime());
+  await earlier("1 hour 59 minutes");
+  await firstKept("a daily load, 1 hour 59 minutes on", fresh);
+  await earlier("1 minute");
+  await freshness();
+  await firstWithdrawn("a daily load, 2 hours on");
+  worker = startWorker("data grace");
+  await allReady();
+  await stop(worker);
+  await freshness();
+  await request("a daily load again", quarter, { expect: /fixture evidence quote/ });
+  await db.query("update equity.stated_figure set metric_text = 'Corrected inside the grace' where metric_label = $1", [figure]);
+  await request("a correction inside the grace", quarter, { status: 503, noEvidence: true });
+  await request("a correction inside the grace leaves others up", control);
+  await fieldGate(true);
+  await firstWithdrawn("a gate closed inside the data grace");
+  await request("a gate closed inside the data grace, control", control, { status: 503 });
+  await fieldGate(false);
+  check("A daily load keeps the last pages for 2 hours from its first write and no longer, and a correction or a gate inside them removes pages at once");
 
   const outbound = evidence.events.filter((e) => e.phase === "calls-api-outbound" && e.process !== "build");
   const workIds = new Set(evidence.events.filter((e) => ["plan-start", "render-start"].includes(e.event)).map((e) => e.requestId));

@@ -21,6 +21,7 @@ interface Artifact {
   render_token: string;
   completed_at: Date;
   valid_until: Date;
+  superseded: boolean;
   read_at: Date;
   path_exists: boolean;
   digest: string | null;
@@ -74,7 +75,7 @@ async function readResponse(request: Request, requestId: string): Promise<Respon
       const { rows } = await db.query<Artifact>(`
         select exists (select 1 from calls_delivery.revision where scope = $2) as known,
                m.company_exists, m.revision, m.shared_revision, m.render_token, m.completed_at,
-               m.valid_until, statement_timestamp() as read_at,
+               m.valid_until, m.superseded, statement_timestamp() as read_at,
                exists (
                  select 1 from calls_delivery.current_response
                  where build_id = $1 and scope = $2 and path = $3 and variant = 'html'
@@ -108,8 +109,10 @@ async function readResponse(request: Request, requestId: string): Promise<Respon
     }
     const revision = `${result.revision}.${result.shared_revision}`;
     const renderId = `${build}/${result.render_token}`;
-    const clockExpired = result.read_at.getTime() >= result.valid_until.getTime() - CLOCK_GRACE_MS;
-    console.info(JSON.stringify({ ...context, revision, renderId, digest: result.digest, clockExpired }));
+    // Why an older page is still up: newer data has arrived, or only the clock has passed its deadline.
+    const superseded = result.superseded;
+    const clockExpired = !superseded && result.read_at.getTime() >= result.valid_until.getTime() - CLOCK_GRACE_MS;
+    console.info(JSON.stringify({ ...context, revision, renderId, digest: result.digest, clockExpired, superseded }));
     return new Response(request.method === "HEAD" ? null : new Uint8Array(body), {
       headers: {
         ...headers,

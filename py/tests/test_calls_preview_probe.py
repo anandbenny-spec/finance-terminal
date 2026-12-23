@@ -194,9 +194,10 @@ class PreviewProbeTest(unittest.TestCase):
                 self.assertIn("mismatched visitor log" if field == "requestId" else "primary read", score.stderr)
                 sample[field] = original
 
-    def expiry(self):
-        """The same samples, with the clock as the only cause: the old page is kept until its replacement is ready."""
-        self.timeline["scenario"] = "expiry"
+    def expiry(self, scenario="expiry", logged="clockExpired"):
+        """The same samples, with the clock (or ordinary new data) as the only cause: the old page is kept until its
+        replacement is ready."""
+        self.timeline["scenario"] = scenario
         for index in range(1, len(self.samples), 3):
             sample, before = self.samples[index], self.samples[index - 1]
             kept = {key: before[key] for key in ("digest", "revision", "renderId")}
@@ -208,12 +209,27 @@ class PreviewProbeTest(unittest.TestCase):
             outcome = self.runtime[2 * index + 1]["data"]
             message = json.loads(outcome["message"])
             del message["status"], message["reason"]
-            outcome["message"] = json.dumps(dict(message, **kept, clockExpired=True))
+            outcome["message"] = json.dumps(dict(message, **kept, **{logged: True}))
 
     def test_expiry_accepts_the_kept_page_until_its_replacement(self):
         self.expiry()
         score = self.score()
         self.assertEqual(score.returncode, 0, score.stderr)
+
+    def test_a_data_update_accepts_the_kept_page_only_when_logged_as_superseded(self):
+        self.expiry("data-update", "superseded")
+        score = self.score()
+        self.assertEqual(score.returncode, 0, score.stderr)
+        self.timeline["scenario"] = "expiry"
+        score = self.score()
+        self.assertNotEqual(score.returncode, 0)
+        self.assertIn("not logged as clockExpired", score.stderr)
+
+    def test_a_data_update_rejects_a_withdrawal_inside_the_grace(self):
+        self.timeline["scenario"] = "data-update"
+        score = self.score()
+        self.assertNotEqual(score.returncode, 0)
+        self.assertIn("withdrawn inside the data grace", score.stderr)
 
     def test_a_kept_page_counts_only_for_expiry(self):
         self.expiry()

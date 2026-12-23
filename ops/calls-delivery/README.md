@@ -15,7 +15,7 @@ The visitor-facing Next server serves prepared Calls and earnings responses from
 
 Run `node ops/calls-delivery/worker.mjs` from `web/` under a service supervisor. The worker polls for outstanding revisions and backs off failed attempts. Its renderer binds a private loopback address and accepts only requests carrying the worker's one-process secret. The `CALLS_PRIVATE_RENDERER` flag is internal to that process. A public server starts without it.
 
-The migration creates separate company and earnings revisions. One company revision covers its default and all published quarter paths, including evidence from its earlier calls. The discovery window displayed by an empty company page depends on the earnings revision. Header changes follow their company, except changes shared across headers, such as index membership. Gate and source visibility changes use a shared revision because their dependencies can include indirect citations, prior calls, shared guidance rates, index results and the shell. An artifact with an obsolete revision is invisible to the reader immediately after commit. While a revision is pending the reader returns 503 with no-store. A valid-shaped quarter absent from a complete current manifest redirects temporarily to the prepared company default.
+The migration creates separate company and earnings revisions. One company revision covers its default and all published quarter paths, including evidence from its earlier calls. The discovery window displayed by an empty company page depends on the earnings revision. Header changes follow their company, except changes shared across headers, such as index membership. Gate and source visibility changes use a shared revision because their dependencies can include indirect citations, prior calls, shared guidance rates, index results and the shell. A withdrawal makes older artifacts invisible to the reader immediately after commit, and ordinary new data does so after 2 hours (below). While no artifact may be served the reader returns 503 with no-store. A valid-shaped quarter absent from a complete current manifest redirects temporarily to the prepared company default.
 
 The worker samples the next clock deadline before reading the anonymous views. Task staleness, results waiting periods and day rollover can change the response without a database write. The worker stores that deadline plus the 2-hour grace below, and rejects an attempt that crosses its deadline and prepares a replacement.
 
@@ -35,13 +35,28 @@ While automatic promotion is on, a merge replaces a promoted prepared build with
 
 | What happened | What a visitor gets |
 |---|---|
-| Data the page depends on changed, a source was suppressed, or a gate changed | 503 at once, until the replacement is ready |
-| Only the clock passed the page's deadline | The last page, for at most 2 hours, while its replacement is prepared (Anand, 23 Dec 2026). The reader logs `clockExpired: true` |
+| A gate or a source changed, something published was withdrawn, or a value was corrected | 503 at once, until the replacement is ready |
+| New data arrived that corrects and removes nothing | The last page, for at most 2 hours from the first change it lacks, while its replacement is prepared (Anand, 23 Dec 2026). The reader logs `superseded: true` |
+| Only the clock passed the page's deadline | The last page, for at most 2 hours, in the same way. The reader logs `clockExpired: true` |
 | The 2 hours ran out | 503 until the replacement is ready |
 
-The reader's login sees only the current views, never an expired manifest, so the worker writes the grace: `valid_until` is the deadline plus 2 hours, and a page is due for its rebuild from the deadline itself. The view compares revisions on every request, so the grace never covers a change. No migration was needed.
+**The clock's 2 hours** are the worker's: it stores the deadline plus 2 hours in `valid_until`, and a page is due for its rebuild from the deadline itself.
 
-**Known limit, to settle before release.** 0058 counts any change to `core.task_freshness`, `core.observation` or `core.series` as a change to every page, and the job runner writes `core.task_freshness` after each task that wasn't skipped, even when nothing else changed. So each `daily` and `weekly` load withdraws every Calls page, and the grace doesn't apply. Narrowing that needs a new migration.
+**New data's 2 hours** are the database's (migration 0059). Every change still moves a revision, so every change queues a rebuild, and the worker still installs a page only if nothing at all moved while it was prepared. `calls_delivery.change` records when each revision began. A page prepared at revision N stops being served 2 hours after N + 1 began, so later changes can't move the limit. `revision.withdrawn` is the newest revision that was a withdrawal, and a page older than it is never served. `calls_delivery.page_state` puts the two together, and the worker rebuilds withdrawn pages first, then the ones closest to their limit.
+
+`calls_delivery.removes()` decides which kind a change is, row by row (Anand chose this over a list of tables, 23 Dec 2026):
+
+| Keeps the page for up to 2 hours | Removes it at once |
+|---|---|
+| A new row: a price, an observation, a corporate action, a filing, a call, a meeting | A changed or deleted value |
+| An empty field filled in, and fields no page shows (which run or parser wrote the row) | A field that says why something is held back or replaced |
+| A step forward: scheduled to held, announced to effective, pending to scored, pending to parsed, a website-only call given its transcript, unpublished to published | Unpublished, withdrawn, cancelled, superseded or rejected, and a new version of a published document |
+| Task freshness, a failed run included | A price factor that is held |
+| A move around a rate decision or cycle, which Calls doesn't show | A gate or a source, whatever changed |
+
+Anything the function doesn't name removes the page at once, a table hooked up by a later migration included.
+
+A normal weekday load writes only the first kind, so its pages stay up. A weekly one does too, except for the companies whose stored data it corrects or replaces. Two consequences to know: for up to 2 hours a page can say its data is current after a task has failed, and a load that outlasts the 2 hours before the worker catches up still ends in 503.
 
 ## Targets and connections
 
@@ -133,7 +148,10 @@ For each scenario below, record the database commit timestamp and acknowledgment
 | `missed-dispatch` | Commit from another approved dev writer with no callback. Wait for the scheduled sweep. | 40 minutes |
 | `skipped-sweep` | Withhold the immediate callback and deliberately skip one scheduled sweep. Wait for its successor. | 40 minutes |
 | `expiry` | Let a fixture page reach its clock deadline without a write. The invalidation is the deadline, which is 2 hours before the stored `valid_until`. The old page must stay up until its replacement. | 40 minutes |
+| `data-update` | Commit new data that corrects and removes nothing, such as a day's prices. The old page must stay up, logged as superseded, until its replacement. | 40 minutes |
 | `interrupted-worker` | Interrupt the active worker inside a render. Observe withdrawal, lease expiry and recovery on the next eligible invocation. | 40 minutes |
+
+The other scenarios measure a withdrawal, so their write must be one that removes pages at once (above). `data-update` is the opposite: its write must only add data.
 
 Exercise event withdrawal, document withdrawal and field closure in separate fixture changes. Snapshot the published responses independently from the primary and verify the expected quarter selection, evidence visibility and earnings row. Use a private timeline JSON with `scenario`, `default`, `quarter`, `segments` (the extra quarter segment paths), `invalidation`, `dispatch`, `runnerStart`, `restore`, and `manifest`. For each scored variant supply `path`, `variant`, `digest`, `revision`, `renderId` and `completedAt` from the primary manifest and response. Bind each completion to its publish log using the build, render token and revisions. Run the scorer separately for every invalidation.
 
@@ -146,7 +164,7 @@ python3 ops/calls-delivery/preview-probe.py score "$CAPTURE_JSONL" "$TIMELINE_JS
   --requests "$EVIDENCE_DIR"/requests-*.jsonl --runtime "$EVIDENCE_DIR"/runtime-*.jsonl
 ```
 
-The scorer measures receipt of the slowest correct default, quarter or `/earnings` response across HTML, Flight and segments, including dispatch, runner queue, startup, restore and render time. The reader's per-request lookup of the current manifest on the primary determines the expected outcome. A request sent before publication can return 200 if the read saw the committed current manifest and the response body digest, revision and render ID match. In the `expiry` scenario the previous page, logged as clock-expired, counts as correct until its replacement is published, and a 503 fails the run. Otherwise a read that finds no current manifest must return the generic withdrawal body with status 503 and `Cache-Control: no-store`. Manifest `completedAt` records completion inside the publisher's transaction. The correlated reader log establishes what the request saw after PostgreSQL visibility rules applied.
+The scorer measures receipt of the slowest correct default, quarter or `/earnings` response across HTML, Flight and segments, including dispatch, runner queue, startup, restore and render time. The reader's per-request lookup of the current manifest on the primary determines the expected outcome. A request sent before publication can return 200 if the read saw the committed current manifest and the response body digest, revision and render ID match. In the `expiry` and `data-update` scenarios the previous page, logged as clock-expired or superseded, counts as correct until its replacement is published, and a 503 fails the run. Otherwise a read that finds no current manifest must return the generic withdrawal body with status 503 and `Cache-Control: no-store`. Manifest `completedAt` records completion inside the publisher's transaction. The correlated reader log establishes what the request saw after PostgreSQL visibility rules applied.
 
 Run the log audit by itself when a scenario lacks a recovered manifest.
 
