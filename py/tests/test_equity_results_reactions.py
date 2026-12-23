@@ -89,6 +89,31 @@ def test_a_rerun_writes_nothing_and_filings_before_the_window_start_or_of_other_
 
 
 @pytest.mark.db
+def test_the_rate_task_that_runs_before_it_each_week_leaves_its_rows_alone():
+    """Both tasks write `d1` and `d5`. The rate task used to delete every results row as one it didn't want, and this task
+    then wrote them all again: on dev, all 1,507 on 22 Nov 2026 (#620)."""
+    w = setup()
+    release(w, "aaa", "res-one", "2025-01-15 19:00 Asia/Kolkata")
+    meeting = w.meeting(w.rbi, "mpc-feb", "2025-02-05 10:00 Asia/Kolkata")
+    assert go(task_for(w)) == 0 and last_run()[1] == 4
+    results = {k: v for k, v in w.rows().items() if k[1] == "res-one"}
+    ids = "select ctid::text, xmin::text from core.event_reaction where event_id in (select id from core.event where slug = %s) order by 1"
+    stored = q(ids, f"{w.p}-res-one")
+
+    assert go(w.task()) == 0
+    status, written, checks = last_run()
+    assert status == "success" and written == 4 and "0 deleted" in check(checks, "reactions")["detail"]
+    assert {k: v for k, v in w.rows().items() if k[1] == "res-one"} == results
+    assert go(task_for(w)) == 0 and last_run()[1] == 0
+    assert q(ids, f"{w.p}-res-one") == stored                       # the same rows, not rewritten ones
+
+    q("update core.event set status = 'cancelled' where id = %s", meeting)      # its own stale rows still go
+    assert go(w.task()) == 0
+    assert "4 deleted" in check(last_run()[2], "reactions")["detail"]
+    assert q(ids, f"{w.p}-res-one") == stored
+
+
+@pytest.mark.db
 def test_a_dividend_in_the_window_leaves_that_window_out_and_counts_it():
     w = setup()
     eid = q("select id from core.entity where slug = %s", f"{w.p}-aaa")[0][0]
