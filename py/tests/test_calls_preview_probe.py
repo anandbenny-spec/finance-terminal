@@ -5,16 +5,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-
 
 PROBE = Path(__file__).resolve().parents[2] / "ops/calls-delivery/preview-probe.py"
 DEFAULT = "/companies/calls-fixture/calls"
 QUARTER = f"{DEFAULT}/q1-fy27"
 DEPLOYMENT = "dpl_fixture"
 PUBLISHED = 30
-ORIGIN = datetime(2026, 12, 6, tzinfo=timezone.utc)
+ORIGIN = datetime(2026, 12, 6, tzinfo=UTC)
 
 
 def at(seconds):
@@ -91,7 +90,7 @@ class PreviewProbeTest(unittest.TestCase):
             self.write("control", json.dumps(self.positive)), "--deployment", DEPLOYMENT,
             "--cover-through", at(400), "--requests", self.lines("access", self.access, export=True),
             "--runtime", self.lines("runtime", self.runtime, export=True),
-        ], capture_output=True, text=True)
+        ], capture_output=True, text=True, check=False)
 
     def baseline_setup(self):
         self.samples = self.samples[::3]
@@ -115,7 +114,7 @@ class PreviewProbeTest(unittest.TestCase):
             self.write("control", json.dumps(self.positive)), "--deployment", DEPLOYMENT,
             "--cover-through", at(400), "--requests", self.lines("access", self.access, export=True),
             "--runtime", self.lines("runtime", self.runtime, export=True),
-        ], capture_output=True, text=True)
+        ], capture_output=True, text=True, check=False)
 
     def test_baseline_matches_first_200_for_all_13_variants(self):
         self.baseline_setup()
@@ -194,6 +193,49 @@ class PreviewProbeTest(unittest.TestCase):
                 self.assertNotEqual(score.returncode, 0)
                 self.assertIn("mismatched visitor log" if field == "requestId" else "primary read", score.stderr)
                 sample[field] = original
+
+    def expiry(self):
+        """The same samples, with the clock as the only cause: the old page is kept until its replacement is ready."""
+        self.timeline["scenario"] = "expiry"
+        for index in range(1, len(self.samples), 3):
+            sample, before = self.samples[index], self.samples[index - 1]
+            kept = {key: before[key] for key in ("digest", "revision", "renderId")}
+            for field in ("withheldOnly", "cacheControl"):
+                sample.pop(field)
+            sample.update(kept, status=200, sha256=kept["digest"], completedAt=before["completedAt"],
+                          contentType=before["contentType"])
+            self.access[index]["data"]["httpStatus"] = 200
+            outcome = self.runtime[2 * index + 1]["data"]
+            message = json.loads(outcome["message"])
+            del message["status"], message["reason"]
+            outcome["message"] = json.dumps(dict(message, **kept, clockExpired=True))
+
+    def test_expiry_accepts_the_kept_page_until_its_replacement(self):
+        self.expiry()
+        score = self.score()
+        self.assertEqual(score.returncode, 0, score.stderr)
+
+    def test_a_kept_page_counts_only_for_expiry(self):
+        self.expiry()
+        self.timeline["scenario"] = "daily-dispatch"
+        score = self.score()
+        self.assertNotEqual(score.returncode, 0)
+        self.assertIn("incorrect or stale 200", score.stderr)
+
+    def test_expiry_rejects_a_withdrawal_inside_the_grace(self):
+        self.timeline["scenario"] = "expiry"
+        score = self.score()
+        self.assertNotEqual(score.returncode, 0)
+        self.assertIn("withdrawn inside the clock grace", score.stderr)
+
+    def test_expiry_rejects_the_old_page_after_its_replacement(self):
+        self.expiry()
+        stale = {key: self.samples[0][key] for key in ("digest", "revision", "renderId")}
+        self.attempt(DEFAULT, "html", 40, 41, 200, stale, 40.5)
+        self.samples[-1]["completedAt"] = at(1)
+        score = self.score()
+        self.assertNotEqual(score.returncode, 0)
+        self.assertIn("incorrect or stale 200", score.stderr)
 
     def test_late_recovery_still_fails(self):
         self.samples[-1]["received"] = at(311)

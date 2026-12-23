@@ -56,6 +56,10 @@ falling back to production's. The live site does not depend on them. Rotate as t
 | Name | What it does | If it's wrong |
 |---|---|---|
 | `PRODUCTION_SCHEDULES` | must be `on` for any **scheduled** run to do anything (`daily`, `weekly`, `watch`, `keep-alive`, `keepalive-db`). Manual runs ignore it | unset or anything else: every scheduled run is skipped without an error. The dead-man check then goes Down in about a day. First thing to check when the monitors email and nothing looks broken |
+| `CALLS_PRODUCTION_WORKER` | must be `on` for a **production** `calls-worker` run to do anything (#620). Not set yet: prepared Calls pages aren't live | unset or anything else: the run is skipped. Once prepared pages are live, they then stop being rebuilt and answer 503 within hours |
+
+`calls-worker` (#620) reads its other settings from two GitHub environments, `calls-preview` and `calls-production`, and the Cloudflare
+timer that starts it holds one GitHub token. `ops/calls-delivery/README.md` lists them. None is needed until production staging.
 
 **Presence check, 4 Nov 2026 (#199).** `gh secret list` showed 17 secrets, `gh variable list` showed `PRODUCTION_SCHEDULES`: every
 name in sections 2.1 to 2.3 is set and nothing else is. The latest scheduled runs of `daily`, `keepalive-db`, `weekly` and `keep-alive`

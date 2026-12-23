@@ -1,3 +1,5 @@
+import { CLOCK_GRACE_MS } from "../../lib/calls-delivery/grace.mjs";
+
 const lockKey = "62062001";
 
 export async function claimWorker(db) {
@@ -41,10 +43,11 @@ export async function pendingScopes(db, buildId) {
     left join calls_delivery.manifest m on m.build_id = $1 and m.scope = r.scope
     where r.scope <> '@shared' and shared.scope = '@shared' and list.scope = '@earnings'
       and (m.revision is distinct from r.revision or m.shared_revision is distinct from shared.revision
-           or m.valid_until <= statement_timestamp()
+           -- Due from the clock deadline itself; the reader keeps the old page for the grace that follows it.
+           or m.valid_until - $2::double precision * interval '1 millisecond' <= statement_timestamp()
            or (m.discovery_revision is not null and m.discovery_revision <> list.revision))
     order by r.changed_at, r.scope
-  `, [buildId]);
+  `, [buildId, CLOCK_GRACE_MS]);
   return rows;
 }
 
@@ -81,8 +84,8 @@ export async function publish(db, buildId, task, token, result) {
     await db.query(`
       insert into calls_delivery.manifest
         (build_id, scope, revision, shared_revision, discovery_revision, company_exists, render_token, valid_until)
-      values ($1, $2, $3, $4, $5, $6, $7, $8)
-    `, [buildId, task.scope, task.revision, task.shared_revision, result.discovery ? task.list_revision : null, result.exists, token, result.validUntil]);
+      values ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz + $9::double precision * interval '1 millisecond')
+    `, [buildId, task.scope, task.revision, task.shared_revision, result.discovery ? task.list_revision : null, result.exists, token, result.validUntil, CLOCK_GRACE_MS]);
     await db.query(`
       insert into calls_delivery.response (build_id, scope, path, variant, selected_call, digest, body)
       select $1, $2, input.path, input.variant, input.selected_call, input.digest, input.body

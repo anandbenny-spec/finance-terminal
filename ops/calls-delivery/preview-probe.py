@@ -129,6 +129,11 @@ def score(args):
         require(any(r.get("status") == 200 and when(r["received"]) < invalidation for r in samples),
                 f"missing pre-invalidation baseline for {label}")
         withdrawals = []
+        # A clock deadline alone keeps the last page for up to 2 hours (lib/calls-delivery/grace.mjs), and this
+        # scenario's 40-minute limit falls inside that. Any other invalidation withdraws it at once.
+        clock_only = timeline["scenario"] == "expiry"
+        previous = [r for r in samples if r.get("status") == 200 and when(r["received"]) < invalidation][-1]
+        kept = 0
         for sample in samples:
             started, received = (when(sample[key]) for key in ("started", "received"))
             require(started <= received, f"response preceded request for {label}")
@@ -144,6 +149,7 @@ def score(args):
             require(len(outcomes) == 1, f"missing or ambiguous primary read outcome for {label}")
             result = outcomes[0]
             if sample.get("status") == 503:
+                require(not (clock_only and recovery_attempt), f"page withdrawn inside the clock grace for {label}")
                 directives = (sample.get("cacheControl") or "").split(",")
                 require(sample["withheldOnly"] is True and "no-store" in {d.strip().lower() for d in directives},
                         f"unsafe 503 for {label}")
@@ -162,14 +168,22 @@ def score(args):
                     f"200 did not match the primary read for {label}")
             if not recovery_attempt:
                 continue
+            if clock_only and started < published and all(
+                    sample[key] == previous[key] for key in ("digest", "renderId", "revision")):
+                require(result.get("clockExpired") is True, f"the kept page was not logged as clock-expired for {label}")
+                kept += 1
+                continue
             require(all(sample[key] == expected[key] for key in ("digest", "renderId", "revision")) and
                     abs((published - when(sample["completedAt"])).total_seconds()) < .001,
                     f"incorrect or stale 200 for {label}")
             started_before_manifest_completion += started < published
             first.setdefault(label, received)
         require(label in first, f"no digest-matched 200 for {label}")
-        require(any(started < first[label] for started in withdrawals),
-                f"missing withdrawal observation for {label}")
+        if clock_only:
+            require(kept, f"no kept page observed after the deadline for {label}")
+        else:
+            require(any(started < first[label] for started in withdrawals),
+                    f"missing withdrawal observation for {label}")
     elapsed = {label: (received - invalidation).total_seconds() for label, received in first.items()}
     slowest = max(elapsed, key=elapsed.get)
     print(json.dumps({"scenario": timeline["scenario"], "limitMinutes": limit, "slowest": slowest,

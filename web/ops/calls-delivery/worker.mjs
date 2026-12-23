@@ -3,6 +3,7 @@ import { Client } from "pg";
 import { readFile } from "node:fs/promises";
 import { Worker } from "node:worker_threads";
 import { setTimeout as delay } from "node:timers/promises";
+import { databaseConnection } from "../../lib/calls-delivery/connection.mjs";
 import { installReadTrace } from "../../lib/calls-delivery/trace.ts";
 import { anonymousApi, planScope, startRenderer } from "./render.mjs";
 import { claimWorker, confirmQueue, extendAttempt, finishAttempt, pendingScopes, publish, releaseWorker, startAttempt } from "./queue.mjs";
@@ -12,13 +13,16 @@ const drain = args.length === 1 && args[0] === "--drain";
 if (args.length && !drain) throw Error("usage: worker.mjs [--drain]");
 
 const build = process.env.CALLS_BUILD_ID;
-const connectionString = process.env.CALLS_WORKER_DATABASE_URL;
+const dsn = process.env.CALLS_WORKER_DATABASE_URL;
+const target = process.env.CALLS_TARGET;
 const renderMs = Number(process.env.CALLS_RENDER_TIMEOUT_MS ?? 45_000);
 const drainMs = Number(process.env.CALLS_DRAIN_TIMEOUT_MS ?? 180_000);
 const leaseMs = renderMs + 5_000;
 const maxAttempts = 3;
-if (!build || !connectionString || !Number.isSafeInteger(renderMs) || renderMs < 1_000 || renderMs > 120_000 ||
-    (drain && (!Number.isSafeInteger(drainMs) || drainMs < 1_000 || drainMs > 600_000))) {
+// A full rebuild took about 30 minutes in the December drills.
+const maxDrainMs = 50 * 60_000;
+if (!build || !dsn || !Number.isSafeInteger(renderMs) || renderMs < 1_000 || renderMs > 120_000 ||
+    (drain && (!Number.isSafeInteger(drainMs) || drainMs < 1_000 || drainMs > maxDrainMs))) {
   throw Error("set CALLS_BUILD_ID, CALLS_WORKER_DATABASE_URL and valid preparation deadlines");
 }
 
@@ -33,13 +37,19 @@ if ((await readFile(".next/BUILD_ID", "utf8")).trim() !== build) {
   throw Error("worker must use the same Next build as the visitor deployment");
 }
 const read = anonymousApi();
-const ssl = process.env.CALLS_PREVIEW_DEPLOYMENT_ID ? previewTls(connectionString) : undefined;
+if (target !== undefined && (!drain || !/^dpl_[a-zA-Z0-9]+$/.test(process.env.CALLS_DEPLOYMENT_ID ?? ""))) {
+  throw Error("a hosted target needs --drain and its deployment ID");
+}
+const connection = databaseConnection({
+  role: "worker", dsn, ca: process.env.CALLS_WORKER_DB_CA, apiUrl: process.env.NEXT_PUBLIC_SUPABASE_URL, expected: target,
+});
+if (connection.ssl && !target) throw Error("name the hosted target in CALLS_TARGET");
 
 // The watchdog retains an independent timer while Next is running or the DB is stalled.
 const watchdog = new Worker(new URL("./watchdog.mjs", import.meta.url));
 watchdog.on("error", () => process.kill(process.pid, "SIGKILL"));
 const db = new Client({
-  connectionString, ssl, application_name: "calls-artifact-worker", connectionTimeoutMillis: 4_000,
+  ...connection, application_name: "calls-artifact-worker", connectionTimeoutMillis: 4_000,
   statement_timeout: 10_000, ...(drain && { query_timeout: 11_000 }),
 });
 
@@ -67,7 +77,7 @@ try {
   await db.connect();
   if (drain) await db.query("set lock_timeout = '2s'");
   if (!drain) renderer = await startRenderer(build);
-  log("worker-start", { drain, deployment: process.env.CALLS_PREVIEW_DEPLOYMENT_ID });
+  log("worker-start", { drain, target, deployment: process.env.CALLS_DEPLOYMENT_ID });
   while (!stopping && performance.now() < deadline) {
     let didWork = false;
     if (await claimWorker(db)) {
@@ -189,23 +199,4 @@ async function guarded(token, operation) {
   } finally {
     arm();
   }
-}
-
-function previewTls(dsn) {
-  const project = "dnfulsczzpedutbmaxao";
-  const api = `https://${project}.supabase.co`;
-  const ca = process.env.CALLS_PREVIEW_DB_CA;
-  if (!URL.canParse(dsn)) throw Error("invalid preview worker connection URL");
-  const target = new URL(dsn);
-  const login = decodeURIComponent(target.username);
-  const direct = target.hostname === `db.${project}.supabase.co` && /^calls_[a-z0-9_]+$/.test(login);
-  const session = /^[a-z0-9-]+\.pooler\.supabase\.com$/.test(target.hostname) &&
-    new RegExp(`^calls_[a-z0-9_]+\\.${project}$`).test(login);
-  if (!drain || !/^dpl_[a-zA-Z0-9]+$/.test(process.env.CALLS_PREVIEW_DEPLOYMENT_ID) ||
-      process.env.NEXT_PUBLIC_SUPABASE_URL !== api || !ca?.includes("-----BEGIN CERTIFICATE-----") ||
-      !["postgres:", "postgresql:"].includes(target.protocol) || !(direct || session) ||
-      target.port !== "5432" || !target.password || target.search || target.hash) {
-    throw Error("invalid preview-only TLS worker configuration");
-  }
-  return { ca, rejectUnauthorized: true };
 }

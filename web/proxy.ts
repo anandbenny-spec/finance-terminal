@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { rendersWithheld } from "@/lib/calls-delivery/mode";
 import { servePrepared } from "@/lib/calls-delivery/read";
 
 export const config = {
@@ -13,7 +14,7 @@ export const config = {
 };
 
 export function proxy(request: NextRequest) {
-  // This flag is set only in the worker's authenticated, loopback renderer.
-  if (process.env.CALLS_PRIVATE_RENDERER === "1") return NextResponse.next();
+  // An ordinary build renders these pages itself; so does the worker's authenticated, loopback renderer.
+  if (!rendersWithheld()) return NextResponse.next();
   return servePrepared(request);
 }

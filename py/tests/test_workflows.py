@@ -388,6 +388,62 @@ def test_the_guard_check_catches_an_unguarded_job():
     assert not _truthy(evaluate(GUARD, ctx))
 
 
+# ---------------------------------------------------------------- the Calls page worker (issue #620)
+
+@pytest.mark.parametrize("target, variables, ref, starts", [
+    ("dev", {}, "refs/heads/main", True),
+    ("production", {}, "refs/heads/main", False),
+    ("production", {"CALLS_PRODUCTION_WORKER": "off"}, "refs/heads/main", False),
+    ("production", {"PRODUCTION_SCHEDULES": "on"}, "refs/heads/main", False),
+    ("production", {"CALLS_PRODUCTION_WORKER": "on"}, "refs/heads/other", False),
+    ("production", {"CALLS_PRODUCTION_WORKER": "on"}, "refs/heads/main", True),
+    ("", {"CALLS_PRODUCTION_WORKER": "on"}, "refs/heads/main", False),
+])
+def test_the_calls_worker_reaches_production_only_once_switched_on(target, variables, ref, starts):
+    job = load("calls-worker")["jobs"]["drain"]
+    ctx = {"inputs": {"target": target}, "vars": variables, "github": {"ref": ref}}
+    assert _truthy(evaluate(job["if"], ctx)) is starts
+    environment = evaluate(job["environment"][3:-2], ctx)
+    assert environment == ("calls-production" if target == "production" else "calls-preview")
+
+
+def test_the_calls_worker_starts_by_hand_only_and_defaults_to_dev():
+    workflow = load("calls-worker")
+    assert list(workflow["on"]) == ["workflow_dispatch"]
+    assert workflow["on"]["workflow_dispatch"]["inputs"]["target"]["default"] == "dev"
+    assert workflow["permissions"] == {"contents": "read"}
+
+
+def test_the_calls_worker_gives_the_database_login_to_the_last_drain_step_only():
+    job = load("calls-worker")["jobs"]["drain"]
+    steps = job["steps"]
+    holds = [i for i, step in enumerate(steps) if "CALLS_WORKER_DATABASE_URL" in str(step)]
+    restore = next(i for i, step in enumerate(steps) if "bundle.py restore" in step.get("run", ""))
+    assert len(holds) == 1 and holds[0] > restore
+    assert steps[holds[0]]["run"] == "node ops/calls-delivery/worker.mjs --drain"
+    assert "secrets." not in str(job["env"])
+    assert all("${{" not in step.get("run", "") for step in steps)
+    assert job["concurrency"] == {"group": "calls-worker-${{ inputs.target }}", "cancel-in-progress": False}
+
+
+def test_a_full_calls_rebuild_fits_the_worker_and_the_job():
+    job = load("calls-worker")["jobs"]["drain"]
+    drain = next(int(s["env"]["CALLS_DRAIN_TIMEOUT_MS"]) for s in job["steps"] if "CALLS_DRAIN_TIMEOUT_MS" in s.get("env", {}))
+    worker = (WORKFLOWS.parents[1] / "web/ops/calls-delivery/worker.mjs").read_text()
+    cap = int(re.search(r"maxDrainMs = (\d+) \* 60_000;", worker)[1]) * 60_000
+    assert 40 * 60_000 <= drain <= cap                       # about 30 minutes in the December drills, with room
+    assert drain + 10 * 60_000 <= job["timeout-minutes"] * 60_000   # the drain stops itself before GitHub does
+
+
+def test_the_calls_worker_alerts_when_pages_wait_and_never_silently_skips_the_alert(tmp_path):
+    steps = load("calls-worker")["jobs"]["drain"]["steps"]
+    ping = steps[-1]
+    assert ping["if"] == "success() && inputs.target == 'production'"      # a run that left pages waiting sends no ping
+    env = {**os.environ, "CALLS_PING_URL": ""}
+    refused = subprocess.run(["bash", "-e", "-c", ping["run"]], env=env, capture_output=True, text=True, check=False)
+    assert refused.returncode == 1 and "CALLS_PING_URL is not set" in refused.stdout
+
+
 # ---------------------------------------------------------------- the freshness drill (Prompt 01 D4)
 
 @pytest.mark.parametrize("inputs", [{"task": "policy.calendar", "action": "push", "target": "dev"}, {"task": "x"},

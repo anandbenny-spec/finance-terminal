@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
 import { Client } from "pg";
+import { CLOCK_GRACE_MS } from "../../lib/calls-delivery/grace.mjs";
 import { validateEarningsList } from "./render.mjs";
 import { createRequire } from "node:module";
 import { chromium } from "playwright-core";
@@ -226,7 +227,8 @@ try {
   start("reader", [nextScript, "start", "--hostname", "127.0.0.1", "--port", webPort], {
     ...childEnv, CALLS_READER_DATABASE_URL: readerDb, CALLS_WORKER_DATABASE_URL: "",
   });
-  await until(async () => fetch(origin + "/robots.txt").then(() => true, () => false));
+  // A static file: an unknown path renders the 404 page, whose shell can refresh in the background and count as a read.
+  await until(async () => fetch(origin + "/app-icon-192.png").then((r) => r.ok, () => false));
 
   const before = dataReads;
   await firstWithdrawn("unprepared");
@@ -435,17 +437,46 @@ try {
   worker = startWorker("clock");
   await allReady();
   await stop(worker);
-  const clock = await db.query(`select m.valid_until = t.last_success_at + t.stale_after as matches
+  const clock = await db.query(`select m.valid_until = t.last_success_at + t.stale_after + $2::double precision * interval '1 millisecond' as matches
     from calls_delivery.current_manifest m,core.task_freshness t
-    where m.build_id=$1 and m.scope='@earnings' and t.label='Fixture clock'`, [build]);
+    where m.build_id=$1 and m.scope='@earnings' and t.label='Fixture clock'`, [build, CLOCK_GRACE_MS]);
   assert.equal(clock.rows[0]?.matches, true);
   await until(async () => (await withAnonymous("select status from api.task_freshness where label='Fixture clock'"))[0]?.status === "stale");
-  await firstWithdrawn("clock deadline without a write");
-  worker = startWorker("clock rebuild");
+  // Only the clock expired: the last page stays up (Anand, 23 Dec 2026), logged as clock-expired, with no Data API read.
+  const readsInGrace = dataReads;
+  const kept = (await request("clock deadline keeps the last page", quarter, { expect: /fixture evidence quote/ })).record;
+  await request("clock deadline keeps navigation", quarter, { headers: rsc, expectRsc: true });
+  assert.equal(dataReads, readsInGrace);
+  await until(() => evidence.events.some((e) => e.requestId === kept.id && e.clockExpired === true));
+  // The grace covers the clock alone. A gate closed inside it withdraws everything at once.
+  await fieldGate(true);
+  await firstWithdrawn("gate closed inside the clock grace");
+  worker = startWorker("gate inside grace");
   await allReady();
-  await request("clock rebuilt", quarter, { expect: /fixture evidence quote/ });
+  await request("gate inside grace rebuilt", quarter, { noEvidence: true });
+  await fieldGate(false);
+  await until(async () => (await db.query(`select count(*)::int as n from calls_delivery.current_manifest where build_id = $1`, [build])).rows[0].n >= 4);
   await stop(worker);
-  check("Crossing a freshness deadline withdraws HTML and navigation without a write and queues replacements");
+  check("Crossing a freshness deadline keeps the last page without a write, and a gate closed inside the grace still withdraws it");
+
+  // Move every prepared page's deadline, as the clock would: first just past it, then past the grace as well.
+  const age = (past) => db.query(`update calls_delivery.manifest set valid_until = clock_timestamp() + $2::double precision * interval '1 millisecond'
+    where build_id = $1`, [build, CLOCK_GRACE_MS - past]);
+  await age(CLOCK_GRACE_MS);
+  await firstWithdrawn("clock grace exhausted");
+  worker = startWorker("grace rebuild");
+  await allReady();
+  await stop(worker);
+  await age(60_000);
+  const old = (await request("inside the grace", quarter, { expect: /fixture evidence quote/ })).record;
+  const drained = start("drain", ["ops/calls-delivery/worker.mjs", "--drain"], {
+    ...childEnv, CALLS_WORKER_DATABASE_URL: workerDb, CALLS_READER_DATABASE_URL: "", CALLS_DRAIN_TIMEOUT_MS: "60000",
+  });
+  const [drainCode] = await once(drained, "exit");
+  assert.equal(drainCode, 0, errors.slice(-8).join("\n"));
+  const fresh = (await request("replaced inside the grace", quarter, { expect: /fixture evidence quote/ })).record;
+  assert.notEqual(fresh.renderId, old.renderId);
+  check("A page past its grace is withdrawn, and a drain replaces a page inside its grace with no withdrawal between");
 
   const outbound = evidence.events.filter((e) => e.phase === "calls-api-outbound" && e.process !== "build");
   const workIds = new Set(evidence.events.filter((e) => ["plan-start", "render-start"].includes(e.event)).map((e) => e.requestId));

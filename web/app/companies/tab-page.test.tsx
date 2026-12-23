@@ -22,7 +22,8 @@ const NOT_FOUND = { digest: expect.stringContaining("404") };
 
 describe("the company tab routes", () => {
   beforeEach(() => {
-    vi.stubEnv("CALLS_PRIVATE_RENDERER", "1");
+    vi.stubEnv("CALLS_PREPARED", undefined);
+    vi.stubEnv("CALLS_PRIVATE_RENDERER", undefined);
     exists.mockReset().mockResolvedValue(true);
     readPage.mockReset().mockResolvedValue({ ok: false });
   });
@@ -62,11 +63,18 @@ describe("the company tab routes", () => {
   });
 
   it("keeps the Calls renderer inaccessible to a public server", async () => {
-    vi.stubEnv("CALLS_PRIVATE_RENDERER", undefined);
+    vi.stubEnv("CALLS_PREPARED", "1");
     await expect(route.default(props("tcs", ["calls", "q2-fy27"]))).rejects.toMatchObject(NOT_FOUND);
     expect(await route.generateMetadata(props("tcs", ["calls"]))).toEqual({});
     expect(exists).not.toHaveBeenCalled();
     expect(readPage).not.toHaveBeenCalled();
+  });
+
+  it("renders Calls in a prepared build's private renderer", async () => {
+    vi.stubEnv("CALLS_PREPARED", "1");
+    vi.stubEnv("CALLS_PRIVATE_RENDERER", "1");
+    await route.default(props("tcs", ["calls", "q2-fy27"]));
+    expect(exists).toHaveBeenCalled();
   });
 
   it("answers 404 for a valid tab of a company that doesn't exist", async () => {

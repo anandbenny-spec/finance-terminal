@@ -3,6 +3,7 @@
 // Informational only: no verdicts on management (Spec 02B §8's words never used). The calls tasks join the status bar's
 // count in 2B-22 (lib/feeds.ts PREVIEW_FEEDS).
 import type { Metadata } from "next";
+import { rendersWithheld } from "@/lib/calls-delivery/mode";
 import { EarningsList } from "@/components/company/calls/EarningsList";
 import { readEarningsListPage } from "@/lib/queries/calls";
 import { readFreshness } from "@/lib/queries/shell";
@@ -13,7 +14,7 @@ export const metadata: Metadata = {
 };
 
 export default async function EarningsPage() {
-  if (process.env.CALLS_PRIVATE_RENDERER !== "1") return null;
+  if (rendersWithheld()) return null;
   const [data, fresh] = await Promise.all([readEarningsListPage(), readFreshness()]);
   return <EarningsList data={data} freshness={fresh.ok ? fresh.tasks : null} />;
 }

@@ -1,0 +1,10 @@
+# The Calls rebuild timer (#620). Deploying it is Anand's step, and ops/calls-delivery/README.md has the commands.
+name = "finance-terminal-calls-timer"
+main = "index.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[triggers]
+# Off until production staging is approved. On is: crons = ["*/15 * * * *"]
+crons = []

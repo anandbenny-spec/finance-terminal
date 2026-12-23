@@ -17,3 +17,13 @@ The verifier issued 108 recorded requests, including 73 non-cacheable 503s with 
 Next.js moved from 16.4.2 to 16.4.5 because the older build failed the dependency security check and the patch contains fixes relevant to shared route caches. [Next.js 16.4.5 release](https://github.com/vercel/next.js/releases/tag/v16.4.5)
 
 [Reproduction and production acceptance](README.md) retains the original three rounds of eight, the under-300 ms dev timing check, CI and handoff. This record establishes local behavior on committed fixtures. The protected Vercel candidate, real production roster, promotions, hosted migrations, gate changes and any #185 re-flip remain subject to separate approval.
+
+## 23 December 2026: grace, targets and ordinary builds
+
+`verify.mjs` was extended and run again in Claude's workspace on PostgreSQL 16.16, pgvector from source, Node 22 and Next.js 16.4.5. All 18 checks passed. PostgREST's binary wasn't reachable there, so a small local stand-in served the same `api` views as `anon` in read-only transactions. `VERIFICATION.json` is still the November run's record.
+
+New in this run: a page past its clock deadline stayed up with no Data API read and was logged as clock-expired. A gate closed inside the grace withdrew every variant at once. A page past the 2 hours was withdrawn. A `--drain` run replaced a page inside its grace with no withdrawal between.
+
+Two ordinary builds were also started against the same data, one with a build ID left behind from another commit. Both rendered Calls and `/earnings` live, and Chrome switched quarters without an error.
+
+Not covered: hosted TLS connections, the `calls-worker` workflow, the Cloudflare timer and a full 50-company rebuild. They need the staging approvals.
