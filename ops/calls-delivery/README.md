@@ -49,7 +49,7 @@ While automatic promotion is on, a merge replaces a promoted prepared build with
 | Keeps the page for up to 2 hours | Removes it at once |
 |---|---|
 | A new row: a price, an observation, a corporate action, a filing, a call, a meeting | A changed or deleted value |
-| An empty field filled in, and fields no page shows (which run or parser wrote the row) | A field that says why something is held back or replaced |
+| A named field that was empty and is filled in, such as a call's date or its word count, and fields no page shows (which run or parser wrote the row) | Any other field filled in: one that marks a duplicate, or says why something is held back, hides something |
 | A step forward: scheduled to held, announced to effective, pending to scored, pending to parsed, a website-only call given its transcript, unpublished to published | Unpublished, withdrawn, cancelled, superseded or rejected, and a new version of a published document |
 | Task freshness, a failed run included | A price factor that is held |
 | A move around a rate decision or cycle, which Calls doesn't show | A gate or a source, whatever changed |

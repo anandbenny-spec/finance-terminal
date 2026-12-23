@@ -101,8 +101,22 @@ begin
     where not coalesce(
       -- never shown: which run or parser wrote the row
       key in ('task_run_id', 'extracted_at', 'chunked_at', 'extractor_version', 'parser_version', 'parse_note', 'analysis_version')
-      -- an empty field filled in, unless the field says why something is held back or replaced
-      or (before_row->key = 'null'::jsonb and key not in ('status_reason', 'reason', 'not_scored_reason', 'supersedes_id'))
+      -- an empty field filled in, where that only adds. A field not named here removes the page: filling `duplicate_of`,
+      -- `held_reason` or `status_reason` hides something
+      or (before_row->key = 'null'::jsonb and case relation
+            when 'core.entity' then key = 'short_name'
+            when 'core.event' then key in ('ends_on', 'occurs_at', 'source_id', 'source_url')
+            when 'core.document' then key = 'published_at'
+            when 'policy.meeting' then key in ('meeting_no', 'has_press_conference', 'minutes_due_on')
+            when 'equity.company' then key in ('isin', 'nse_symbol', 'bse_code', 'nse_industry', 'peer_group_key',
+              'listed_on', 'ticker', 'cik')
+            when 'equity.corporate_action' then key = 'record_date'
+            when 'equity.filing' then key in ('event_id', 'fy_start', 'fy_end', 'audited', 'filed_at', 'filing_date')
+            when 'equity.earnings_call' then key in ('results_event_id', 'call_date', 'call_date_source', 'filing_url',
+              'filing_key', 'transcript_document_id', 'cover_letter_document_id', 'company_url', 'words',
+              'unknown_role_share', 'guidance_targets')
+            when 'equity.guidance' then key = 'forecast_series_id'
+            else false end)
       -- a step forward
       or (key = 'is_published' and (after_row->>key)::boolean)
       or (relation = 'core.event' and key = 'status' and (before_row->>key, after_row->>key) in (

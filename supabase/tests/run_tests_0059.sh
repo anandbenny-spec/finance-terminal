@@ -129,6 +129,7 @@ check "a results-day move deleted removes it" "$(RUN "delete from core.event_rea
 check "a scored target changed removes it" "$(RUN "update equity.guidance_outcome set outcome = 'missed' where target_key = 't59-scored';")" "current gone current"
 check "a pending target held back removes it" "$(RUN "update equity.guidance_outcome set outcome = 'not_scored', reason = 'scope' where target_key = 't59-pending';")" "current gone current"
 check "a pending target re-described removes it" "$(RUN "update equity.guidance_outcome set revision = 'cut' where target_key = 't59-pending';")" "current gone current"
+check "a target marked as a duplicate, which hides it, removes its pages" "$(RUN "update equity.guidance set duplicate_of = (select id from equity.guidance where metric_text = 't59-scored') where metric_text = 't59-pending';")" "gone gone gone"
 check "a call set aside with a reason removes its pages" "$(RUN "update equity.earnings_call set status_reason = 'general_meeting' where event_id = $(EV t59-call);")" "gone gone gone"
 check "a call's quarter corrected removes them" "$(RUN "update equity.earnings_call set fiscal_label = 'Q4 FY26' where event_id = $(EV t59-call);")" "gone gone gone"
 check "transcript text replaced removes them" "$(RUN "delete from core.chunk where document_id = $(DOC t59-doc); insert into core.chunk (document_id, chunk_no, char_start, char_end, body) select $(DOC t59-doc), 0, 0, 60, repeat('y', 60);")" "gone gone gone"
@@ -156,6 +157,60 @@ check "a page with no record of when it was superseded isn't served" "$(RUN "$FR
 # ---- anything unrecognised, and who may do what
 Q() { psql $H -U postgres -v ON_ERROR_STOP=1 -c "$1" 2>&1 | tail -1; }
 check "a table the rule doesn't name is a withdrawal" "$(Q "select calls_delivery.removes('equity.new_table', null, '{\"id\": 1}')")" t
+# every nullable column of every watched table, filled in on a row a visitor can see: the ones that keep the page
+FILL="select string_agg(k, ' ' order by k) from (select n.nspname || '.' || c.relname || '.' || a.attname as k, calls_delivery.removes(n.nspname || '.' || c.relname,
+    v.b || jsonb_build_object(a.attname, null), v.b || jsonb_build_object(a.attname, '1')) as removes
+  from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace
+  join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped and not a.attnotnull
+  cross join (select '{\"is_published\": true, \"status\": \"published\", \"outcome\": \"delivered\"}'::jsonb as b) v
+  where t.tgname = 'calls_revision' and n.nspname || '.' || c.relname <> 'core.task_freshness') x where not removes"
+check "only these fields may be filled in without removing the page" "$(Q "$FILL")" "$(tr '\n' ' ' <<'LIST' | sed 's/ $//'
+core.ai_output.task_run_id
+core.document.chunked_at
+core.document.extracted_at
+core.document.extractor_version
+core.document.published_at
+core.entity.short_name
+core.event.ends_on
+core.event.occurs_at
+core.event.source_id
+core.event.source_url
+equity.company.bse_code
+equity.company.cik
+equity.company.isin
+equity.company.listed_on
+equity.company.nse_industry
+equity.company.nse_symbol
+equity.company.peer_group_key
+equity.company.ticker
+equity.corporate_action.record_date
+equity.earnings_call.analysis_version
+equity.earnings_call.call_date
+equity.earnings_call.call_date_source
+equity.earnings_call.company_url
+equity.earnings_call.cover_letter_document_id
+equity.earnings_call.filing_key
+equity.earnings_call.filing_url
+equity.earnings_call.guidance_targets
+equity.earnings_call.parser_version
+equity.earnings_call.results_event_id
+equity.earnings_call.transcript_document_id
+equity.earnings_call.unknown_role_share
+equity.earnings_call.words
+equity.filing.audited
+equity.filing.event_id
+equity.filing.filed_at
+equity.filing.filing_date
+equity.filing.fy_end
+equity.filing.fy_start
+equity.filing.parse_note
+equity.filing.parser_version
+equity.guidance.forecast_series_id
+policy.meeting.has_press_conference
+policy.meeting.meeting_no
+policy.meeting.minutes_due_on
+LIST
+)"
 check "every table 0058 watches is named by the rule or always a withdrawal" \
   "$(Q "select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace where t.tgname = 'calls_revision' and n.nspname || '.' || c.relname not in ('core.field_policy', 'core.source', 'equity.adjustment_factor') and calls_delivery.removes(n.nspname || '.' || c.relname, null, '{\"id\": 1}')")" 0
 check "0058's invalidate, called by hand, is a withdrawal" "$(RUN "do \$\$ begin perform calls_delivery.invalidate(array['t59-co']); end \$\$;")" "current gone current"

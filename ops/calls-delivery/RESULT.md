@@ -33,7 +33,7 @@ Not covered: hosted TLS connections, the `calls-worker` workflow, the Cloudflare
 Run in Claude's workspace on PostgreSQL 16.16, pgvector 0.8.0, Node 22 and Chrome, with a local stand-in for PostgREST and mocked font responses, because both were unreachable there.
 
 - **`verify.mjs`: all 19 checks passed.** The two that publish a call now expect the last pages to stay up, byte for byte with no Data API read, until their replacements. New: four freshness writes left the limit where the first put it, the page was still served at 1 hour 59 minutes and withdrawn at 2 hours, and a correction and a gate closed inside the 2 hours each withdrew pages at once.
-- **`run_tests_0059.sh`: 60 checks**, one transaction each: the kinds of change a weekday and a weekly load write, each withdrawal, both kinds in one transaction, and the limit.
+- **`run_tests_0059.sh`: 62 checks**, most in a transaction of their own: the kinds of change a weekday and a weekly load write, each withdrawal, both kinds in one transaction, and the limit.
 - **`test_calls_data_grace.py`: the real tasks** (`policy.market_series`, `us.prices`, `us.corporate_actions`, `equity.corporate_actions`, `equity.rate_reactions`, `equity.results_reactions`) through the real runner. A weekday load kept every page and left the limit unmoved, and one corrected value removed them.
 - **The tests can fail.** Making every change a withdrawal, making none one, and counting the limit from the latest change each failed them.
 - **What the loads write** was read from the task code, from dev's 22 November weekly run, and from a log of every row the existing task tests wrote as `job_writer`. Dev's log of revised observations is empty, so no load there has corrected one.
