@@ -3,6 +3,7 @@ fetch (no transaction), load and checks (one transaction), then alerts and fresh
 per poll in the same job run (watch.py). The run CLI (run.py) builds the tasks from config/tasks.yaml."""
 from __future__ import annotations
 
+import copy
 import json
 import time
 import traceback
@@ -188,6 +189,27 @@ def _order(tasks):
 BAD = ("checks_failed", "failed")
 
 
+def _copy_for_retry(t: Task, fetched) -> tuple[dict, object] | None:
+    """The task's state and what it fetched, as they are before a load. A load fills counters and lists in both, so a second
+    attempt starts from these or it would count everything twice. Services (clients, connections) are kept as they are.
+    None when something can't be copied: that load isn't run again."""
+    try:
+        memo: dict = {}
+        again = copy.deepcopy(fetched, memo)
+        state = {}
+        for name, value in vars(t).items():
+            if value is fetched:
+                value = again
+            elif type(value) is tuple:
+                value = tuple(again if x is fetched else x for x in value)
+            elif isinstance(value, list | dict | set):
+                value = copy.deepcopy(value, memo)
+            state[name] = value
+        return state, again
+    except Exception:  # noqa: BLE001 - copying is only for the retry; the load itself must still run
+        return None
+
+
 class JobRun:
     """One ops.job_run row per workflow run. Use as a context manager: an unexpected exception marks it failed."""
 
@@ -276,11 +298,25 @@ class JobRun:
                     fetch_stats = ctx.close_fetcher()              # the fetch's own connection closes before the load
                 if not self.db.ensure():                           # idle through the fetch: check before loading
                     raise LockLost("control connection dropped during the fetch and another run now holds the task lock")
-                with connect(self.dsn) as txc, txc.transaction():  # one transaction per task load
-                    rows = t.load(txc, fetched, tr)
-                    checks = t.checks(txc, fetched, tr)
-                    if any(c.blocking and not c.passed for c in checks):
-                        raise ChecksFailed(checks)
+                again = _copy_for_retry(t, fetched)
+                # Run again once if Postgres ends it for a deadlock (#620): two loads that move the same Calls pages in
+                # opposite order can deadlock, and a weekly task's next run is a week away.
+                for attempt in (1, 2):
+                    checks, rows = [], 0
+                    try:
+                        with connect(self.dsn) as txc, txc.transaction():  # one transaction per task load
+                            rows = t.load(txc, fetched, tr)
+                            checks = t.checks(txc, fetched, tr)
+                            if any(c.blocking and not c.passed for c in checks):
+                                raise ChecksFailed(checks)
+                        break
+                    except psycopg.errors.DeadlockDetected:
+                        if attempt == 2 or again is None:
+                            raise
+                        state, fetched = again
+                        vars(t).clear()
+                        vars(t).update(state)
+                        print(f"  {t.key}: the load deadlocked with another writer and is run again")
             except LockLost as e:
                 status, err = "failed", str(e)
             except ChecksFailed:

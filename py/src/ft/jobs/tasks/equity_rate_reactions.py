@@ -23,8 +23,9 @@ Company rows carry `value_basis = adjusted_close` and `source_id` = NSE's; the i
 - `no_pre`: no price at the pre date (not yet listed, or none within 31 days before the decision).
 A window whose post close has not arrived yet (`no_post`) is not an exclusion: it is waiting, and counted apart.
 
-**Every run recomputes every row**; a row whose inputs no longer qualify is deleted (derived rows; `job_writer` may delete
-them, never the observations or prices they come from). The excess over the Nifty 50 is computed in the views, and only
+**Every run recomputes every row** on its own events, the rate decisions and cycles; a row whose inputs no longer qualify is
+deleted (derived rows; `job_writer` may delete them, never the observations or prices they come from). Results filings' rows
+share the `d1` and `d5` keys and belong to `equity.results_reactions`: this task never touches them. The excess over the Nifty 50 is computed in the views, and only
 where the company's and the Nifty's pre and post dates match: the `excess_pairs` check counts the rows where they don't.
 
 Checks, B blocking, W warning:
@@ -63,6 +64,7 @@ BANKS = ("fed", "rbi")
 SEARCH_DAYS = 31
 SHOWN = 12
 WINDOWS = ("d1", "d5", "span")
+EVENT_TYPES = ("policy_meeting", "rate_cycle")     # whose rows this task owns
 
 
 def _names(items: list[str]) -> str:
@@ -199,13 +201,16 @@ class EquityRateReactions(Task):
                             r.pair_no_nifty += 1
                         elif (n.pre_date, n.post_date) != (x.pre_date, x.post_date):
                             r.pair_mismatch += 1
-        # the stored rows in this task's scope: its windows on its subjects
+        # the stored rows in this task's scope: its windows on its subjects, on decisions and cycles only. A results filing's
+        # d1 and d5 rows use the same window keys and belong to equity.results_reactions, which corrects its own (#620)
         scope_companies = [eid for eid, _ in companies]
         stored = {(e, s, c, w): rest for e, s, c, w, *rest in tx.execute(
-            """select event_id, series_id, entity_id, window_key, source_id, pre_date, post_date, pre_value, post_value,
-                      change, change_unit, value_basis from core.event_reaction
-                where window_key = any(%s) and (series_id = %s or entity_id = any(%s))""",
-            (list(WINDOWS), index_id, scope_companies)).fetchall()}
+            """select r.event_id, r.series_id, r.entity_id, r.window_key, r.source_id, r.pre_date, r.post_date, r.pre_value,
+                      r.post_value, r.change, r.change_unit, r.value_basis
+                 from core.event_reaction r join core.event e on e.id = r.event_id
+                where r.window_key = any(%s) and (r.series_id = %s or r.entity_id = any(%s))
+                  and e.event_type = any(%s)""",
+            (list(WINDOWS), index_id, scope_companies, list(EVENT_TYPES))).fetchall()}
 
         def flat(x: Reaction, source: int) -> list:
             return [source, x.pre_date, x.post_date, x.pre_value, x.post_value, x.change, x.change_unit, x.value_basis]

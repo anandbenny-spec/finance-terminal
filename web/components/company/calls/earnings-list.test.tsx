@@ -131,3 +131,14 @@ describe("the read", () => {
     await expect(readEarningsList(db)).rejects.toBeInstanceOf(IncompleteReadError);
   });
 });
+
+// #620: a company that has left the Nifty 50 stays in the list, so nothing calls each row a Nifty 50 company.
+describe("the list's wording", () => {
+  it("says each Indian company covered here, in its question, its description and its table's caption", async () => {
+    const out = html(ok(rows));
+    expect(EARNINGS_DESCRIPTION).toContain("of each Indian company covered here, with");
+    expect((await import("@/app/earnings/page")).metadata.description).toContain("of each Indian company covered here, with");
+    expect(out).toMatch(/<caption[^>]*>The latest earnings call of each Indian company covered here</);
+    expect(text(out)).not.toContain("Nifty 50 compan");
+  });
+});

@@ -1,6 +1,6 @@
 // Security headers (#367, R4; Review 02a F1-05): next.config.ts sends four headers on every route and keeps the favicon
 // rewrite. No Content-Security-Policy (it needs nonces; Review 02a I-5, after 18 Nov).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import nextConfig from "./next.config";
 
 const EXPECTED = {
@@ -184,5 +184,33 @@ describe("next.config redirects() for a meeting page's old query links", () => {
     for (const r of rules) expect(r.permanent).toBe(false);
     expect(await meetingRedirect("/policy/fed/2026-10-28", { tab: "minutes" })).toBe(meetingTabHref("Fed", "2026-10-28", "minutes"));
     expect(await meetingRedirect("/policy/rbi/2026-10-07", { tab: "statement", doc: "governor" })).toBe(meetingTabHref("RBI", "2026-10-07", "statement", { doc: "governor" }));
+  });
+});
+
+describe("prepared Calls builds (#620)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+  const commit = "7cc96b3b21cff66ec80f9b83b2c3ea6bd6313618";
+  async function build(id: string | undefined, sha: string | undefined) {
+    vi.resetModules();
+    vi.stubEnv("CALLS_BUILD_ID", id);
+    vi.stubEnv("VERCEL_GIT_COMMIT_SHA", sha);
+    const { default: config } = await import("./next.config");
+    return { prepared: config.env!.CALLS_PREPARED, proxyUrls: config.skipProxyUrlNormalize, id: await config.generateBuildId!() };
+  }
+  const ordinary = { prepared: "", proxyUrls: false, id: null };
+
+  it("makes an ordinary build when no Calls build is asked for, as every merge does", async () => {
+    expect(await build(undefined, commit)).toEqual(ordinary);
+  });
+  it("ignores a build ID left behind from another commit", async () => {
+    expect(await build("calls-0000000000000000000000000000000000000000-1", commit)).toEqual(ordinary);
+  });
+  it("makes a prepared build for its own commit, on Vercel or off it", async () => {
+    const id = `calls-${commit}-1`;
+    expect(await build(id, commit)).toEqual({ prepared: "1", proxyUrls: true, id });
+    expect(await build(id, undefined)).toEqual({ prepared: "1", proxyUrls: true, id });
   });
 });
