@@ -1,5 +1,6 @@
 """Exercise the hosted scorer with correlated probe, access and primary-read records."""
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -171,6 +172,22 @@ class PreviewProbeTest(unittest.TestCase):
         score = self.score()
         self.assertNotEqual(score.returncode, 0)
         self.assertIn("200 did not match the primary read", score.stderr)
+
+    def test_the_only_withheld_bodies_are_the_static_page_and_the_navigation_line(self):
+        spec = importlib.util.spec_from_file_location("preview_probe", PROBE)
+        probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        for path, link in (("/companies/tcs/calls", b'href="/companies/tcs"'),
+                           ("/companies/tcs/calls/q1-fy27", b'href="/companies/tcs"'), ("/earnings", None)):
+            page = probe.withheld(path, "html")
+            self.assertTrue(page.startswith(b"<!doctype html>"), path)
+            self.assertIn(b"This page is being updated. Please try again in a few minutes.", page)
+            if link:
+                self.assertIn(link, page)
+            else:
+                self.assertNotIn(b"/companies/", page)
+            for variant in ("rsc", "segment:/_tree"):
+                self.assertEqual(probe.withheld(path, variant), b"Prepared page temporarily unavailable")
 
     def test_missing_manifest_requires_generic_body_and_no_store(self):
         withdrawal = self.samples[1]

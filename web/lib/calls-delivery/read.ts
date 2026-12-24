@@ -5,6 +5,7 @@ import { databaseConnection } from "./connection.mjs";
 import { CLOCK_GRACE_MS } from "./grace.mjs";
 import { installReadTrace } from "./trace";
 import { defaultPath, preparedRequest } from "./paths.mjs";
+import pages from "./unavailable.json";
 
 const headers = {
   "cache-control": "private, no-store, max-age=0",
@@ -26,6 +27,15 @@ interface Artifact {
   path_exists: boolean;
   digest: string | null;
   body: Buffer | null;
+}
+
+/** What a withheld page answers with: a small static page for a document, and for navigation inside the site a plain line,
+ * on which the router loads the address as a document. No database read and no figure. `scope` is a slug `preparedRequest`
+ * has matched, or "@earnings". */
+function withheld(scope: string, variant: string) {
+  if (variant !== "html") return { type: "text/plain; charset=utf-8", body: pages.navigation };
+  const company = scope === "@earnings" ? "" : pages.company.replace("{slug}", scope);
+  return { type: "text/html; charset=utf-8", body: pages.page.replace("{company}", company) };
 }
 
 export async function servePrepared(request: Request): Promise<Response> {
@@ -128,9 +138,10 @@ async function readResponse(request: Request, requestId: string): Promise<Respon
     });
   } catch (error) {
     console.warn(JSON.stringify({ ...context, status: 503, reason: error instanceof Error && ["not configured", "invalid connection", "pending revision", "missing artifact", "artifact integrity mismatch"].includes(error.message) ? error.message : "read failed" }));
-    return new Response("Prepared page temporarily unavailable", {
+    const answer = withheld(target.scope, target.variant);
+    return new Response(request.method === "HEAD" ? null : answer.body, {
       status: 503,
-      headers: { ...headers, "retry-after": "5", "x-calls-request-id": requestId },
+      headers: { ...headers, "content-type": answer.type, "retry-after": "5", "x-calls-request-id": requestId },
     });
   }
 }

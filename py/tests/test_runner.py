@@ -1,6 +1,7 @@
 """Job runner scenario against the test database, as job_writer (Architecture 02 §5)."""
 import threading
 import time
+from typing import ClassVar
 
 import psycopg
 import pytest
@@ -182,7 +183,7 @@ class Crossing(Task):
     """A load that takes two rows in one order while another writer holds them in the other (#620, review finding 4): a
     real deadlock. The other writer waits far longer before it looks for one, so Postgres always ends this task's load."""
     key = "policy.calendar"; workflows = ("weekly",)
-    others: list = []      # the other writer's thread, on the class: a second attempt gets the task's own state back as it was
+    others: ClassVar[list] = []    # the other writer's thread, on the class: a second attempt gets the task's state back
 
     def __init__(self):
         self.written, self.result = [], {}

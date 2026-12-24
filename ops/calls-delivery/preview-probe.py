@@ -13,7 +13,7 @@ from threading import Lock
 from time import monotonic, sleep
 
 
-WITHHELD = b"Prepared page temporarily unavailable"
+WITHHELD = json.loads((Path(__file__).resolve().parents[2] / "web/lib/calls-delivery/unavailable.json").read_text())
 MAX_BODY = 16 * 1024**2
 PATH = re.compile(r"/companies/[a-z0-9-]+/calls(?:/[a-z0-9-]{1,40})?|/earnings")
 SEGMENT_URL = re.compile(r"(.*)\.segments(/.*)\.segment\.rsc")
@@ -45,6 +45,15 @@ def targets(default, quarter, segments):
     return [(path, variant) for path in (default, quarter, "/earnings")
             for variant in ("html", "rsc", *(f"segment:{s}" for s in sorted(
                 {"/_tree", "/_index"} | (set(segments) if path == quarter else set()))))]
+
+
+def withheld(path, variant):
+    """The one body a withheld response may have: the static page for a document, the plain line for navigation."""
+    if variant != "html":
+        return WITHHELD["navigation"].encode()
+    company = re.fullmatch(r"/companies/([a-z0-9-]+)/calls(?:/[a-z0-9-]+)?", path)
+    link = WITHHELD["company"].replace("{slug}", company[1]) if company else ""
+    return WITHHELD["page"].replace("{company}", link).encode()
 
 
 def guarded_path(path):
@@ -79,7 +88,7 @@ def observe(args):
                 require(len(body) <= MAX_BODY, "probe response exceeds size limit")
                 record = {
                     "status": response.status, "sha256": hashlib.sha256(body).hexdigest(),
-                    "withheldOnly": body == WITHHELD, "cacheControl": response.getheader("cache-control"),
+                    "withheldOnly": body == withheld(path, variant), "cacheControl": response.getheader("cache-control"),
                     "contentType": response.getheader("content-type"), "providerId": response.getheader("x-vercel-id"),
                     "requestId": response.getheader("x-calls-request-id"), "renderId": response.getheader("x-calls-render-id"),
                     "revision": response.getheader("x-calls-revision"), "digest": response.getheader("x-calls-sha256"),

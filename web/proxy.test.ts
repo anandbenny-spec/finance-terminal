@@ -37,6 +37,32 @@ describe("the Calls proxy", () => {
     expect(response.headers.get("x-middleware-next")).toBeNull();
   });
 
+  it.each(paths)("answers a visit to %s with a small static page, and navigation with a plain line", async (path) => {
+    vi.stubEnv("CALLS_PREPARED", "1");
+    const page = await visit(path);
+    expect(page.status).toBe(503);
+    expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(page.headers.get("cache-control")).toContain("no-store");
+    const html = await page.text();
+    expect(html).toContain("<h1>Finance Terminal</h1>");
+    expect(html).toContain("This page is being updated. Please try again in a few minutes.");
+    expect(html).toContain('<a href="/">Home</a>');
+    expect(html).toContain("Informational only, not investment advice.");
+    const company = /^\/companies\/([a-z0-9-]+)\/calls/.exec(path)?.[1];
+    if (company) expect(html).toContain(`<a href="/companies/${company}">Company overview</a>`);
+    else expect(html).not.toContain("Company overview");
+    const links = [...html.matchAll(/href="([^"]*)"/g)].map((match) => match[1]);
+    expect(links).toEqual(company ? ["/", `/companies/${company}`] : ["/"]);      // no stylesheet, script or other fetch
+    expect(html).not.toContain("<script");
+
+    for (const headers of [{ rsc: "1" }, { rsc: "1", "next-router-segment-prefetch": "/_tree" }]) {
+      const navigation = await visit(path, headers);
+      expect(navigation.status).toBe(503);
+      expect(navigation.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      expect(await navigation.text()).toBe("Prepared page temporarily unavailable");
+    }
+  });
+
   it("withholds rather than connecting to the wrong project", async () => {
     vi.stubEnv("CALLS_PREPARED", "1");
     vi.stubEnv("CALLS_BUILD_ID", "build");
