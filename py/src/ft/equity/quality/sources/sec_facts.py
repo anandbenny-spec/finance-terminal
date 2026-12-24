@@ -11,12 +11,13 @@ import json
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal, localcontext
 from functools import cached_property
 from pathlib import Path
 from typing import Literal
 from zipfile import ZipFile
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -26,6 +27,7 @@ from ft.equity.us_universe import UsCompany, load_us_config
 
 TAGS_FILE = edgar.TAGS_FILE.with_name("quality_us_tags.yaml")
 ONE_DAY = timedelta(days=1)
+NEW_YORK = ZoneInfo("America/New_York")
 QUARTERS = {"Q": 1, "6M": 2, "9M": 3, "FY": 4}
 QUARTER_DURATIONS = {"Q1": "Q", "Q2": "6M", "Q3": "9M"}
 PeriodKind = Literal["quarter", "half_year", "nine_months", "year", "transition"]
@@ -46,11 +48,25 @@ SMALL_DENOMINATOR = Decimal(1_000_000)
 
 
 @dataclass(frozen=True)
+class UnlistedFiling:
+    """A periodic Company Facts accession that Submissions does not list, so its facts are not used."""
+
+    cik: int
+    accession: str
+    form: str
+    filed: date
+    latest_period_end: date
+
+
+@dataclass(frozen=True)
 class FactSource:
     cik: int
     accession: str
     form: str
+    # SEC's own timestamp. For a repost it is much later than the filing date;
+    # `available` is the instant used for ordering and cutoffs.
     accepted: datetime
+    available: datetime
     primary_document: str
     tag: str
     unit: str
@@ -119,6 +135,7 @@ class _Submission:
     accession: str
     form: str
     accepted: datetime
+    available: datetime
     report_end: date
     document: str
 
@@ -165,7 +182,8 @@ class _Report:
     def sources(self, tag: str, unit: str, start: date, end: date, locator: str = "") -> tuple[FactSource, ...]:
         m = self.meta
         return tuple(
-            FactSource(m.cik, m.accession, m.form, m.accepted, m.document, tag, unit, start, end, value, locator)
+            FactSource(m.cik, m.accession, m.form, m.accepted, m.available, m.document,
+                       tag, unit, start, end, value, locator)
             for value in sorted(v for v in self.values(tag, unit, start, end) if v.is_finite())
         )
 
@@ -232,9 +250,9 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
             continue
         duration = report.fiscal_duration
         transition = next((b for b in reversed(transitions.get(report.meta.cik, []))
-                           if b.report.meta.accepted < report.meta.accepted), None)
+                           if b.report.meta.available < report.meta.available), None)
         previous = next((b for b in reversed(boundaries.get(report.meta.cik, []))
-                         if b.report.meta.accepted < report.meta.accepted
+                         if b.report.meta.available < report.meta.available
                          and (transition is None or b.fiscal_start > transition.end)), transition)
         anchor = None
         steps = None
@@ -285,7 +303,7 @@ def _periods(reports: Iterable[_Report]) -> Iterator[_Period]:
             continue
         ordinal = QUARTERS[duration]
         prior = preceding.get((report.meta.cik, start, ordinal - 1))
-        if prior and prior.report.meta.accepted >= report.meta.accepted:
+        if prior and prior.report.meta.available >= report.meta.available:
             prior = None
         if ordinal == 1:
             quarter_start = start
@@ -315,6 +333,9 @@ class IssuerFacts:
     _rules: dict[str, _Rule]
     _reviewed: dict[str, dict[str, dict[str, _Review]]]
     _ciks: tuple[int, ...]
+    # Reported, not repaired: without a Submissions entry there is no verified
+    # report end, document or acceptance time for these filings.
+    unlisted_filings: tuple[UnlistedFiling, ...] = ()
 
     @cached_property
     def _by_accession(self) -> dict[str, _Report]:
@@ -339,10 +360,10 @@ class IssuerFacts:
         amendments: _Amendments = {}
         originals: dict[tuple[date, str], _Report] = {}
         simultaneous: dict[tuple[int, date, str, datetime], str] = {}
-        for report in sorted(reports, key=lambda r: (r.meta.accepted, r.meta.accession)):
+        for report in sorted(reports, key=lambda r: (r.meta.available, r.meta.accession)):
             m = report.meta
             if view == "as_of" or not m.amendment:
-                key_at_time = (m.cik, m.report_end, m.form.removesuffix("/A"), m.accepted)
+                key_at_time = (m.cik, m.report_end, m.form.removesuffix("/A"), m.available)
                 other = simultaneous.setdefault(key_at_time, m.accession)
                 if other != m.accession:
                     raise ValueError(f"Simultaneous SEC filings have no verified order: {other}, {m.accession}.")
@@ -391,7 +412,7 @@ class IssuerFacts:
             return self._reports
         if as_of.utcoffset() is None:
             raise ValueError("as_of must be a timezone-aware datetime")
-        return tuple(r for r in self._reports if r.meta.accepted <= as_of)
+        return tuple(r for r in self._reports if r.meta.available <= as_of)
 
     def _select(
         self, period: _Period, concept: str, rule: _Rule, presentation: Presentation,
@@ -401,12 +422,12 @@ class IssuerFacts:
         start = period.start if presentation == "primary" else period.quarter_start
         kind = period.kind if presentation == "primary" else "quarter"
         latest = amendments.get((m.cik, m.report_end, m.form), ())
-        reports = [period.report, *(r for r in latest if r.meta.accepted > m.accepted
-                                    and (cutoff is None or r.meta.accepted <= cutoff))]
+        reports = [period.report, *(r for r in latest if r.meta.available > m.available
+                                    and (cutoff is None or r.meta.available <= cutoff))]
         current = None
         skipped: list[_Report] = []
         for report in reversed(reports):
-            if cutoff is not None and report.meta.accepted > cutoff:
+            if cutoff is not None and report.meta.available > cutoff:
                 continue
             reviewed_presentation = presentation
             if (period.kind == "quarter" and period.ordinal is None
@@ -477,7 +498,7 @@ class IssuerFacts:
         if not period.prior or period.prior.end + ONE_DAY != period.quarter_start:
             return direct
         current = primary.sources[0]
-        prior = self._select(period.prior, direct.concept, rule, "primary", amendments, cutoff=current.accepted)
+        prior = self._select(period.prior, direct.concept, rule, "primary", amendments, cutoff=current.available)
         if prior.status != "filed":
             return _held(direct, "Preceding cumulative fact is unavailable or its scope is unverified.", (
                 primary.sources + prior.sources
@@ -492,7 +513,7 @@ class IssuerFacts:
             previous.tag, previous.cik, previous.unit, previous.start,
         ):
             return _held(direct, "Cumulative inputs have different tags, fiscal starts, source CIKs or units.", sources)
-        if previous.accepted >= current.accepted:
+        if previous.available >= current.available:
             return _held(direct, "Preceding cumulative fact was not available before the current filing.", sources)
         current_report = self._by_accession[current.accession]
         comparisons = current_report.sources(previous.tag, previous.unit, previous.start, previous.end)
@@ -599,18 +620,30 @@ def _json_member(archive: ZipFile, member: str) -> dict:
         return json.load(stream, parse_float=Decimal)
 
 
+def _available_at(accepted: datetime, filed: date) -> datetime:
+    """When a filing was public: its acceptance, unless SEC reposted it well after the filing date.
+
+    A repost keeps the original filing date under a new accession and acceptance
+    time. The filing's time of day is then unknown, so use the end of that day.
+    """
+    end_of_day = datetime.combine(filed + ONE_DAY, time(), NEW_YORK).astimezone(UTC)
+    return end_of_day if accepted - end_of_day > ONE_DAY else accepted
+
+
 def _submission_rows(columns: dict, cik: int) -> Iterator[_Submission]:
-    fields = ("accessionNumber", "form", "reportDate", "acceptanceDateTime", "primaryDocument")
-    for accession, form, end, accepted, document in zip(*(columns[k] for k in fields), strict=True):
+    fields = ("accessionNumber", "form", "reportDate", "filingDate", "acceptanceDateTime", "primaryDocument")
+    for accession, form, end, filed, accepted, document in zip(*(columns[k] for k in fields), strict=True):
         if edgar.report_form(form) and end:
             instant = datetime.fromisoformat(accepted)
             if instant.utcoffset() is None:
                 raise ValueError(f"{accession}: submissions acceptance timestamp must have an offset")
-            yield _Submission(cik, accession, form, instant, date.fromisoformat(end), document)
+            yield _Submission(cik, accession, form, instant, _available_at(instant, date.fromisoformat(filed)),
+                              date.fromisoformat(end), document)
 
 
 def _read_reports(
     company: UsCompany, facts_zip: ZipFile, submissions_zip: ZipFile, since: date,
+    unlisted: dict[str, UnlistedFiling],
 ) -> Iterator[_Report]:
     historical_floor = since - timedelta(days=380)
     for cik in (*company.predecessor_ciks, company.cik):
@@ -624,10 +657,21 @@ def _read_reports(
         source = _json_member(facts_zip, name)
         if int(source["cik"]) != cik:
             raise ValueError(f"{name}: unexpected Company Facts CIK")
+        listed = submissions.keys()
         submissions = {a: r for a, r in submissions.items() if r.report_end >= historical_floor}
         fiscal_periods: dict[str, set[str]] = {}
         for body in source["facts"].get("us-gaap", {}).values():
             for unit, entries in body["units"].items():
+                for entry in entries:
+                    accession = entry.get("accn")
+                    # Older directories are not read, so only judge filings inside the loaded range.
+                    if (accession and accession not in listed and edgar.report_form(entry.get("form") or "")
+                            and (filed := date.fromisoformat(entry["filed"])) >= historical_floor):
+                        end = date.fromisoformat(entry["end"])
+                        known = unlisted.get(accession)
+                        unlisted[accession] = UnlistedFiling(
+                            cik, accession, entry["form"], filed, max(end, known.latest_period_end) if known else end,
+                        )
                 body["units"][unit] = [
                     entry for entry in entries
                     if (meta := submissions.get(entry.get("accn"))) and entry.get("form") == meta.form
@@ -673,8 +717,10 @@ def load_sec_archive(
                 }
                 for accession, concepts in config.get("reviewed", {}).get(ticker, {}).items()
             }
+            unlisted: dict[str, UnlistedFiling] = {}
+            reports = tuple(_read_reports(roster[ticker], facts_zip, submissions_zip, config["from"], unlisted))
             yield IssuerFacts(
-                ticker, config["from"], tuple(_read_reports(roster[ticker], facts_zip, submissions_zip, config["from"])),
-                rules, reviewed,
+                ticker, config["from"], reports, rules, reviewed,
                 (*roster[ticker].predecessor_ciks, roster[ticker].cik),
+                tuple(sorted(unlisted.values(), key=lambda f: (f.filed, f.accession))),
             )

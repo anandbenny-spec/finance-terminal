@@ -119,6 +119,18 @@ ordinals without an anchor, produce no selected primary period. A verified
 quarter-only presentation preserves the fiscal boundary for subsequent filings
 but does not establish a cumulative value or provide a subtraction input.
 
+A filing is normally treated as available from its SEC acceptance time.
+SEC sometimes reposts a filing under a new accession, with the original filing
+date but a much later acceptance time. When acceptance is more than one day
+after the end of the filing date (New York time), the end of that date is the
+availability time for ordering, fiscal boundaries and historical cutoffs. Each
+source keeps both `accepted`, SEC's own timestamp, and `available`. This
+trusts SEC's filing date: the reader cannot prove that a repost repeats the
+original's figures. A periodic accession present in Company Facts but absent
+from Submissions is not used, and is listed in `IssuerFacts.unlisted_filings`.
+Salesforce's year to January 2021 has both: `0001108524-22-000008` is the
+repost and `0001108524-21-000014` the unlisted original.
+
 A share denominator with conflicting or incompatible-unit same-period EPS
 or earnings numerator candidates is held even if the count is large, in
 both original and amendment-aware views. A unique specific EPS

@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from ft.equity.quality.model import EvidenceKind
-from ft.equity.quality.sources.sec_facts import TAGS_FILE, load_sec_archive
+from ft.equity.quality.sources.sec_facts import TAGS_FILE, UnlistedFiling, load_sec_archive
 from ft.equity.us_universe import UsCompany
 
 BUYBACK = "PaymentsForRepurchaseOfCommonStock"
@@ -30,8 +30,9 @@ ACQUISITIONS = "net_business_acquisition_payments"
 R_AND_D = "research_and_development"
 
 
-def sub(accession, form, end, accepted, *, fp=None):
+def sub(accession, form, end, accepted, *, fp=None, filed=None):
     return {"accessionNumber": accession, "form": form, "reportDate": end, "acceptanceDateTime": accepted,
+                "filingDate": filed or accepted[:10],
                 "primaryDocument": "financials.htm", "fp": fp}
 
 
@@ -39,7 +40,7 @@ def one_report(accession="report", start=BEGIN, end="2025-12-31", form="10-K"):
     return sub(accession, form, end, "2026-02-01T14:00:00Z"), start
 
 
-def make_inputs(folder, ticker, entries, *, old=(), reviews=()):
+def make_inputs(folder, ticker, entries, *, old=(), reviews=(), unlisted=()):
     """Each entry has submission metadata, its primary start, and (tag, unit, start, end, value) facts."""
     company = UsCompany(ticker, ticker, ticker, 101, "NYSE", 12, 1, "test", "operating",
                         predecessor_ciks=(100,) if old else ())
@@ -48,7 +49,8 @@ def make_inputs(folder, ticker, entries, *, old=(), reviews=()):
             table = defaultdict(lambda: defaultdict(list))
             directory = []
             for report, start, extra in seq:
-                directory.append(report)
+                if report["accessionNumber"] not in unlisted:
+                    directory.append(report)
                 end = report["reportDate"]
                 fp = report.get("fp")
                 if fp is None and start:
@@ -56,7 +58,7 @@ def make_inputs(folder, ticker, entries, *, old=(), reviews=()):
                     fp = "FY" if report["form"].startswith("10-K") else (
                         "Q1" if days <= 100 else "Q2" if days <= 195 else "Q3"
                     )
-                reported = report["acceptanceDateTime"][:10]
+                reported = report["filingDate"]
                 standard = [("OperatingIncomeLoss", "USD", start, end, 23),
                             ("Revenues", "USD", start, end, 99)] if start else []
                 for tag, unit, s, e, value in standard + extra:
@@ -96,8 +98,8 @@ def make_inputs(folder, ticker, entries, *, old=(), reviews=()):
     return next(load_sec_archive(folder, tickers=[ticker], companies=[company], tags_file=tags_file))
 
 
-def filing(accession, form, end, accepted, facts, *, start=BEGIN, other=(), fp=None):
-    return sub(accession, form, end, accepted, fp=fp), start, [
+def filing(accession, form, end, accepted, facts, *, start=BEGIN, other=(), fp=None, filed=None):
+    return sub(accession, form, end, accepted, fp=fp, filed=filed), start, [
         (tag, unit, start, end, value) for tag, unit, value in facts
     ] + list(other)
 
@@ -1057,3 +1059,78 @@ def test_conflicted_cumulative_can_preserve_exact_standalone_scope_review(tmp_pa
             and r.concept == "disclosed_sbc_expense"]
     assert [(r.period_kind, r.amount.value, r.status) for r in rows] == [("quarter", 20, "filed")]
     assert rows[0].sources[0].filing_locator == "Compensation Plans report 80 line 1"
+
+
+def reposted_annual(tmp_path, *, filed, accepted="2027-01-20T21:13:45Z", facts=((RD, "USD", 70),)):
+    """An annual listed only as a later repost; Company Facts also keeps the unlisted original."""
+    end = "2025-12-31"
+    return make_inputs(tmp_path, "CRM", [
+        filing("prior", "10-K", "2024-12-31", "2025-02-01T14:00:00Z", [], start="2024-01-01"),
+        filing("q3", "10-Q", "2025-09-30", "2025-11-01T14:00:00Z", [(RD, "USD", 50)]),
+        filing("original", "10-K", end, "2026-02-10T14:00:00Z", facts),
+        filing("repost", "10-K", end, accepted, facts, filed=filed),
+        filing("half", "10-Q", "2026-06-30", "2026-08-01T14:00:00Z", [(RD, "USD", 41)], start="2026-01-01",
+               other=[(RD, "USD", "2026-04-01", "2026-06-30", 21)]),
+    ], unlisted={"original"})
+
+
+@pytest.mark.parametrize("view", ["original", "as_of"])
+def test_reposted_annual_is_available_from_its_filing_date(tmp_path, view):
+    data = reposted_annual(tmp_path, filed="2026-02-10")
+    assert pick(data, R_AND_D, "2026-06-30", "half_year", view=view).amount.value == 41
+    assert pick(data, R_AND_D, "2026-06-30", "quarter", view=view).amount.value == 21
+    # Public from the end of the filing day in New York, not before.
+    def years(as_of):
+        return [r.period_accession for r in data.observations(view=view, as_of=as_of)
+                if r.concept == R_AND_D and r.end == date(2025, 12, 31) and r.period_kind == "year"]
+    assert years(datetime(2026, 2, 11, 4, 59, 59, tzinfo=UTC)) == []
+    assert years(datetime(2026, 2, 11, 5, tzinfo=UTC)) == ["repost"]
+    source = pick(data, R_AND_D, "2025-12-31", "year", view=view).sources[0]
+    assert source.accepted == datetime(2027, 1, 20, 21, 13, 45, tzinfo=UTC)
+    assert source.available == datetime(2026, 2, 11, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("view", ["original", "as_of"])
+def test_genuinely_late_annual_still_cannot_establish_the_next_fiscal_start(tmp_path, view):
+    data = reposted_annual(tmp_path, filed="2027-01-20")
+    rows = [r for r in data.observations(view=view) if r.period_accession == "half" and r.concept == R_AND_D]
+    assert [(r.period_kind, r.amount.value) for r in rows] == [("quarter", 21)]
+
+
+@pytest.mark.parametrize(("filed", "accepted", "available"), [
+    # After-hours acceptance is dated the next business day.
+    ("2026-02-11", "2026-02-10T23:30:00Z", "2026-02-10T23:30:00+00:00"),
+    ("2026-02-10", "2026-02-10T21:00:00Z", "2026-02-10T21:00:00+00:00"),
+    # Up to one day past the end of the filing day, acceptance stands.
+    ("2026-02-10", "2026-02-12T05:00:00Z", "2026-02-12T05:00:00+00:00"),
+    ("2026-02-10", "2026-02-12T05:00:01Z", "2026-02-11T05:00:00+00:00"),
+    # New York is four hours behind UTC in summer.
+    ("2026-07-10", "2026-09-01T14:00:00Z", "2026-07-11T04:00:00+00:00"),
+])
+def test_filing_date_replaces_acceptance_only_when_well_after_it(tmp_path, filed, accepted, available):
+    data = make_inputs(tmp_path, "CRM", [
+        filing("annual", "10-K", "2025-12-31", accepted, [(RD, "USD", 70)], filed=filed),
+    ])
+    source = annual(data, R_AND_D).sources[0]
+    assert source.available == datetime.fromisoformat(available)
+    assert source.accepted == datetime.fromisoformat(accepted)
+
+
+def test_company_facts_accession_missing_from_submissions_is_reported(tmp_path):
+    data = reposted_annual(tmp_path, filed="2026-02-10")
+    assert data.unlisted_filings == (
+        UnlistedFiling(101, "original", "10-K", date(2026, 2, 10), date(2025, 12, 31)),
+    )
+    assert not any(s.accession == "original" for r in data.observations() for s in r.sources)
+
+
+def test_amendment_after_the_filing_date_supersedes_a_repost(tmp_path):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "CRM", [
+        filing("repost", "10-K", end, "2027-01-20T21:13:45Z", [(RD, "USD", 70)], filed="2026-02-10"),
+        filing("amended", "10-K/A", end, "2026-05-01T14:00:00Z", [(RD, "USD", 72)]),
+    ])
+    assert annual(data, R_AND_D).amount.value == 70
+    assert pick(data, R_AND_D, end, "year", view="as_of").amount.value == 72
+    before = datetime(2026, 4, 1, tzinfo=UTC)
+    assert pick(data, R_AND_D, end, "year", view="as_of", as_of=before).amount.value == 70
