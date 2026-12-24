@@ -53,8 +53,18 @@ While automatic promotion is on, a merge replaces a promoted prepared build with
 | A step forward: scheduled to held, announced to effective, pending to scored, pending to parsed, a website-only call given its transcript, unpublished to published | Unpublished, withdrawn, cancelled, superseded or rejected, and a new version of a published document |
 | Task freshness, a failed run included | A price factor that is held |
 | A move around a rate decision or cycle, which Calls doesn't show | A gate or a source, whatever changed |
+| What a score was worked out from: its evidence, market map and rule version | A call linked to a transcript that isn't published yet, which the public views hide |
+| A company leaving the Nifty 50, which arrives as new membership rows: its data is kept, and its index label may lag (Anand, 24 Dec 2026) | A watched table emptied with `truncate` |
 
 Anything the function doesn't name removes the page at once, a table hooked up by a later migration included.
+
+**A migration that changes what Calls or `/earnings` shows must withdraw the pages itself.** The triggers watch rows: replacing a view or a function (the rule for which summaries may be shown, say) changes no row, so every prepared page would stay. End such a migration with:
+
+```sql
+select calls_delivery.invalidate(array['@shared']);
+```
+
+A migration that adds a table those pages read also adds both triggers to it, `calls_revision` and `calls_truncate`, as 0058 and 0059 do.
 
 A normal weekday load writes only the first kind, so its pages stay up. A weekly one does too, except for the companies whose stored data it corrects or replaces. Two consequences to know: for up to 2 hours a page can say its data is current after a task has failed, and a load that outlasts the 2 hours before the worker catches up still ends in 503.
 

@@ -78,6 +78,8 @@ RUN() { psql $H -U postgres -v ON_ERROR_STOP=1 2>&1 <<<"$SETUP $AGE $PAGES $1 $S
 # how long ago the first change came, as if time had passed: moves the recorded start of every revision back
 PASS_TIME() { echo "update calls_delivery.change set changed_at = changed_at - interval '$1' where scope in ('t59-co', 't59-other', '@shared', '@earnings');"; }
 T="(select max(id) from ops.task_run)"
+# the next membership snapshot of the Nifty 50, without t59-co
+LEAVES="insert into equity.index_membership (index_entity_id, snapshot_date, entity_id, raw_file_id) select i.id, '2036-01-03', c.id, (select id from core.raw_file where object_key = 't59/raw') from core.entity i, core.entity c where i.kind = 'index' and i.slug = 'nifty-50' and c.slug = 't59-other';"
 CO="(select id from core.entity where slug = 't59-co')"
 EV() { echo "(select id from core.event where slug = '$1')"; }
 DOC() { echo "(select id from core.document where external_key = '$1')"; }
@@ -104,7 +106,10 @@ check "a scheduled meeting added or held keeps every page" "$(RUN "update core.e
 check "a rate decision's move, which Calls doesn't show, keeps the page when it's rewritten or deleted" "$(RUN "update core.event_reaction set change = 2 where event_id = $(EV t59-meeting); $AGE delete from core.event_reaction where event_id = $(EV t59-meeting);")" "current kept current"
 check "a filing parsed for the first time keeps the page" "$(RUN "update equity.filing set parse_status = 'parsed', parse_note = 'v1', parser_version = '1' where document_id = $(DOC t59-xbrl);")" "current kept current"
 check "a new call published keeps the pages that read it" "$(RUN "update core.document set is_published = true where external_key = 't59-doc-next'; update equity.earnings_call set words = 900, unknown_role_share = 0.1, analysis_version = '1' where event_id = $(EV t59-next); update core.event set is_published = true where slug = 't59-next';")" "kept kept kept"
-check "a call that gains its transcript keeps them" "$(RUN "update core.event set status = 'stored' where slug = 't59-web'; update equity.earnings_call set route = 'exchange_pdf', words = 900, transcript_document_id = $(DOC t59-doc-next) where event_id = $(EV t59-web);")" "kept kept kept"
+check "a call that gains its published transcript keeps them" "$(RUN "update core.document set is_published = true where external_key = 't59-doc-next'; update core.event set status = 'stored' where slug = 't59-web'; update equity.earnings_call set route = 'exchange_pdf', words = 900, transcript_document_id = $(DOC t59-doc-next) where event_id = $(EV t59-web);")" "kept kept kept"
+check "a company leaving the Nifty 50, which arrives as new membership rows, keeps them" "$(RUN "$LEAVES")" "kept kept kept"
+check "a change to only what a score was worked out from keeps the company's page" "$(RUN "update equity.guidance_outcome set inputs = '{\"a\": 2}' where target_key = 't59-scored';")" "current kept current"
+check "so does a new market map or rule version, on a scored target and on a pending one" "$(RUN "update equity.guidance_outcome set map_version = 'm2', rule_version = '2' where target_key in ('t59-scored', 't59-pending');")" "current kept current"
 check "a new AI output published for the first time keeps them" "$(RUN "update core.ai_output set status = 'published' where body = 't59-draft';")" "kept kept kept"
 check "a pending target scored keeps them" "$(RUN "update equity.guidance_outcome set outcome = 'delivered', relation = 'at_or_past', actual = 11, base = 1, reason = null, inputs = '{\"a\": 1}', counted = true where target_key = 't59-pending';")" "current kept current"
 
@@ -126,6 +131,7 @@ check "a held price factor removes it" "$(RUN "insert into equity.adjustment_fac
 check "a results filing superseded by its revision removes it" "$(RUN "update core.event set status = 'superseded' where slug = 't59-results';")" "current gone current"
 check "a results-day move corrected removes it" "$(RUN "update core.event_reaction set change = 2 where event_id = $(EV t59-results);")" "current gone current"
 check "a results-day move deleted removes it" "$(RUN "delete from core.event_reaction where event_id = $(EV t59-results);")" "current gone current"
+check "a scored target whose evidence changes with its figure removes it" "$(RUN "update equity.guidance_outcome set inputs = '{\"a\": 2}', actual = 12 where target_key = 't59-scored';")" "current gone current"
 check "a scored target changed removes it" "$(RUN "update equity.guidance_outcome set outcome = 'missed' where target_key = 't59-scored';")" "current gone current"
 check "a pending target held back removes it" "$(RUN "update equity.guidance_outcome set outcome = 'not_scored', reason = 'scope' where target_key = 't59-pending';")" "current gone current"
 check "a pending target re-described removes it" "$(RUN "update equity.guidance_outcome set revision = 'cut' where target_key = 't59-pending';")" "current gone current"
@@ -134,6 +140,9 @@ check "a call set aside with a reason removes its pages" "$(RUN "update equity.e
 check "a call's quarter corrected removes them" "$(RUN "update equity.earnings_call set fiscal_label = 'Q4 FY26' where event_id = $(EV t59-call);")" "gone gone gone"
 check "transcript text replaced removes them" "$(RUN "delete from core.chunk where document_id = $(DOC t59-doc); insert into core.chunk (document_id, chunk_no, char_start, char_end, body) select $(DOC t59-doc), 0, 0, 60, repeat('y', 60);")" "gone gone gone"
 check "a new version of a published transcript removes them" "$(RUN "insert into core.document (doc_type, entity_id, event_id, title, source_id, external_key, source_url, version_no, supersedes_id, char_count, text_sha256, is_published) select doc_type, entity_id, event_id, title, source_id, external_key, source_url, 2, id, 60, sha256('v2'::bytea), true from core.document where external_key = 't59-doc';")" "gone gone gone"
+check "a call linked to a transcript that isn't published removes its pages" "$(RUN "update core.event set status = 'stored' where slug = 't59-web'; update equity.earnings_call set route = 'exchange_pdf', words = 900, transcript_document_id = $(DOC t59-doc-next) where event_id = $(EV t59-web);")" "gone gone gone"
+check "so does the link on its own" "$(RUN "update equity.earnings_call set transcript_document_id = $(DOC t59-doc-next) where event_id = $(EV t59-web);")" "gone gone gone"
+check "emptying a watched table removes every page" "$(RUN "truncate equity.transcript_page;")" "gone gone gone"
 check "a meeting moved or cancelled removes every page" "$(RUN "update core.event set starts_on = '2026-12-05' where slug = 't59-meeting';")" "gone gone gone"
 
 # ---- the two kinds together, and the limit
@@ -156,6 +165,8 @@ check "a page with no record of when it was superseded isn't served" "$(RUN "$FR
 
 # ---- anything unrecognised, and who may do what
 Q() { psql $H -U postgres -v ON_ERROR_STOP=1 -c "$1" 2>&1 | tail -1; }
+check "every watched table has the truncate trigger" \
+  "$(Q "select count(*) filter (where tgname = 'calls_revision') - count(*) filter (where tgname = 'calls_truncate') || ' ' || (count(*) filter (where tgname = 'calls_truncate') > 0)::text from pg_trigger where not tgisinternal")" "0 true"
 check "a table the rule doesn't name is a withdrawal" "$(Q "select calls_delivery.removes('equity.new_table', null, '{\"id\": 1}')")" t
 # every nullable column of every watched table, filled in on a row a visitor can see: the ones that keep the page
 FILL="select string_agg(k, ' ' order by k) from (select n.nspname || '.' || c.relname || '.' || a.attname as k, calls_delivery.removes(n.nspname || '.' || c.relname,
@@ -206,6 +217,7 @@ equity.filing.fy_start
 equity.filing.parse_note
 equity.filing.parser_version
 equity.guidance.forecast_series_id
+equity.guidance_outcome.map_version
 policy.meeting.has_press_conference
 policy.meeting.meeting_no
 policy.meeting.minutes_due_on

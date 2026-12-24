@@ -91,6 +91,10 @@ begin
 
   changed := array(select a.key from jsonb_each(after_row) a
                    where a.value is distinct from before_row->a.key and a.key <> 'updated_at');
+  -- What a score was worked out from: no page or view shows these. A new call rewrites a company's older targets this way.
+  if relation = 'equity.guidance_outcome' then
+    changed := array(select key from unnest(changed) as key where key <> all (array['inputs', 'map_version', 'rule_version']));
+  end if;
   -- A pending target that is scored, or still pending on newer figures.
   if relation = 'equity.guidance_outcome' and before_row->>'outcome' = 'pending'
     and after_row->>'outcome' in ('pending', 'delivered', 'missed') then
@@ -150,6 +154,14 @@ begin
   -- Jobs can refresh bookkeeping without changing any displayed data.
   if before_row - 'updated_at' is not distinct from after_row - 'updated_at' then return null; end if;
   removes := calls_delivery.removes(tg_table_schema || '.' || tg_table_name, before_row, after_row);
+  -- A call linked to a transcript that isn't published yet: the public views hide the call until it is. `removes()` sees
+  -- only the row, so this is asked here.
+  if tg_table_schema || '.' || tg_table_name = 'equity.earnings_call' and tg_op = 'UPDATE'
+    and before_row->'transcript_document_id' is distinct from after_row->'transcript_document_id'
+    and exists (select 1 from core.document d
+                where d.id = (after_row->>'transcript_document_id')::bigint and not d.is_published) then
+    removes := true;
+  end if;
 
   foreach row_data in array array[before_row, after_row] loop
     continue when row_data is null;
@@ -248,6 +260,25 @@ begin
   if shared_changed then scopes := array_append(scopes, '@shared'); end if;
   if cardinality(scopes) > 0 then perform calls_delivery.invalidate(scopes, removes); end if;
   return null;
+end $$;
+
+-- A truncate fires no row trigger, and it takes rows away from every page at once: all of them are withdrawn.
+create function calls_delivery.truncated() returns trigger
+language plpgsql security definer set search_path = pg_catalog as $$
+begin
+  perform calls_delivery.invalidate(array['@shared'], true);
+  return null;
+end $$;
+revoke all on function calls_delivery.truncated() from public;
+
+do $$
+declare
+  watched regclass;
+begin
+  for watched in select tgrelid::regclass from pg_trigger where tgname = 'calls_revision' and not tgisinternal loop
+    execute format('create trigger calls_truncate after truncate on %s
+                    for each statement execute function calls_delivery.truncated()', watched);
+  end loop;
 end $$;
 
 -- Every prepared page and when it stops being served: its own expiry (the clock deadline plus the worker's grace), or
