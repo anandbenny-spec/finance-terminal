@@ -14,7 +14,7 @@ import type { TaskFreshnessRow } from "@/lib/queries/api";
 import type { EarningsListData } from "@/lib/queries/calls";
 import { panelFreshness } from "@/lib/shell/freshness";
 
-export const EARNINGS_DESCRIPTION = "The latest earnings call of each Nifty 50 company, with its AI summary and the figures management gave";
+export const EARNINGS_DESCRIPTION = "The latest earnings call of each Indian company covered here, with its AI summary and the figures management gave";
 const TASKS = PREVIEW_FEEDS.calls;
 
 export function EarningsList({ data, freshness }: { data: EarningsListData; freshness: TaskFreshnessRow[] | null }) {

@@ -308,6 +308,17 @@ export async function readCompanyMarket(slug: string): Promise<"IN" | "US" | nul
   return entry.row?.market ?? null;
 }
 
+/** The indexes the company is in now, for the tab's description: a company that has left one keeps its page (#620). Empty when
+ * it is in none, or when the read fails, and the description then claims no index. */
+export async function readCompanyIndexes(slug: string): Promise<string[]> {
+  const entry = await readCompanyEntry(slug);
+  if (!entry.ok) {
+    if (entry.client) logFailure(`${slug} indexes`, entry.error);
+    return [];
+  }
+  return entry.row?.index_slugs ?? [];
+}
+
 /** What one tab reads; exactly one field is set, the rest null. */
 export type TabData = {
   overview: OverviewData | null;

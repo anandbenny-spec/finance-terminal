@@ -24,7 +24,7 @@ export function generateStaticParams(): { slug: string }[] {
 
 export const metadata: Metadata = {
   title: "Value chain · Finance Terminal",
-  description: "Where a Nifty 50 company buys from, how it sells and how much of that runs through its own group, from its BRSR filings. Informational only, not investment advice.",
+  description: "Where a company buys from, how it sells and how much of that runs through its own group, from its BRSR filings. Informational only, not investment advice.",
 };
 
 async function Content({ slug, searchParams }: { slug: string; searchParams: Props["searchParams"] }) {

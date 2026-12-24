@@ -10,7 +10,7 @@ import { readFreshness } from "@/lib/queries/shell";
 
 export const metadata: Metadata = {
   title: "Earnings calls · Finance Terminal",
-  description: "The latest earnings call of each Nifty 50 company, with its AI summary and the figures management gave. Informational only, not investment advice.",
+  description: "The latest earnings call of each Indian company covered here, with its AI summary and the figures management gave. Informational only, not investment advice.",
 };
 
 export default async function EarningsPage() {

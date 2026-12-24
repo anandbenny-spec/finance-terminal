@@ -10,10 +10,12 @@ const exists = vi.fn<(slug: string) => Promise<boolean | null>>();
 const readPage = vi.fn<(slug: string, tab: string, call?: string) => Promise<{ ok: false }>>();
 const name = vi.fn<(slug: string) => Promise<string | null>>();
 const market = vi.fn<(slug: string) => Promise<"IN" | "US" | null>>(() => Promise.resolve("IN"));
+const indexes = vi.fn<(slug: string) => Promise<string[]>>(() => Promise.resolve(["nifty-50"]));
 vi.mock("@/lib/queries/company", () => ({
   readCompanyExists: (slug: string) => exists(slug),
   readCompanyName: (slug: string) => name(slug),
   readCompanyMarket: (slug: string) => market(slug),
+  readCompanyIndexes: (slug: string) => indexes(slug),
   readCompanyPage: (slug: string, tab: string, call?: string) => readPage(slug, tab, call),
 }));
 vi.mock("@/lib/queries/shell", () => ({ readFreshness: () => Promise.resolve({ ok: false }) }));
@@ -62,5 +64,25 @@ describe("the company page's title", () => {
   it("keeps the plain title when the name can't be read or no company has the slug", async () => {
     name.mockResolvedValue(null);
     expect((await route.generateMetadata(props("nope"))).title).toBe("Company · Finance Terminal");
+  });
+});
+
+// #620: a company that has left the Nifty 50 keeps its page, which must not call it a Nifty 50 company.
+describe("the company page's description", () => {
+  const described = async () => (await route.generateMetadata(props("tcs"))).description;
+
+  it.each([
+    ["in the index", ["nifty-100", "nifty-50"], "A Nifty 50 company's price, "],
+    ["having left it", ["nifty-next-50"], "An Indian listed company's price, "],
+    ["in no index, or unread", [], "An Indian listed company's price, "],
+  ])("says what an Indian company is, %s", async (_label, slugs, start) => {
+    indexes.mockResolvedValueOnce(slugs);
+    expect(await described()).toContain(start);
+  });
+
+  it("is unchanged for a US company", async () => {
+    market.mockResolvedValueOnce("US");
+    indexes.mockResolvedValueOnce([]);
+    expect(await described()).toMatch(/^A Dow 30 company's /);
   });
 });

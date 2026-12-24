@@ -25,7 +25,7 @@ import {
   type FilterKey,
   type Filters,
 } from "@/lib/equity/screener";
-import { symbolOf, UNIVERSE } from "@/lib/equity/company";
+import { SCREENED, symbolOf, UNIVERSE } from "@/lib/equity/company";
 import {
   formatAmount,
   formatAxisNumber,
@@ -271,7 +271,7 @@ export function ScreenerView({
         variant="flush"
         subtitle={
           <>
-            Which {universe} companies fit my filters, and what does today&apos;s price imply?{" "}
+            Which {SCREENED[market]} companies fit my filters, and what does today&apos;s price imply?{" "}
             {snapshot && <>Weekly snapshot of {formatDate(snapshot)}; </>}
             <span role="status">
               {shown.length} of {rows.length} companies
