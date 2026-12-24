@@ -39,7 +39,17 @@ describe("databaseConnection", () => {
   it("accepts each target's own worker and reader, and always verifies the server", () => {
     expect(databaseConnection(good)).toEqual({ connectionString: good.dsn, ssl: { ca: CA, rejectUnauthorized: true } });
     expect(databaseConnection({ ...good, role: "reader", dsn: `postgresql://calls620_reader:pw@db.${production}.supabase.co:5432/postgres` }).ssl).toBeDefined();
-    expect(databaseConnection({ ...good, dsn: `postgresql://calls_preview_worker.${dev}:pw@${pool}`, apiUrl: api(dev), expected: "dev" }).ssl).toBeDefined();
+    expect(databaseConnection({ ...good, dsn: `postgresql://calls620_worker.${dev}:pw@${pool}`, apiUrl: api(dev), expected: "dev" }).ssl).toBeDefined();
+    expect(databaseConnection({ ...good, role: "reader", dsn: `postgresql://calls620_reader.${dev}:pw@${pool}`, apiUrl: api(dev), expected: "dev" }).ssl).toBeDefined();
+  });
+
+  it.each([
+    ["the reader's login in the worker", "worker", "calls620_reader"],
+    ["the worker's login in the reader", "reader", "calls620_worker"],
+    ["another Calls login", "worker", "calls_preview_worker"],
+  ] as const)("refuses %s on dev", (_label, role, login) => {
+    const dsn = `postgresql://${login}.${dev}:pw@${pool}`;
+    expect(() => databaseConnection({ ...good, role, dsn, apiUrl: api(dev), expected: "dev" })).toThrow(`the login is not dev's ${role}`);
   });
 
   it.each([

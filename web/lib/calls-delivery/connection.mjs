@@ -29,7 +29,7 @@ export function databaseConnection({ role, dsn, ca, apiUrl, expected, now = Date
   const pooled = new RegExp(`^aws-\\d+-${region}\\.pooler\\.supabase\\.com$`).test(url.hostname);
   if (!direct && !pooled) refuse(`the host is not ${name}'s`);
   const login = direct ? user : user.endsWith(`.${ref}`) ? user.slice(0, -ref.length - 1) : null;
-  if (!login || !(logins ? login === logins[role] : /^calls[a-z0-9]*_[a-z0-9_]+$/.test(login))) {
+  if (!login || login !== logins?.[role]) {
     refuse(`the login is not ${name}'s ${role}`);
   }
   return { connectionString: dsn, ssl: { ca: certificateAuthority(ca, now, refuse), rejectUnauthorized: true } };

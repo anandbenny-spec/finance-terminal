@@ -2,7 +2,8 @@
   "dev": {
     "ref": "dnfulsczzpedutbmaxao",
     "region": "ap-south-1",
-    "vercel": "preview"
+    "vercel": "preview",
+    "logins": { "reader": "calls620_reader", "worker": "calls620_worker" }
   },
   "production": {
     "ref": "zujmdgfmucuacsqqlrey",

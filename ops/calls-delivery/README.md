@@ -70,7 +70,7 @@ A normal weekday load writes only the first kind, so its pages stay up. A weekly
 
 ## Targets and connections
 
-`web/lib/calls-delivery/targets.json` names the two projects. The reader, the worker and `bundle.py` all read it, and nothing falls back from one project to the other. A hosted connection must match one project in its Data API URL, its host or pooler region, and its login (`calls620_reader` and `calls620_worker` on production), on port 5432, with a CA certificate that is current. The server's certificate and host name are always verified. Vercel's production site accepts production only, and a preview accepts dev only.
+`web/lib/calls-delivery/targets.json` names the two projects. The reader, the worker and `bundle.py` all read it, and nothing falls back from one project to the other. A hosted connection must match one project in its Data API URL, its host or pooler region, and its login (`calls620_reader` for the reader and `calls620_worker` for the worker, on either), on port 5432, with a CA certificate that is current. The server's certificate and host name are always verified. Vercel's production site accepts production only, and a preview accepts dev only.
 
 ## The worker run
 
