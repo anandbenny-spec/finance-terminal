@@ -202,7 +202,7 @@ class EquityRateReactions(Task):
                         elif (n.pre_date, n.post_date) != (x.pre_date, x.post_date):
                             r.pair_mismatch += 1
         # the stored rows in this task's scope: its windows on its subjects, on decisions and cycles only. A results filing's
-        # d1 and d5 rows use the same window keys and belong to equity.results_reactions, which writes each once (#620)
+        # d1 and d5 rows use the same window keys and belong to equity.results_reactions, which corrects its own (#620)
         scope_companies = [eid for eid, _ in companies]
         stored = {(e, s, c, w): rest for e, s, c, w, *rest in tx.execute(
             """select r.event_id, r.series_id, r.entity_id, r.window_key, r.source_id, r.pre_date, r.post_date, r.pre_value,
