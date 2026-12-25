@@ -57,7 +57,8 @@ class UnlistedFiling:
     accession: str
     form: str
     filed: date
-    latest_period_end: date
+    # None when no fact dates a period end: cover-page (dei) facts carry the cover's date.
+    latest_period_end: date | None
 
 
 @dataclass(frozen=True)
@@ -140,10 +141,49 @@ class _Submission:
     available: datetime
     report_end: date
     document: str
+    filed: date
 
     @property
     def amendment(self) -> bool:
         return self.form.endswith("/A")
+
+    @property
+    def repost(self) -> bool:
+        return self.available != self.accepted
+
+
+def _after(a: _Submission, b: _Submission) -> bool:
+    """Whether SEC's dates show that a was filed after b."""
+    if not (a.repost or b.repost):
+        return a.available > b.available
+    # A repost's original was filed at an unknown time on its filing date, and
+    # SEC dates an after-hours filing to the next business day.
+    return a.filed > b.filed or (not a.repost and a.available > b.available)
+
+
+def _unordered(a: _Submission, b: _Submission) -> bool:
+    """Whether two submissions for one CIK, report end and base form have no verified filing order."""
+    if not (a.repost or b.repost):
+        return a.available == b.available
+    if a.amendment != b.amendment:
+        # An amendment follows the report it amends (_follows).
+        return False
+    later, earlier = _after(a, b), _after(b, a)
+    if not later and not earlier:
+        # One filing date. A listed report and a repost of the same form are
+        # the original and its copy; any other pair could be in either order.
+        return a.amendment or (a.repost and b.repost)
+    # The reader orders by availability, so the dates must agree with it.
+    return later == earlier or later != (a.available > b.available)
+
+
+def _follows(amendment: _Submission, base: _Submission) -> bool:
+    """Whether an amendment counts as filed after the report it amends."""
+    if amendment.available > base.available:
+        return True
+    # A repost counts from the end of its filing date. An amendment filed that
+    # day still follows the report it amends, unless the dates show otherwise.
+    return (amendment.repost or base.repost) and not _after(base, amendment)
 
 
 @dataclass(frozen=True)
@@ -361,14 +401,16 @@ class IssuerFacts:
             raise ValueError(f"unknown SEC view: {view}")
         amendments: _Amendments = {}
         originals: dict[tuple[date, str], _Report] = {}
-        simultaneous: dict[tuple[int, date, str, datetime], str] = {}
+        seen: dict[tuple[int, date, str], list[_Submission]] = {}
         for report in sorted(reports, key=lambda r: (r.meta.available, r.meta.accession)):
             m = report.meta
             if view == "as_of" or not m.amendment:
-                key_at_time = (m.cik, m.report_end, m.form.removesuffix("/A"), m.available)
-                other = simultaneous.setdefault(key_at_time, m.accession)
-                if other != m.accession:
-                    raise ValueError(f"Simultaneous SEC filings have no verified order: {other}, {m.accession}.")
+                group = seen.setdefault((m.cik, m.report_end, m.form.removesuffix("/A")), [])
+                for other in group:
+                    if _unordered(other, m):
+                        kind = "Reposted" if other.repost or m.repost else "Simultaneous"
+                        raise ValueError(f"{kind} SEC filings have no verified order: {other.accession}, {m.accession}.")
+                group.append(m)
             # Submission-only identities participate in collision detection,
             # but ordinary metadata alone is not a period or amendment fact.
             if report.facts is None and m.form not in {"10-KT", "10-QT"}:
@@ -424,7 +466,7 @@ class IssuerFacts:
         start = period.start if presentation == "primary" else period.quarter_start
         kind = period.kind if presentation == "primary" else "quarter"
         latest = amendments.get((m.cik, m.report_end, m.form), ())
-        reports = [period.report, *(r for r in latest if r.meta.available > m.available
+        reports = [period.report, *(r for r in latest if _follows(r.meta, m)
                                     and (cutoff is None or r.meta.available <= cutoff))]
         current = None
         skipped: list[_Report] = []
@@ -645,8 +687,29 @@ def _submission_rows(columns: dict, cik: int) -> Iterator[_Submission]:
             instant = datetime.fromisoformat(accepted)
             if instant.utcoffset() is None:
                 raise ValueError(f"{accession}: submissions acceptance timestamp must have an offset")
-            available = _available_at(accession, instant, date.fromisoformat(filed))
-            yield _Submission(cik, accession, form, instant, available, date.fromisoformat(end), document)
+            filing_date = date.fromisoformat(filed)
+            available = _available_at(accession, instant, filing_date)
+            yield _Submission(cik, accession, form, instant, available, date.fromisoformat(end), document, filing_date)
+
+
+def _note_unlisted(
+    unlisted: dict[str, UnlistedFiling], cik: int, entry: dict, listed: set[str], floor: date, *,
+    period_end: bool,
+) -> None:
+    accession, filed, end = entry.get("accn"), entry.get("filed"), entry.get("end")
+    # Older directories are not read, so only judge filings inside the loaded range:
+    # like edgar.filings_of, skip an entry without a filing date.
+    if (not accession or accession in listed or not edgar.report_form(entry.get("form") or "")
+            or not filed or (filed := date.fromisoformat(filed)) < floor):
+        return
+    end = date.fromisoformat(end) if period_end and end else None
+    known = unlisted.get(accession)
+    ends = [d for d in (end, known.latest_period_end if known else None) if d is not None]
+    unlisted[accession] = UnlistedFiling(cik, accession, entry["form"], filed, max(ends, default=None))
+
+
+def _listed_reports(columns: dict) -> set[str]:
+    return {a for a, form in zip(columns["accessionNumber"], columns["form"], strict=True) if edgar.report_form(form)}
 
 
 def _read_reports(
@@ -658,28 +721,27 @@ def _read_reports(
         name = f"CIK{cik:010d}.json"
         directory = _json_member(submissions_zip, name)["filings"]
         submissions = {r.accession: r for r in _submission_rows(directory["recent"], cik)}
+        # A listed report without a report date is not used, but it is not missing either.
+        listed = _listed_reports(directory["recent"])
         for entry in directory["files"]:
             if date.fromisoformat(entry["filingTo"]) >= historical_floor:
-                for report in _submission_rows(_json_member(submissions_zip, entry["name"]), cik):
+                columns = _json_member(submissions_zip, entry["name"])
+                listed |= _listed_reports(columns)
+                for report in _submission_rows(columns, cik):
                     submissions.setdefault(report.accession, report)
         source = _json_member(facts_zip, name)
         if int(source["cik"]) != cik:
             raise ValueError(f"{name}: unexpected Company Facts CIK")
-        listed = submissions.keys()
         submissions = {a: r for a, r in submissions.items() if r.report_end >= historical_floor}
+        # Every taxonomy names accessions; cover-page (dei) facts are not dated at a period end.
+        for taxonomy, concepts in source["facts"].items():
+            for body in concepts.values():
+                for entries in body.get("units", {}).values():
+                    for entry in entries:
+                        _note_unlisted(unlisted, cik, entry, listed, historical_floor, period_end=taxonomy != "dei")
         fiscal_periods: dict[str, set[str]] = {}
         for body in source["facts"].get("us-gaap", {}).values():
             for unit, entries in body["units"].items():
-                for entry in entries:
-                    accession = entry.get("accn")
-                    # Older directories are not read, so only judge filings inside the loaded range.
-                    if (accession and accession not in listed and edgar.report_form(entry.get("form") or "")
-                            and (filed := date.fromisoformat(entry["filed"])) >= historical_floor):
-                        end = date.fromisoformat(entry["end"])
-                        known = unlisted.get(accession)
-                        unlisted[accession] = UnlistedFiling(
-                            cik, accession, entry["form"], filed, max(end, known.latest_period_end) if known else end,
-                        )
                 body["units"][unit] = [
                     entry for entry in entries
                     if (meta := submissions.get(entry.get("accn"))) and entry.get("form") == meta.form

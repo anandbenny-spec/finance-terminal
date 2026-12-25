@@ -139,7 +139,15 @@ late. Each source keeps both `accepted`, SEC's own timestamp, and `available`.
 For a repost this trusts SEC's filing date: the reader cannot prove that it
 repeats the original's figures. A periodic accession present in Company Facts
 but absent from Submissions is not used, and is listed in
-`IssuerFacts.unlisted_filings`.
+`IssuerFacts.unlisted_filings`. Facts of every taxonomy name such accessions,
+cover-page (`dei`) facts included; its latest period end comes only from facts
+dated at a period end, so an accession with cover-page facts alone is listed
+without one. A periodic report that Submissions lists with a blank report date
+is not missing, so `unlisted_filings` leaves it out; its facts stay unused,
+because it has no verified report end. Like the shared Company Facts parser,
+the check skips a fact without a filing date, since it cannot tell whether
+the filing is in the loaded range; a fact without a period end still names
+its accession.
 Salesforce's year to January 2021 has both: `0001108524-22-000008` is the
 repost and `0001108524-21-000014` the unlisted original.
 
@@ -180,3 +188,22 @@ scope review and provenance may differ. The original view excludes amendments
 and historical cutoffs exclude filings accepted after the cutoff. Candidate
 facts remain accessible independently. Simultaneous reports for different
 periods retain their separate identities.
+
+A repost shares its availability time, the end of its filing date, with
+every other repost from that date, but its original was filed at an unknown
+time on that date (SEC dates an after-hours filing to the next business day).
+So when a repost is involved, the filing order comes from the filing dates and
+the form, not from the repost's acceptance. Within one filing date an amendment follows the
+report it amends: a reposted 10-K/A supersedes a reposted 10-K from the same
+filing date in the as-of view, whichever repost SEC accepted first. An
+amendment filed on a reposted report's filing date, or later, supersedes the
+repost too, even when SEC accepted it before the end of that date (during the
+day, or after hours the evening before); before the repost is available there
+is no report for it to amend, so the period has no row. An amendment with an
+earlier filing date supersedes the repost only if SEC accepted it after the
+repost became available. A listed report and a repost of the same form and filing date are taken as the
+original and its copy, and the listed one stays selected. Any other pair of
+the same base form and kind (two reports or two amendments) from one filing
+date, with at least one repost, has no verified order, and neither has a pair
+whose filing dates and availability times point in opposite orders. Both
+raise an explicit error like simultaneous submissions.

@@ -40,8 +40,11 @@ def one_report(accession="report", start=BEGIN, end="2025-12-31", form="10-K"):
     return sub(accession, form, end, "2026-02-01T14:00:00Z"), start
 
 
-def make_inputs(folder, ticker, entries, *, old=(), reviews=(), unlisted=()):
-    """Each entry has submission metadata, its primary start, and (tag, unit, start, end, value) facts."""
+def make_inputs(folder, ticker, entries, *, old=(), reviews=(), unlisted=(), blank=(), edit_facts=None):
+    """Each entry has submission metadata, its primary start, and (tag, unit, start, end, value) facts.
+
+    Submissions lists `blank` accessions with an empty report date; `edit_facts` may change a CIK's Company Facts.
+    """
     company = UsCompany(ticker, ticker, ticker, 101, "NYSE", 12, 1, "test", "operating",
                         predecessor_ciks=(100,) if old else ())
     with ZipFile(folder / "companyfacts.zip", "w") as facts, ZipFile(folder / "submissions.zip", "w") as submissions:
@@ -50,7 +53,7 @@ def make_inputs(folder, ticker, entries, *, old=(), reviews=(), unlisted=()):
             directory = []
             for report, start, extra in seq:
                 if report["accessionNumber"] not in unlisted:
-                    directory.append(report)
+                    directory.append(report | {"reportDate": ""} if report["accessionNumber"] in blank else report)
                 end = report["reportDate"]
                 fp = report.get("fp")
                 if fp is None and start:
@@ -79,9 +82,10 @@ def make_inputs(folder, ticker, entries, *, old=(), reviews=(), unlisted=()):
             else:
                 recent, files = columns, []
             submissions.writestr(name, json.dumps({"filings": {"recent": recent, "files": files}}))
-            facts.writestr(name, json.dumps({"cik": cik, "facts": {
-                "us-gaap": {tag: {"units": values} for tag, values in table.items()}
-            }}))
+            document = {"cik": cik, "facts": {"us-gaap": {tag: {"units": values} for tag, values in table.items()}}}
+            if edit_facts:
+                edit_facts(cik, document)
+            facts.writestr(name, json.dumps(document))
     tags_file = TAGS_FILE
     if reviews:
         config = yaml.safe_load(TAGS_FILE.read_text())
@@ -1160,3 +1164,133 @@ def test_amendment_after_the_filing_date_supersedes_a_repost(tmp_path):
     assert pick(data, R_AND_D, end, "year", view="as_of").amount.value == 72
     before = datetime(2026, 4, 1, tzinfo=UTC)
     assert pick(data, R_AND_D, end, "year", view="as_of", as_of=before).amount.value == 70
+
+
+REPOST_AMENDMENT = "0000000101-27-000002"
+FILED = "2026-02-10"
+# The end of the filing date in New York, when both reposts become available.
+FILING_DAY_END = datetime(2026, 2, 11, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("view", ["original", "as_of"])
+def test_reposts_from_one_filing_date_are_ordered_by_form(tmp_path, view):
+    # The amendment's repost was accepted first: acceptance says nothing about the originals' order.
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "CRM", [
+        filing(REPOST, "10-K", end, "2027-01-21T21:13:45Z", [(RD, "USD", 70)], filed=FILED),
+        filing(REPOST_AMENDMENT, "10-K/A", end, "2027-01-20T21:13:45Z", [(RD, "USD", 72)], filed=FILED),
+    ])
+    expected = 72 if view == "as_of" else 70
+    assert pick(data, R_AND_D, end, "year", view=view).amount.value == expected
+    assert pick(data, R_AND_D, end, "year", view=view, as_of=FILING_DAY_END).amount.value == expected
+    assert not list(data.observations(view=view, as_of=datetime(2026, 2, 11, 4, 59, 59, tzinfo=UTC)))
+
+
+@pytest.mark.parametrize(("entries", "views"), [
+    # Two reposts of one form and filing date.
+    ([(REPOST, "10-K", "2027-01-20T21:13:45Z", FILED), (REPOST_AMENDMENT, "10-K", "2027-01-21T21:13:45Z", FILED)],
+     ("original", "as_of")),
+    ([("listed", "10-K", "2026-02-01T14:00:00Z", None), (REPOST, "10-K/A", "2027-01-20T21:13:45Z", FILED),
+      (REPOST_AMENDMENT, "10-K/A", "2027-01-21T21:13:45Z", FILED)], ("as_of",)),
+    # A listed amendment and a reposted one from its filing date: either may be the later.
+    ([("listed", "10-K", "2026-02-01T14:00:00Z", None), ("amended", "10-K/A", "2026-02-10T15:00:00Z", None),
+      (REPOST_AMENDMENT, "10-K/A", "2027-01-20T21:13:45Z", FILED)], ("as_of",)),
+    ([(REPOST, "10-K", "2027-01-21T21:13:45Z", FILED), ("amended", "10-K/A", "2026-02-10T15:00:00Z", None),
+      (REPOST_AMENDMENT, "10-K/A", "2027-01-20T21:13:45Z", FILED)], ("as_of",)),
+    # Accepted after hours on the repost's filing date, so dated the next day: later by date, earlier by
+    # availability, and the reader orders by availability.
+    ([(REPOST, "10-K", "2027-01-21T21:13:45Z", FILED), ("amended", "10-K/A", "2026-02-10T23:30:00Z", "2026-02-11"),
+      (REPOST_AMENDMENT, "10-K/A", "2027-01-20T21:13:45Z", FILED)], ("as_of",)),
+    ([(REPOST, "10-K", "2027-01-21T21:13:45Z", FILED), ("late", "10-K", "2026-02-10T23:30:00Z", "2026-02-11")],
+     ("original", "as_of")),
+], ids=["two-annuals", "two-amendments", "listed-and-reposted-amendment", "beside-a-reposted-annual",
+        "after-hours-amendment", "after-hours-annual"])
+def test_repost_without_a_verified_order_still_fails_closed(tmp_path, entries, views):
+    data = make_inputs(tmp_path, "CRM", [
+        filing(accession, form, "2025-12-31", accepted, [(RD, "USD", value)], filed=filed)
+        for value, (accession, form, accepted, filed) in enumerate(entries, start=70)
+    ])
+    for view in views:
+        with pytest.raises(ValueError, match="no verified order"):
+            list(data.observations(view=view))
+
+
+@pytest.mark.parametrize(("accepted", "filed"), [
+    ("2026-02-10T21:00:00Z", FILED),  # 16:00 in New York on the repost's filing date
+    ("2026-02-10T01:00:00Z", FILED),  # after hours the evening before, dated to the filing date
+    ("2026-02-10T23:30:00Z", "2026-02-11"),  # after hours on the filing date, dated to the next day
+])
+def test_same_day_amendment_supersedes_a_repost(tmp_path, accepted, filed):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "CRM", [
+        filing(REPOST, "10-K", end, "2027-01-20T21:13:45Z", [(RD, "USD", 70)], filed=FILED),
+        filing("amended", "10-K/A", end, accepted, [(RD, "USD", 72)], filed=filed),
+    ])
+    assert annual(data, R_AND_D).amount.value == 70
+    assert pick(data, R_AND_D, end, "year", view="as_of").amount.value == 72
+    assert pick(data, R_AND_D, end, "year", view="as_of", as_of=FILING_DAY_END).amount.value == 72
+    # Until the repost is available there is no report for the amendment to amend.
+    assert not list(data.observations(view="as_of", as_of=datetime(2026, 2, 11, 4, 59, 59, tzinfo=UTC)))
+
+
+COVER = "0000000101-26-000009"
+
+
+def cover_fact(accession, end="2026-02-05"):
+    """A cover-page share count, dated on the cover rather than at a period end."""
+    def edit(cik, document):
+        document["facts"]["dei"] = {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
+            {"end": end, "val": 1000, "accn": accession, "fy": 2025, "fp": "FY", "form": "10-K", "filed": FILED},
+        ]}}}
+    return edit
+
+
+def test_accession_with_only_cover_page_facts_is_reported(tmp_path):
+    data = make_inputs(tmp_path, "CRM", [filing("listed", "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [])],
+                       edit_facts=cover_fact(COVER))
+    assert data.unlisted_filings == (UnlistedFiling(101, COVER, "10-K", date(2026, 2, 10), None),)
+
+
+def test_cover_page_date_is_not_a_period_end(tmp_path):
+    data = make_inputs(tmp_path, "CRM", [
+        filing(ORIGINAL, "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [(RD, "USD", 70)]),
+        filing("q1", "10-Q", "2026-03-31", "2026-05-01T14:00:00Z", [(RD, "USD", 20)], start="2026-01-01"),
+    ], unlisted={ORIGINAL}, edit_facts=cover_fact(ORIGINAL))
+    assert data.unlisted_filings == (UnlistedFiling(101, ORIGINAL, "10-K", date(2026, 2, 10), date(2025, 12, 31)),)
+
+
+def test_listed_filing_with_a_blank_report_date_is_not_reported_missing(tmp_path):
+    data = make_inputs(tmp_path, "CRM", [
+        filing("blank", "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [(RD, "USD", 70)]),
+        filing("q1", "10-Q", "2026-03-31", "2026-05-01T14:00:00Z", [(RD, "USD", 20)], start="2026-01-01"),
+    ], blank={"blank"})
+    assert data.unlisted_filings == ()
+    # Without a report date its facts are still not used.
+    assert not any(s.accession == "blank" for r in data.observations() for s in r.sources)
+
+
+@pytest.mark.parametrize(("key", "expected"), [
+    # Without a filing date the reader cannot tell whether the accession is in the loaded range.
+    ("filed", ()),
+    ("end", (UnlistedFiling(101, ORIGINAL, "10-K", date(2026, 2, 10), None),)),
+])
+def test_unlisted_entry_without_a_date_does_not_stop_the_reader(tmp_path, key, expected):
+    def edit(cik, document):
+        for body in document["facts"]["us-gaap"].values():
+            for entries in body["units"].values():
+                for entry in entries:
+                    if entry["accn"] == ORIGINAL:
+                        del entry[key]
+    data = make_inputs(tmp_path, "CRM", [
+        filing("listed", "10-K", "2024-12-31", "2025-02-10T14:00:00Z", [(RD, "USD", 60)], start="2024-01-01"),
+        filing(ORIGINAL, "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [(RD, "USD", 70)]),
+    ], unlisted={ORIGINAL}, edit_facts=edit)
+    assert data.unlisted_filings == expected
+
+
+def test_concept_without_units_in_another_taxonomy_is_skipped(tmp_path):
+    def edit(cik, document):
+        document["facts"]["dei"] = {"EntityPublicFloat": {"label": "Public float"}}
+    data = make_inputs(tmp_path, "CRM", [filing("listed", "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [])],
+                       edit_facts=edit)
+    assert data.unlisted_filings == ()
