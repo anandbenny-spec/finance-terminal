@@ -4,7 +4,7 @@
 // SheetTrigger, SheetClose, SheetContent, SheetTitle); C3 added the bottom side (a citation's passage on touch).
 // Written by hand in C2: Claude's shells can't reach ui.shadcn.com, so `shadcn add sheet` can't run there
 // (web/README.md). Restyled by the tokens only. Layer 50 (Design 01 §2.5); the page behind is dimmed with the canvas colour. Radix traps focus inside, closes on Esc and
-// returns focus to the trigger.
+// returns focus to the trigger. The scrim is --overlay (black in both themes): --canvas turns white in light.
 import * as React from "react"
 import { cn } from "cn"
 import { X } from "lucide-react"
@@ -35,7 +35,7 @@ function SheetContent({
 }: React.ComponentProps<typeof SheetPrimitive.Content> & { side?: "left" | "right" | "bottom"; closeLabel?: string }) {
   return (
     <SheetPrimitive.Portal>
-      <SheetPrimitive.Overlay data-slot="sheet-overlay" className="fixed inset-0 z-50 bg-canvas/80" />
+      <SheetPrimitive.Overlay data-slot="sheet-overlay" className="fixed inset-0 z-50 bg-overlay/80" />
       <SheetPrimitive.Content
         data-slot="sheet-content"
         aria-describedby={undefined}

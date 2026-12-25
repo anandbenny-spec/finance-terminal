@@ -4,6 +4,7 @@ import type { Metadata, Viewport } from "next";
 import { AppShell } from "@/components/shell/AppShell";
 import { SITE_DESCRIPTION, SITE_NAME, siteOrigin } from "@/lib/site";
 import { readOgTokens } from "@/lib/og/tokens";
+import { THEME_BOOT_SCRIPT, THEME_CHROME_SCRIPT } from "@/lib/theme";
 import { plexMono, plexSans } from "./fonts";
 import "./globals.css";
 
@@ -25,13 +26,19 @@ export const viewport: Viewport = {
   colorScheme: "dark",
 };
 
-// Fonts: Design 01 §2.7 (fonts.ts). `dark`: the site is dark only, and globals.css keeps shadcn's class-based
-// `dark:` variant so its primitives look the same whatever the viewer's OS setting (see globals.css, part 1).
+// Fonts: Design 01 §2.7 (fonts.ts). `dark` is the default: globals.css keeps shadcn's class-based `dark:`
+// variant so its primitives look the same whatever the viewer's OS setting (see globals.css, part 1).
+// The boot script reads the stored choice and may switch to light before first paint. suppressHydrationWarning
+// lets that class change stand. Pages stay prerendered: this layout never reads cookies or headers.
 // Every page renders inside the shell (C2: Design 01 §4.1, §5.1).
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${plexSans.variable} ${plexMono.variable} dark h-full`}>
+    <html lang="en" className={`${plexSans.variable} ${plexMono.variable} dark h-full`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
+      </head>
       <body className="min-h-full">
+        <script dangerouslySetInnerHTML={{ __html: THEME_CHROME_SCRIPT }} />
         <AppShell>{children}</AppShell>
       </body>
     </html>
