@@ -144,7 +144,10 @@ cover-page (`dei`) facts included; its latest period end comes only from facts
 dated at a period end, so an accession with cover-page facts alone is listed
 without one. A periodic report that Submissions lists with a blank report date
 is not missing, so `unlisted_filings` leaves it out; its facts stay unused,
-because it has no verified report end.
+because it has no verified report end. Like the shared Company Facts parser,
+the check skips a fact without a filing date, since it cannot tell whether
+the filing is in the loaded range; a fact without a period end still names
+its accession.
 Salesforce's year to January 2021 has both: `0001108524-22-000008` is the
 repost and `0001108524-21-000014` the unlisted original.
 

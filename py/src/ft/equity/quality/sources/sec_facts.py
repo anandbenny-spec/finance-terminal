@@ -696,12 +696,13 @@ def _note_unlisted(
     unlisted: dict[str, UnlistedFiling], cik: int, entry: dict, listed: Iterable[str], floor: date, *,
     period_end: bool,
 ) -> None:
-    accession = entry.get("accn")
-    # Older directories are not read, so only judge filings inside the loaded range.
+    accession, filed, end = entry.get("accn"), entry.get("filed"), entry.get("end")
+    # Older directories are not read, so only judge filings inside the loaded range:
+    # like edgar.filings_of, skip an entry without a filing date.
     if (not accession or accession in listed or not edgar.report_form(entry.get("form") or "")
-            or (filed := date.fromisoformat(entry["filed"])) < floor):
+            or not filed or (filed := date.fromisoformat(filed)) < floor):
         return
-    end = date.fromisoformat(entry["end"]) if period_end else None
+    end = date.fromisoformat(end) if period_end and end else None
     known = unlisted.get(accession)
     ends = [d for d in (end, known.latest_period_end if known else None) if d is not None]
     unlisted[accession] = UnlistedFiling(cik, accession, entry["form"], filed, max(ends, default=None))
