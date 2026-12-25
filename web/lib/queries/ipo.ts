@@ -1,14 +1,17 @@
-// web/lib/queries/ipo.ts: what the IPO pages read. /ipos reads api.ipos only. /ipos/[slug] reads api.ipo,
-// api.ipo_subscription, api.ipo_returns and api.ipo_prices. Lists go through lib/queries/read.ts so a list is whole
-// or not at all (CLAUDE.md §6: the Data API cuts a list at 1,000 rows without an error). Each list has a total
-// order, so pages neither overlap nor skip. A price history is read with readAll: one issue can run past one page.
+// web/lib/queries/ipo.ts: what the IPO pages read. /ipos reads api.ipos. /ipos/[slug] reads api.ipo,
+// api.ipo_subscription, api.ipo_returns and api.ipo_prices. /ipos/statistics reads api.ipo_stats.
+// /ipos/pipeline reads api.ipo_pipeline. Lists go through lib/queries/read.ts so a list is whole or not at all
+// (CLAUDE.md §6: the Data API cuts a list at 1,000 rows without an error). Each list has a total order, so pages
+// neither overlap nor skip. A price history is read with readAll: one issue can run past one page. The pipeline
+// is about 120 rows today and is still read whole, so a longer list is not cut at 1,000.
 //
 // Cached for minutes ('use cache'). A failed read of the field policy leaves policies null, which the page treats
 // as hidden (notFound). A failed read of the list keeps the policies, so a shown list can say the panel failed.
-// A failed read on the issue page is its error state, never a 404. Nothing here computes a figure.
+// A failed read on the issue, statistics or pipeline page is its error state, never a 404. Nothing here computes
+// a figure. api.ipo_stats mixes years and subscription buckets in one view; the page splits them.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cacheLife, cacheTag } from "next/cache";
-import type { ApiDatabase, FieldPolicyRow, IpoDetailRow, IpoPriceRow, IpoReturnRow, IpoRow, IpoSubscriptionRow } from "@/lib/queries/api";
+import type { ApiDatabase, FieldPolicyRow, IpoDetailRow, IpoPipelineRow, IpoPriceRow, IpoReturnRow, IpoRow, IpoStatRow, IpoSubscriptionRow } from "@/lib/queries/api";
 import { readFieldPolicy, type PolicyDb } from "@/lib/queries/policy";
 import { readAll } from "@/lib/queries/read";
 import { publicClient } from "@/lib/supabase/public";
@@ -209,6 +212,76 @@ export async function readIpoDetail(slug: string): Promise<IpoDetailData> {
   } catch (error) {
     cacheLife("failedRead");
     console.error(`[ipo] detail read failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { ok: false, readAt };
+  }
+}
+
+const STAT_COLUMNS =
+  "kind, key, sort, issues, money, money_issues, n_gain, median_open, median_close, share_below_open, share_below_close";
+
+const PIPELINE_COLUMNS =
+  "as_on, section, position, company, lead_manager, issue_type, received_on, last_text, last_on, pdf_url";
+
+/** Every statistics row, years and buckets together. Ordered so a page boundary cannot skip a row. */
+export async function readIpoStatRows(db: IpoDb): Promise<IpoStatRow[]> {
+  return readAll<IpoStatRow>("api.ipo_stats", (from, to) =>
+    db.from("ipo_stats").select(STAT_COLUMNS, { count: "exact" }).order("kind").order("sort").order("key").range(from, to),
+  );
+}
+
+/** Every pipeline row. Ordered by section, then position, then company, so pages neither overlap nor skip. */
+export async function readIpoPipelineRows(db: IpoDb): Promise<IpoPipelineRow[]> {
+  return readAll<IpoPipelineRow>("api.ipo_pipeline", (from, to) =>
+    db
+      .from("ipo_pipeline")
+      .select(PIPELINE_COLUMNS, { count: "exact" })
+      .order("section")
+      .order("position")
+      .order("company")
+      .range(from, to),
+  );
+}
+
+export type IpoStatsData = { ok: true; readAt: string; rows: IpoStatRow[] } | { ok: false; readAt: string };
+
+/** Everything /ipos/statistics draws after the gate. A failure is the error state, never a 404. */
+export async function readIpoStats(): Promise<IpoStatsData> {
+  "use cache";
+  cacheLife("minutesNoExpire");
+  cacheTag("ipo", "ipo-stats");
+  const readAt = new Date().toISOString();
+  const db = publicClient();
+  if (!db) {
+    console.error("[ipo] stats read failed: NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY isn't set");
+    return { ok: false, readAt };
+  }
+  try {
+    return { ok: true, readAt, rows: await readIpoStatRows(db) };
+  } catch (error) {
+    cacheLife("failedRead");
+    console.error(`[ipo] stats read failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { ok: false, readAt };
+  }
+}
+
+export type IpoPipelineData = { ok: true; readAt: string; rows: IpoPipelineRow[] } | { ok: false; readAt: string };
+
+/** Everything /ipos/pipeline draws after the gate. A failure is the error state, never a 404. */
+export async function readIpoPipeline(): Promise<IpoPipelineData> {
+  "use cache";
+  cacheLife("minutesNoExpire");
+  cacheTag("ipo", "ipo-pipeline");
+  const readAt = new Date().toISOString();
+  const db = publicClient();
+  if (!db) {
+    console.error("[ipo] pipeline read failed: NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY isn't set");
+    return { ok: false, readAt };
+  }
+  try {
+    return { ok: true, readAt, rows: await readIpoPipelineRows(db) };
+  } catch (error) {
+    cacheLife("failedRead");
+    console.error(`[ipo] pipeline read failed: ${error instanceof Error ? error.message : String(error)}`);
     return { ok: false, readAt };
   }
 }

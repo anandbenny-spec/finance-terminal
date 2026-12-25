@@ -9,7 +9,7 @@ vi.mock("next/cache", () => ({ cacheLife: (p: unknown) => state.profiles.push(p)
 vi.mock("@/lib/supabase/public", () => ({ publicClient: () => (state.client ? fakeClient(state.store).db : null) }));
 vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-const { readIpos, readIpoPage, readIpoPrices, readIpoGate, readIpoExists, readIpoName, readIpoDetail } = await import("@/lib/queries/ipo");
+const { readIpos, readIpoPage, readIpoPrices, readIpoGate, readIpoExists, readIpoName, readIpoDetail, readIpoStatRows, readIpoStats, readIpoPipelineRows, readIpoPipeline } = await import("@/lib/queries/ipo");
 
 function row(i: number): Row {
   return {
@@ -251,5 +251,140 @@ describe("the issue page's reads", () => {
     const missing = await readIpoDetail("orklaindia");
     expect(missing.ok).toBe(false);
     expect(state.profiles).toEqual(["minutesNoExpire"]);
+  });
+});
+
+function stat(i: number): Row {
+  return {
+    kind: i % 2 === 0 ? "year" : "bucket",
+    key: String(2000 + i),
+    sort: i,
+    issues: i + 1,
+    money: i * 10_000_000,
+    money_issues: i,
+    n_gain: 5,
+    median_open: 0.1,
+    median_close: 0.05,
+    share_below_open: 0.2,
+    share_below_close: 0.3,
+  };
+}
+
+function pipeline(i: number): Row {
+  return {
+    as_on: "2026-10-16",
+    section: "under_process",
+    position: i,
+    company: `Company ${String(i).padStart(4, "0")}`,
+    lead_manager: "Alpha",
+    issue_type: "Fresh",
+    received_on: "2026-01-02",
+    last_text: null,
+    last_on: "2026-02-03",
+    pdf_url: "https://www.sebi.gov.in/example.pdf",
+  };
+}
+
+describe("readIpoStatRows", () => {
+  it("reads every row whole against the exact count when the view holds more than one request (1,200)", async () => {
+    const { db, seen } = fakeClient({ ipo_stats: Array.from({ length: 1200 }, (_, i) => stat(i)) });
+    const rows = await readIpoStatRows(db);
+    expect(rows).toHaveLength(1200);
+    const pages = seen.filter((s) => s.view === "ipo_stats");
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.every((s) => s.countExact)).toBe(true);
+    expect(pages.map((s) => s.params.get("order"))).toEqual(["kind.asc,sort.asc,key.asc", "kind.asc,sort.asc,key.asc"]);
+    expect(pages.map((s) => Number(s.params.get("offset")))).toEqual([0, 1000]);
+    expect(pages[0]?.params.get("select")).toBe(
+      "kind,key,sort,issues,money,money_issues,n_gain,median_open,median_close,share_below_open,share_below_close",
+    );
+  });
+
+  it("throws, never returns a cut list, when the view can't be read", async () => {
+    const { db } = fakeClient({});
+    await expect(readIpoStatRows(db)).rejects.toBeInstanceOf(IncompleteReadError);
+  });
+});
+
+describe("readIpoStats", () => {
+  beforeEach(() => {
+    state.profiles = [];
+    state.client = true;
+    state.store = {};
+  });
+
+  it("returns the rows when the view reads", async () => {
+    state.store = { ipo_stats: [stat(1)] };
+    const out = await readIpoStats();
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.rows).toHaveLength(1);
+    expect(state.profiles).toEqual(["minutesNoExpire"]);
+  });
+
+  it("is a failure, kept on failedRead, when the view can't be read", async () => {
+    const out = await readIpoStats();
+    expect(out.ok).toBe(false);
+    expect(state.profiles.at(-1)).toBe("failedRead");
+  });
+
+  it("is a failure without failedRead when this build has no Data API", async () => {
+    state.client = false;
+    const out = await readIpoStats();
+    expect(out.ok).toBe(false);
+    expect(state.profiles).not.toContain("failedRead");
+  });
+});
+
+describe("readIpoPipelineRows", () => {
+  it("reads a 120-row pipeline in one request and a longer one across pages", async () => {
+    const short = fakeClient({ ipo_pipeline: Array.from({ length: 120 }, (_, i) => pipeline(i)) });
+    expect(await readIpoPipelineRows(short.db)).toHaveLength(120);
+    expect(short.seen.filter((s) => s.view === "ipo_pipeline")).toHaveLength(1);
+
+    const { db, seen } = fakeClient({ ipo_pipeline: Array.from({ length: 1200 }, (_, i) => pipeline(i)) });
+    const rows = await readIpoPipelineRows(db);
+    expect(rows).toHaveLength(1200);
+    const pages = seen.filter((s) => s.view === "ipo_pipeline");
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.every((s) => s.countExact)).toBe(true);
+    expect(pages.map((s) => s.params.get("order"))).toEqual(["section.asc,position.asc,company.asc", "section.asc,position.asc,company.asc"]);
+    expect(pages.map((s) => Number(s.params.get("offset")))).toEqual([0, 1000]);
+    expect(pages[0]?.params.get("select")).toBe("as_on,section,position,company,lead_manager,issue_type,received_on,last_text,last_on,pdf_url");
+  });
+
+  it("throws, never returns a cut list, when the view can't be read", async () => {
+    const { db } = fakeClient({});
+    await expect(readIpoPipelineRows(db)).rejects.toBeInstanceOf(IncompleteReadError);
+  });
+});
+
+describe("readIpoPipeline", () => {
+  beforeEach(() => {
+    state.profiles = [];
+    state.client = true;
+    state.store = {};
+  });
+
+  it("returns the rows when the view reads", async () => {
+    state.store = { ipo_pipeline: [pipeline(1)] };
+    const out = await readIpoPipeline();
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.rows[0]?.company).toBe("Company 0001");
+    expect(state.profiles).toEqual(["minutesNoExpire"]);
+  });
+
+  it("is a failure, kept on failedRead, when the view can't be read", async () => {
+    const out = await readIpoPipeline();
+    expect(out.ok).toBe(false);
+    expect(state.profiles.at(-1)).toBe("failedRead");
+  });
+
+  it("is a failure without failedRead when this build has no Data API", async () => {
+    state.client = false;
+    const out = await readIpoPipeline();
+    expect(out.ok).toBe(false);
+    expect(state.profiles).not.toContain("failedRead");
   });
 });
