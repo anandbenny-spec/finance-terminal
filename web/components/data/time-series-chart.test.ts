@@ -5,7 +5,8 @@
 // and wheel scrolls left to the page. (Checked by hand in a headless browser too: one build, the range kept.)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { showRange, type ChartSeries } from "@/components/data/TimeSeriesChart";
+import { recolourChart, showRange, type ChartSeries } from "@/components/data/TimeSeriesChart";
+import type { ChartTokens } from "@/lib/tokens";
 
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 const chartSource = read("./TimeSeriesChart.tsx");
@@ -83,5 +84,51 @@ describe("TimeSeriesChart draws ChangeStrip's bars (#89)", () => {
 
   it("draws no decision-day markers on bars", () => {
     expect(chartSource).toContain('if (s.kind === "histogram") continue; // bars carry no decision-day markers');
+  });
+});
+
+describe("TimeSeriesChart recolours when the theme changes", () => {
+  it("listens for the theme event and recolours without rebuilding", () => {
+    expect(chartSource).toContain("THEME_EVENT");
+    expect(chartSource).toContain("recolourChart(chart.current, painted.current");
+    expect(chartSource).toContain("window.addEventListener(THEME_EVENT, onTheme)");
+  });
+
+  it("applies the new tokens and restores the logical range that was in view", () => {
+    const calls: string[] = [];
+    const range = { from: 10, to: 40 };
+    const chart = {
+      applyOptions: (options: { layout?: { textColor?: string } }) => {
+        calls.push(`chart ${options.layout?.textColor ?? ""}`);
+      },
+      timeScale: () => ({
+        getVisibleLogicalRange: () => range,
+        setVisibleLogicalRange: (r: { from: number; to: number }) => calls.push(`range ${r.from} → ${r.to}`),
+      }),
+    };
+    const line = {
+      applyOptions: (options: { color?: string }) => calls.push(`line ${options.color ?? ""}`),
+    };
+    const tokens: ChartTokens = {
+      series: { 1: "#0b7c8a", 2: "#5b4db8", 3: "#b4235c" },
+      bandAlpha: 0.12,
+      surface: "#ffffff",
+      grid: "#d5d9de",
+      baseline: "#8b939e",
+      axisText: "#4f5662",
+      legendText: "#3d4450",
+      valueText: "#1a1d21",
+      ins: "#0b6428",
+      del: "#a81b1b",
+      fontMono: "monospace",
+    };
+    recolourChart(
+      chart as never,
+      [{ id: "us", api: line as never, markers: null }],
+      SERIES,
+      [],
+      tokens,
+    );
+    expect(calls).toEqual(["chart #4f5662", "line #0b7c8a", "range 10 → 40"]);
   });
 });

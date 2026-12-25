@@ -12,6 +12,7 @@ describe("readOgTokens", () => {
     expect(t.canvas).not.toBe(t.raised);
     expect(t.highlight).toBe("#ffffff");
     expect(t.highlight).not.toBe(t.canvas);
+    expect(t.canvas).toBe("#000000");
   });
   it("throws when a token is missing, so the image never draws in a default", () => {
     expect(() => readOgTokens(":root { --canvas: #000000; }")).toThrow(/--panel/);

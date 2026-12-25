@@ -1,10 +1,12 @@
 // WCAG 2.2 contrast of the colour tokens, computed from globals.css (Design 01 §8.1, as revised 29 Oct 2026), so a
-// later colour change can't slip under the floor unnoticed.
+// later colour change can't slip under the floor unnoticed. Both palettes are held to the same floors.
 import { describe, expect, it } from "vitest";
-import { readWeb, resolveVar, rootVariables } from "./css";
+import { lightVariables, readWeb, resolveVar, rootVariables } from "./css";
 
 type RGBA = [number, number, number, number];
-const vars = rootVariables(readWeb("app/globals.css"));
+const darkVars = rootVariables(readWeb("app/globals.css"));
+const lightOverrides = lightVariables(readWeb("app/globals.css"));
+const lightVars = new Map([...darkVars, ...lightOverrides]);
 
 function parse(value: string): RGBA {
   const hex = /^#([0-9a-f]{6})$/i.exec(value);
@@ -16,7 +18,7 @@ function parse(value: string): RGBA {
   if (fn) return [Number(fn[1]), Number(fn[2]), Number(fn[3]), fn[4] === undefined ? 1 : Number(fn[4])];
   throw new Error(`cannot parse colour: ${value}`);
 }
-const colour = (name: string): RGBA => parse(resolveVar(vars, name));
+const colourOf = (vars: Map<string, string>, name: string): RGBA => parse(resolveVar(vars, name));
 
 /** `top` painted over an opaque `under`. */
 function over(top: RGBA, under: RGBA): RGBA {
@@ -58,57 +60,66 @@ function deltaE100(a: RGBA, b: RGBA): number {
 
 const SURFACES = ["--canvas", "--panel", "--raised", "--active"];
 
-describe("text and mark contrast (Design 01 §8.1)", () => {
-  for (const text of ["--ink-1", "--ink-2", "--ink-3", "--highlight", "--up", "--down", "--warn"]) {
-    for (const surface of SURFACES) {
-      it(`${text} on ${surface} is at least 4.5:1`, () => {
-        expect(ratio(colour(text), colour(surface))).toBeGreaterThanOrEqual(4.5);
+function contrastSuite(name: string, vars: Map<string, string>, recordedLowest?: { ink3: number; lineInput: number }) {
+  const colour = (token: string): RGBA => colourOf(vars, token);
+
+  describe(`text and mark contrast (Design 01 §8.1, ${name})`, () => {
+    for (const text of ["--ink-1", "--ink-2", "--ink-3", "--highlight", "--up", "--down", "--warn"]) {
+      for (const surface of SURFACES) {
+        it(`${text} on ${surface} is at least 4.5:1`, () => {
+          expect(ratio(colour(text), colour(surface))).toBeGreaterThanOrEqual(4.5);
+        });
+      }
+    }
+
+    for (const base of ["--panel", "--raised"]) {
+      it(`--ins-ink and --del-ink on their washes over ${base} are at least 4.5:1`, () => {
+        const b = colour(base);
+        expect(ratio(colour("--ins-ink"), over(colour("--ins-wash"), b))).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(colour("--del-ink"), over(colour("--del-wash"), b))).toBeGreaterThanOrEqual(4.5);
       });
     }
-  }
 
-  for (const base of ["--panel", "--raised"]) {
-    it(`--ins-ink and --del-ink on their washes over ${base} are at least 4.5:1`, () => {
-      const b = colour(base);
-      expect(ratio(colour("--ins-ink"), over(colour("--ins-wash"), b))).toBeGreaterThanOrEqual(4.5);
-      expect(ratio(colour("--del-ink"), over(colour("--del-wash"), b))).toBeGreaterThanOrEqual(4.5);
+    it("--ink-1 on --highlight-wash over --panel is at least 4.5:1", () => {
+      expect(ratio(colour("--ink-1"), over(colour("--highlight-wash"), colour("--panel")))).toBeGreaterThanOrEqual(4.5);
     });
-  }
 
-  it("--ink-1 on --highlight-wash over --panel is at least 4.5:1", () => {
-    expect(ratio(colour("--ink-1"), over(colour("--highlight-wash"), colour("--panel")))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("--ink-1 on --highlight-wash over --raised is at least 4.5:1", () => {
-    expect(ratio(colour("--ink-1"), over(colour("--highlight-wash"), colour("--raised")))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("the citation chip's [n] (--highlight) on --raised is at least 4.5:1", () => {
-    expect(ratio(colour("--highlight"), colour("--raised"))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("keeps the accent apart from body text: OKLab ΔE × 100 between --highlight and --ink-1 is at least 6.5", () => {
-    expect(deltaE100(colour("--highlight"), colour("--ink-1"))).toBeGreaterThanOrEqual(6.5);
-  });
-
-  it("--highlight-ink on --highlight is at least 4.5:1", () => {
-    expect(ratio(colour("--highlight-ink"), colour("--highlight"))).toBeGreaterThanOrEqual(4.5);
-  });
-
-  for (const surface of ["--panel", "--raised"]) {
-    it(`--line-input on ${surface} is at least 3:1`, () => {
-      expect(ratio(colour("--line-input"), colour(surface))).toBeGreaterThanOrEqual(3);
+    it("--ink-1 on --highlight-wash over --raised is at least 4.5:1", () => {
+      expect(ratio(colour("--ink-1"), over(colour("--highlight-wash"), colour("--raised")))).toBeGreaterThanOrEqual(4.5);
     });
-  }
 
-  for (const s of ["--series-1", "--series-2", "--series-3"]) {
-    it(`${s} on --panel is at least 3:1`, () => {
-      expect(ratio(colour(s), colour("--panel"))).toBeGreaterThanOrEqual(3);
+    it("the citation chip's [n] (--highlight) on --raised is at least 4.5:1", () => {
+      expect(ratio(colour("--highlight"), colour("--raised"))).toBeGreaterThanOrEqual(4.5);
     });
-  }
 
-  it("matches Design 01 §8.1's recorded lowest pairs", () => {
-    expect(ratio(colour("--ink-3"), colour("--active"))).toBeCloseTo(4.92, 1);
-    expect(ratio(colour("--line-input"), colour("--raised"))).toBeCloseTo(3.32, 1);
+    it("keeps the accent apart from body text: OKLab ΔE × 100 between --highlight and --ink-1 is at least 6.5", () => {
+      expect(deltaE100(colour("--highlight"), colour("--ink-1"))).toBeGreaterThanOrEqual(6.5);
+    });
+
+    it("--highlight-ink on --highlight is at least 4.5:1", () => {
+      expect(ratio(colour("--highlight-ink"), colour("--highlight"))).toBeGreaterThanOrEqual(4.5);
+    });
+
+    for (const surface of ["--panel", "--raised"]) {
+      it(`--line-input on ${surface} is at least 3:1`, () => {
+        expect(ratio(colour("--line-input"), colour(surface))).toBeGreaterThanOrEqual(3);
+      });
+    }
+
+    for (const s of ["--series-1", "--series-2", "--series-3"]) {
+      it(`${s} on --panel is at least 3:1`, () => {
+        expect(ratio(colour(s), colour("--panel"))).toBeGreaterThanOrEqual(3);
+      });
+    }
+
+    if (recordedLowest) {
+      it("matches Design 01 §8.1's recorded lowest pairs", () => {
+        expect(ratio(colour("--ink-3"), colour("--active"))).toBeCloseTo(recordedLowest.ink3, 1);
+        expect(ratio(colour("--line-input"), colour("--raised"))).toBeCloseTo(recordedLowest.lineInput, 1);
+      });
+    }
   });
-});
+}
+
+contrastSuite("dark", darkVars, { ink3: 4.92, lineInput: 3.32 });
+contrastSuite("light", lightVars);
