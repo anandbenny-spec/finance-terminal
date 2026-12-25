@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-26 04:15 IST",
+ "updated": "2026-12-26 04:35 IST",
  "jobs": {
   "L1": {
    "title": "Light theme, last round",
@@ -93,12 +93,12 @@
    "title": "IPO lists and recovery",
    "branch": "grok/ipo-py",
    "status": "built",
-   "round": 1,
+   "round": 2,
    "attempts": 1,
-   "from": "bf23d99099dd111ec87ade67043346a5199af542",
-   "head": "8c8e14e6fe5d7fb783f529fecada084cef4d2525",
+   "from": "d60778f84c83e13631e3e81cf0a1b7a18942a59b",
+   "head": "19f7f68f3a976b79a01986e9d3b12b20968f0c62",
    "note": null,
-   "at": "2026-12-25 21:48 IST"
+   "at": "2026-12-26 04:35 IST"
   },
   "P3": {
    "title": "SEBI pipeline and index readers",
