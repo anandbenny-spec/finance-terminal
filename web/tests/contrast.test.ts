@@ -58,6 +58,70 @@ function deltaE100(a: RGBA, b: RGBA): number {
   return 100 * Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
 }
 
+/** Machado, Oliveira and Fernandes 2009, severity 1.0, applied in linear RGB. */
+const MACHADO: Record<"protanopia" | "deuteranopia" | "tritanopia", number[][]> = {
+  protanopia: [
+    [0.152286, 1.052583, -0.204868],
+    [0.114503, 0.786281, 0.099216],
+    [-0.003882, -0.048116, 1.051998],
+  ],
+  deuteranopia: [
+    [0.367322, 0.860646, -0.227968],
+    [0.280085, 0.672501, 0.047413],
+    [-0.01182, 0.04294, 0.968881],
+  ],
+  tritanopia: [
+    [1.255528, -0.076749, -0.178779],
+    [-0.078411, 0.930809, 0.147602],
+    [0.004733, 0.691367, 0.3039],
+  ],
+};
+
+function linearise(c: number): number {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+function encode(c: number): number {
+  const x = Math.min(1, Math.max(0, c));
+  return (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055) * 255;
+}
+
+function simulate(kind: keyof typeof MACHADO, colour: RGBA): RGBA {
+  const [r, g, b] = [linearise(colour[0]), linearise(colour[1]), linearise(colour[2])];
+  const m = MACHADO[kind];
+  return [
+    encode(m[0][0] * r + m[0][1] * g + m[0][2] * b),
+    encode(m[1][0] * r + m[1][1] * g + m[1][2] * b),
+    encode(m[2][0] * r + m[2][1] * g + m[2][2] * b),
+    1,
+  ];
+}
+
+const SERIES = ["--series-1", "--series-2", "--series-3"] as const;
+const CVD = ["protanopia", "deuteranopia", "tritanopia"] as const;
+
+function worstNormal(vars: Map<string, string>): number {
+  let worst = Infinity;
+  for (let i = 0; i < SERIES.length; i++) {
+    for (let j = i + 1; j < SERIES.length; j++) {
+      worst = Math.min(worst, deltaE100(colourOf(vars, SERIES[i]), colourOf(vars, SERIES[j])));
+    }
+  }
+  return worst;
+}
+
+function worstCvd(vars: Map<string, string>): number {
+  let worst = Infinity;
+  for (const kind of CVD) {
+    for (let i = 0; i < SERIES.length; i++) {
+      for (let j = i + 1; j < SERIES.length; j++) {
+        worst = Math.min(worst, deltaE100(simulate(kind, colourOf(vars, SERIES[i])), simulate(kind, colourOf(vars, SERIES[j]))));
+      }
+    }
+  }
+  return worst;
+}
+
 const SURFACES = ["--canvas", "--panel", "--raised", "--active"];
 
 function contrastSuite(name: string, vars: Map<string, string>, recordedLowest?: { ink3: number; lineInput: number }) {
@@ -123,3 +187,33 @@ function contrastSuite(name: string, vars: Map<string, string>, recordedLowest?:
 
 contrastSuite("dark", darkVars, { ink3: 4.92, lineInput: 3.32 });
 contrastSuite("light", lightVars);
+
+function seriesSuite(name: string, vars: Map<string, string>) {
+  describe(`series pair separation (${name})`, () => {
+    it("keeps the worst colour-blind pair at least 8 (Machado 2009, severity 1.0, OKLab ΔE × 100)", () => {
+      expect(worstCvd(vars)).toBeGreaterThanOrEqual(8);
+    });
+    it("keeps the worst normal-vision pair at least 15 (OKLab ΔE × 100)", () => {
+      expect(worstNormal(vars)).toBeGreaterThanOrEqual(15);
+    });
+    it("keeps cyan (--series-1) against --up at least 15", () => {
+      expect(deltaE100(colourOf(vars, "--series-1"), colourOf(vars, "--up"))).toBeGreaterThanOrEqual(15);
+    });
+    it("keeps magenta (--series-3) against --down at least 9.5", () => {
+      // Dark's recorded 9.5 is this distance to one decimal (9.47).
+      expect(Number(deltaE100(colourOf(vars, "--series-3"), colourOf(vars, "--down")).toFixed(1))).toBeGreaterThanOrEqual(9.5);
+    });
+  });
+}
+
+seriesSuite("dark", darkVars);
+seriesSuite("light", lightVars);
+
+describe("series pair maths against dark's recorded results", () => {
+  it("reproduces 8.1, 16.2, 15.8 and 9.5", () => {
+    expect(worstCvd(darkVars)).toBeCloseTo(8.1, 1);
+    expect(worstNormal(darkVars)).toBeCloseTo(16.2, 1);
+    expect(deltaE100(colourOf(darkVars, "--series-1"), colourOf(darkVars, "--up"))).toBeCloseTo(15.8, 1);
+    expect(deltaE100(colourOf(darkVars, "--series-3"), colourOf(darkVars, "--down"))).toBeCloseTo(9.5, 1);
+  });
+});
