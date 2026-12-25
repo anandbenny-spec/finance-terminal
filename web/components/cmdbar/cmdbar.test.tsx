@@ -11,6 +11,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }), usePa
 
 import { CitationChip, Passage } from "@/components/ai/CitationChip";
 import { AnswerView } from "@/components/cmdbar/AnswerView";
+import { CommandBar } from "@/components/cmdbar/CommandBar";
 import { GatedSlot } from "@/components/cmdbar/CommandBarSlot";
 import { CommandBarSlotView, HIDDEN_SLOT_CLASS } from "@/components/cmdbar/SlotView";
 import { TopBar } from "@/components/shell/TopBar";
@@ -69,6 +70,33 @@ describe("the box, shown (Design 01 §4.6)", () => {
   });
   it("takes back the gap below md, so a visitor's top bar fits 320 px", () => {
     expect(out).toMatch(/data-slot="command-bar" class="[^"]*max-md:-mr-3/);
+  });
+});
+
+describe("the first render reads no clock", () => {
+  it("does not call new Date() with no arguments or Date.now() when CommandBar is rendered to static markup", () => {
+    const RealDate = Date;
+    let clockReads = 0;
+    function CountingDate(this: unknown, ...args: unknown[]) {
+      if (!new.target) return RealDate();
+      if (args.length === 0) clockReads += 1;
+      return new (RealDate as new (...a: unknown[]) => Date)(...args);
+    }
+    CountingDate.now = () => {
+      clockReads += 1;
+      return RealDate.now();
+    };
+    CountingDate.parse = RealDate.parse;
+    CountingDate.UTC = RealDate.UTC;
+    CountingDate.prototype = RealDate.prototype;
+    const previous = globalThis.Date;
+    globalThis.Date = CountingDate as unknown as DateConstructor;
+    try {
+      renderToStaticMarkup(<CommandBar />);
+    } finally {
+      globalThis.Date = previous;
+    }
+    expect(clockReads).toBe(0);
   });
 });
 
