@@ -450,3 +450,38 @@ def test_tax_only_estimated_line_tax_preserves_evidence(representation):
     result = tax_only_bridge(representation, baseline(scope=scope), (line,), "103")
     assert result.figure.amount.value == 103 and result.figure.amount.kind == EvidenceKind.ESTIMATED
     assert result.adjustments[0].tax_effect is tax
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_incomplete_tax_only_ledger_holds_when_line_tax_misses_the_aggregate(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    reported = baseline(scope=scope)
+    line = replace(adjustment("0", scope=scope, tax=disclosed("-3")), category="tax_only")
+    aggregate = disclosed("-1")
+    kwargs = (
+        {"methodology_version": "pilot-1"}
+        if representation == TERMINAL
+        else {"reported_target": Figure(scope, MANAGEMENT, disclosed("100"))}
+    )
+    result = reconcile(
+        reported,
+        representation,
+        (line,),
+        coverage_complete=False,
+        aggregate_tax_effect=aggregate,
+        **kwargs,
+    )
+    assert result.figure.amount.value is result.pretax_effect is None
+    assert result.tax_effect is result.after_tax_effect is result.residual is None
+    assert result.gaps == (Gap.INCOMPLETE_LEDGER,)
+    assert result.aggregate_tax_effect is aggregate
+
+    with pytest.raises(ValueError, match="reconcile.*aggregate"):
+        reconcile(
+            reported,
+            representation,
+            (line,),
+            coverage_complete=True,
+            aggregate_tax_effect=aggregate,
+            **kwargs,
+        )
