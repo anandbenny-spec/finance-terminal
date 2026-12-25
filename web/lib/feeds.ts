@@ -136,8 +136,8 @@ export const PREVIEW_FEEDS = {
   usScreenerImplied: ["us.universe", "us.prices", "us.filings", "us.metrics", "us.beta", "us.valuation", "us.snapshot"],
   usCompany: ["us.universe", "us.prices", "us.filings", "us.metrics", "us.beta"],
   usValuation: ["us.valuation_inputs", "us.valuation", "us.prices", "us.filings", "us.metrics", "us.beta"],
-  // The IPO list (hidden behind site.ipo). It reads api.ipos, fed by the first five tasks. The stats and pipeline
-  // pages, built later, use the other two. None count in the status bar until a production run leaves a freshness row.
+  // The IPO pages (hidden behind site.ipo). The list reads api.ipos, fed by the first five tasks. Statistics uses
+  // ipoStats. The pipeline uses ipoPipeline. None count in the status bar until a production run leaves a freshness row.
   ipos: ["ipo.issues", "ipo.subscription", "ipo.listing_prices", "ipo.benchmark", "ipo.performance"],
   ipoStats: ["ipo.issues", "ipo.performance"],
   ipoPipeline: ["ipo.pipeline"],

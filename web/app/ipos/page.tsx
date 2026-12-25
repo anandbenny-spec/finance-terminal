@@ -3,11 +3,13 @@
 // Prerendered: nothing here reads the request, and every read is cached ('use cache'), so the page is built ahead.
 // HIDDEN until Anand inserts a site.ipo row in core.field_policy with status shown or labelled (fails closed, like
 // every gated field). No row, a hidden row or a failed read of the policy answers 404, and the page is never indexed.
-// It is not in the menu. Company links go to /ipos/<slug>. Every figure is a field of api.ipos.
+// It is not in the menu. A tab row links IPOs, Statistics and Pipeline. Company links go to /ipos/<slug>.
+// Every figure is a field of api.ipos.
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/data/PageHeader";
 import { IpoList } from "@/components/ipo/IpoList";
+import { IpoTabs } from "@/components/ipo/IpoTabs";
 import { ErrorPanel, Foot } from "@/components/policy/PanelFoot";
 import { listedDataTo, openDataTo, ipoShown } from "@/lib/ipo/list";
 import { PREVIEW_FEEDS } from "@/lib/feeds";
@@ -40,6 +42,7 @@ export default async function Page() {
   return (
     <>
       <PageHeader crumbs={["Company research", "IPOs"]} title="IPOs" description={DESCRIPTION} />
+      <IpoTabs current="ipos" />
       <div className="mt-6 flex flex-col gap-4">
         {data.ok ? (
           <IpoList rows={data.rows} openFooter={openFooter} listedFooter={listedFooter} />

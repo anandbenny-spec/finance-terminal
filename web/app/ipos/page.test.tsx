@@ -140,6 +140,19 @@ describe("/ipos", () => {
     expect(page.default).toHaveLength(0);
   });
 
+  it("shows the IPO tab row, with IPOs as the current page", async () => {
+    readIpoPage.mockResolvedValue(shown());
+    const markup = renderToStaticMarkup(await page.default());
+    const tags = markup.match(/<a\b[^>]*>/g) ?? [];
+    const tag = (href: string) => tags.find((item) => item.includes(`href="${href}"`)) ?? "";
+    expect(tag("/ipos")).toContain('aria-current="page"');
+    expect(tag("/ipos/statistics")).not.toContain("aria-current");
+    expect(tag("/ipos/pipeline")).not.toContain("aria-current");
+    expect(markup).toContain(">IPOs<");
+    expect(markup).toContain(">Statistics<");
+    expect(markup).toContain(">Pipeline<");
+  });
+
   it("is never indexed", () => {
     expect(page.metadata.robots).toEqual({ index: false, follow: false });
     expect(page.metadata.description).toBe(

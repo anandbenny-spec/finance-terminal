@@ -6,7 +6,7 @@ import { parseBound } from "@/lib/equity/screener";
 import { dateInZone, formatDate, formatReleaseTime } from "@/lib/format";
 import type { FieldPolicyRow, IpoRow } from "@/lib/queries/api";
 
-/** The field policy that shows /ipos. No row means hidden: the database fails closed, and so does the page. */
+/** The field policy that shows the IPO pages. No row means hidden: the database fails closed, and so does the page. */
 export const IPO_FIELD = "site.ipo";
 
 const IST = "Asia/Kolkata" as const;
