@@ -3,7 +3,7 @@
 // Prerendered: nothing here reads the request, and every read is cached ('use cache'), so the page is built ahead.
 // HIDDEN until Anand inserts a site.ipo row in core.field_policy with status shown or labelled (fails closed, like
 // every gated field). No row, a hidden row or a failed read of the policy answers 404, and the page is never indexed.
-// It is not in the menu. Company links go to /ipos/<slug>, which a later page builds. Every figure is a field of api.ipos.
+// It is not in the menu. Company links go to /ipos/<slug>. Every figure is a field of api.ipos.
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PageHeader } from "@/components/data/PageHeader";

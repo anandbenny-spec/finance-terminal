@@ -2,7 +2,7 @@
 
 // The two panels of /ipos. Every figure is a stored field formatted by lib/format.ts. An empty cell reads "N/A"
 // with the row's note, or a dash when it has none. A held book reads "Held". Filters run in the browser over the
-// rows the page read. Company links go to /ipos/<slug>, which a later page builds.
+// rows the page read. Company links go to /ipos/<slug>.
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
 import { DataTable, type Column } from "@/components/data/DataTable";
