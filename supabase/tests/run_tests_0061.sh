@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests for 0061 (`ipo` schema; IPO-01, night job 13 on #649; Spec 03 §4, §9.4). Run after the other scripts on the same
+# Tests for 0061 (`ipo` schema; IPO-01, night job 13 on #649; Spec 03 §0.4, §4, §9.4). Run after the other scripts on the same
 # fresh database. Every check that loads IPO rows or moves a switch runs inside its own transaction, which psql ends without
 # a commit, so nothing here is left behind for the scripts after it.
 # The flag-off test (Spec 03 §4) is written for IPO-08 too: it reads every `api.ipo*` view that exists (none yet) and
@@ -13,12 +13,17 @@ Q() { psql $H -U postgres -v ON_ERROR_STOP=1 -c "$1" 2>&1; }
 FIX="
 insert into ipo.issue (slug, company, symbol, isin, status, opened, closed, listed_on, exchanges, price_low, price_high,
                        final_price, lot_size, face_value, split_kind, size_text, fresh_rupees, ofs_shares, issue_rupees,
-                       prospectus_url, prospectus_source, recovered, detail_raw_file_id)
+                       prospectus_url, prospectus_source, recovered, detail_raw_file_id, allotment_on, refund_on, demat_on)
 values ('exipoa', 'Example IPO A Limited', 'EXIPOA', 'INE000X01011', 'listed', '2025-10-01', '2025-10-03', '2025-10-08',
         '{NSE,BSE}', 100, 105, 105, 140, 1, 'both', 'Fresh Issue of Rs 100 crore and Offer for Sale of 10,00,000 Equity Shares',
-        1000000000, 1000000, 1105000000, 'https://www.example.com/rhp.pdf', 'nse', false, (select min(id) from core.raw_file)),
+        1000000000, 1000000, 1105000000, 'https://www.example.com/rhp.pdf', 'nse', false, (select min(id) from core.raw_file),
+        '2025-10-06', '2025-10-07', '2025-10-07'),
        ('exipob', 'Example IPO B Limited', 'EXIPOB', null, 'listed', '2025-11-01', '2025-11-03', '2025-11-10',
-        '{NSE,BSE}', 200, 210, 210, 70, 10, 'no_text', null, null, null, null, null, null, true, null);
+        '{NSE,BSE}', 200, 210, 210, 70, 10, 'no_text', null, null, null, null, null, null, true, null, null, null, null);
+insert into ipo.subscription_book (issue_id, book_date, state, reason, as_on, raw_file_id)
+select id, closed, case slug when 'exipoa' then 'ok' else 'broken' end,
+       case slug when 'exipob' then 'offered does not add up to the total' end, closed + time '17:00' at time zone 'Asia/Kolkata',
+       (select min(id) from core.raw_file) from ipo.issue;
 insert into ipo.subscription (issue_id, book_date, category, as_on, is_final, sort, label, offered, bid, times)
 select id, '2025-10-03', c, '2025-10-03 17:00+05:30', true, s, l, 1000, 3000, 3
 from ipo.issue, (values ('qib', 1, 'Qualified Institutional Buyers'), ('total', 9, 'Total')) v(c, s, l) where slug = 'exipoa';
@@ -26,8 +31,9 @@ insert into ipo.price (issue_id, trade_date, series, open, high, low, close, pre
 select id, listed_on, 'EQ', 120, 130, 110, 125, final_price, 1000, (select min(id) from core.raw_file) from ipo.issue;
 insert into ipo.benchmark (trade_date, close, back_calculated, raw_file_id)
 values ('2025-10-08', 2228.15, false, (select min(id) from core.raw_file));
-insert into ipo.corporate_action (issue_id, ex_date, kind, subject, factor, status)
-select id, '2026-01-15', 'split', 'Face Value Split (Sub-Division) - From Rs 10/- Per Share To Re 1/- Per Share', 0.1, 'applied'
+insert into ipo.corporate_action (issue_id, ex_date, kind, subject, factor, status, raw_file_id)
+select id, '2026-01-15', 'split', 'Face Value Split (Sub-Division) - From Rs 10/- Per Share To Re 1/- Per Share', 0.1, 'applied',
+       (select min(id) from core.raw_file)
 from ipo.issue where slug = 'exipob';
 insert into ipo.return_value (issue_id, base, horizon, on_date, state, value, nifty_ipo, nifty_50, excess_nifty_ipo, excess_nifty_50)
 select id, 'listing_close', 'm1', listed_on + 30, 'ok', 0.06, 0.044776, 0.005976, 0.015224, 0.054024 from ipo.issue;
@@ -36,9 +42,9 @@ values ('year', '2025', 0, 0, 2, 1105000000, 1, 2);
 insert into ipo.pipeline_row (as_on, section, position, company, lead_manager, issue_type, received_on, pdf_url, raw_file_id)
 values ('2026-10-16', 'under_process', 1, 'Example Draft Limited', 'Example Capital', 'IPO (Fresh Only)', '2025-12-29',
         'https://www.sebi.gov.in/example.pdf', (select min(id) from core.raw_file));"
-TABLES="issue subscription price benchmark corporate_action return_value statistic pipeline_row"
+TABLES="issue subscription_book subscription price benchmark corporate_action return_value statistic pipeline_row"
 # Rows each table holds in FIX, in the order of TABLES.
-ALL="2 2 2 1 1 2 1 1"
+ALL="2 2 2 2 1 1 2 1 1"
 counts() {   # counts <role> <sql before the reads>: the row count of every ipo table as <role>, space-separated
   local sql="begin; $FIX; $2; set local role $1; select concat_ws(' '"
   for t in $TABLES; do sql+=", (select count(*) from ipo.$t)"; done
@@ -46,9 +52,9 @@ counts() {   # counts <role> <sql before the reads>: the row count of every ipo 
 }
 
 # ---------------------------------------------------------------- structure
-check "the ipo schema holds exactly the eight tables of Spec 03 §4" \
+check "the ipo schema holds exactly the nine tables of Spec 03 §4" \
   "$(Q "select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'ipo'")" \
-  '^benchmark,corporate_action,issue,pipeline_row,price,return_value,statistic,subscription$'
+  '^benchmark,corporate_action,issue,pipeline_row,price,return_value,statistic,subscription,subscription_book$'
 check "the ipo schema holds no view" \
   "$(Q "select count(*) from pg_views where schemaname = 'ipo'")" '^0$'
 check "no api.ipo* view yet (IPO-08 adds them)" \
@@ -56,22 +62,22 @@ check "no api.ipo* view yet (IPO-08 adds them)" \
 check "no semantic view reads the ipo schema" \
   "$(Q "select count(*) from pg_views where schemaname = 'semantic' and definition ~ '\mipo\.'")" '^0$'
 check "RLS is on for every ipo table" \
-  "$(Q "select count(*) filter (where relrowsecurity) || '/' || count(*) from pg_class where relnamespace = 'ipo'::regnamespace and relkind = 'r'")" '^8/8$'
+  "$(Q "select count(*) filter (where relrowsecurity) || '/' || count(*) from pg_class where relnamespace = 'ipo'::regnamespace and relkind = 'r'")" '^9/9$'
 check "every ipo table has the job_writer and visitor policies, and no other" \
   "$(Q "select count(*) || ':' || count(*) filter (where policyname = 'job_writer_all' and roles = '{job_writer}' and cmd = 'ALL')
                         || ':' || count(*) filter (where policyname = 'read_published' and cmd = 'SELECT'
                                                    and roles @> '{anon,authenticated,semantic_owner}' and cardinality(roles) = 3)
-        from pg_policies where schemaname = 'ipo'")" '^16:8:8$'
+        from pg_policies where schemaname = 'ipo'")" '^18:9:9$'
 check "every visitor policy names the site.ipo gate itself" \
   "$(Q "select count(*) from pg_policies where schemaname = 'ipo' and policyname = 'read_published'
-        and qual like '%site.ipo%' and qual like '%shown%' and qual like '%labelled%' and qual like '%is_suppressed%'")" '^8$'
+        and qual like '%site.ipo%' and qual like '%shown%' and qual like '%labelled%' and qual like '%is_suppressed%'")" '^9$'
 check "the sources sebi and niftyindices exist, unsuppressed, with no raw export" \
   "$(Q "select string_agg(key || ':' || is_suppressed || ':' || allow_raw_export, ',' order by key) from core.source where key in ('sebi','niftyindices')")" \
   '^niftyindices:false:false,sebi:false:false$'
 check "site.ipo is hidden" \
   "$(Q "select status from core.field_policy where field_key = 'site.ipo'")" '^hidden$'
 check "every ipo table and its comment" \
-  "$(Q "select count(*) filter (where obj_description(c.oid, 'pg_class') is not null) || '/' || count(*) from pg_class c where relnamespace = 'ipo'::regnamespace and relkind = 'r'")" '^8/8$'
+  "$(Q "select count(*) filter (where obj_description(c.oid, 'pg_class') is not null) || '/' || count(*) from pg_class c where relnamespace = 'ipo'::regnamespace and relkind = 'r'")" '^9/9$'
 check "the schema carries a comment" \
   "$(Q "select obj_description('ipo'::regnamespace, 'pg_namespace') is not null")" '^t$'
 
@@ -86,7 +92,7 @@ check "job_writer may delete only the two derived tables" \
         where table_schema = 'ipo' and grantee = 'job_writer' and privilege_type = 'DELETE'")" '^return_value,statistic$'
 check "job_writer may select, insert and update every ipo table" \
   "$(Q "select count(distinct table_name) from information_schema.role_table_grants where table_schema = 'ipo' and grantee = 'job_writer'
-        group by privilege_type having privilege_type in ('SELECT','INSERT','UPDATE') order by 1 limit 1")" '^8$'
+        group by privilege_type having privilege_type in ('SELECT','INSERT','UPDATE') order by 1 limit 1")" '^9$'
 check "job_writer can't write the gate or the sources" \
   "$(Q "select has_table_privilege('job_writer', 'core.field_policy', 'insert') or has_table_privilege('job_writer', 'core.field_policy', 'update')
           or has_table_privilege('job_writer', 'core.source', 'update')")" '^f$'
@@ -96,13 +102,13 @@ check "sql_reader can't read ipo.issue" \
   "$(Q "set role sql_reader; select count(*) from ipo.issue")" 'permission denied for schema ipo'
 
 # ---------------------------------------------------------------- the gate
-check "hidden: anon sees no IPO row in any table" "$(counts anon "")" '^0 0 0 0 0 0 0 0$'
-check "hidden: authenticated sees none" "$(counts authenticated "")" '^0 0 0 0 0 0 0 0$'
-check "hidden: semantic_owner sees none" "$(counts semantic_owner "")" '^0 0 0 0 0 0 0 0$'
+check "hidden: anon sees no IPO row in any table" "$(counts anon "")" '^0 0 0 0 0 0 0 0 0$'
+check "hidden: authenticated sees none" "$(counts authenticated "")" '^0 0 0 0 0 0 0 0 0$'
+check "hidden: semantic_owner sees none" "$(counts semantic_owner "")" '^0 0 0 0 0 0 0 0 0$'
 check "missing row: anon sees none (fails closed)" \
-  "$(counts anon "delete from core.field_policy where field_key = 'site.ipo'")" '^0 0 0 0 0 0 0 0$'
+  "$(counts anon "delete from core.field_policy where field_key = 'site.ipo'")" '^0 0 0 0 0 0 0 0 0$'
 check "missing row: semantic_owner sees none" \
-  "$(counts semantic_owner "delete from core.field_policy where field_key = 'site.ipo'")" '^0 0 0 0 0 0 0 0$'
+  "$(counts semantic_owner "delete from core.field_policy where field_key = 'site.ipo'")" '^0 0 0 0 0 0 0 0 0$'
 SHOW="update core.field_policy set status = 'shown' where field_key = 'site.ipo'"
 LABEL="update core.field_policy set status = 'labelled', label = 'test' where field_key = 'site.ipo'"
 check "shown: anon sees every row" "$(counts anon "$SHOW")" "^$ALL\$"
@@ -110,15 +116,15 @@ check "shown: authenticated sees every row" "$(counts authenticated "$SHOW")" "^
 check "shown: semantic_owner sees every row" "$(counts semantic_owner "$SHOW")" "^$ALL\$"
 check "labelled: anon sees every row" "$(counts anon "$LABEL")" "^$ALL\$"
 check "a status other than shown or labelled hides (status set by hand to hidden after shown)" \
-  "$(counts anon "$SHOW; update core.field_policy set status = 'hidden' where field_key = 'site.ipo'")" '^0 0 0 0 0 0 0 0$'
+  "$(counts anon "$SHOW; update core.field_policy set status = 'hidden' where field_key = 'site.ipo'")" '^0 0 0 0 0 0 0 0 0$'
 
 # ---------------------------------------------------------------- suppressed sources (gate shown)
 sup() { echo "$SHOW; update core.source set is_suppressed = true where key = '$1'"; }
-check "nse suppressed: only SEBI's pipeline stays" "$(counts anon "$(sup nse)")" '^0 0 0 0 0 0 0 1$'
-check "bse suppressed: the recovered issue and its rows go, NSE's own stay" "$(counts anon "$(sup bse)")" '^1 2 1 1 0 1 1 1$'
-check "niftyindices suppressed: the index goes, nothing else" "$(counts anon "$(sup niftyindices)")" '^2 2 2 0 1 2 1 1$'
-check "sebi suppressed: the pipeline goes, nothing else" "$(counts anon "$(sup sebi)")" '^2 2 2 1 1 2 1 0$'
-check "nse suppressed: authenticated sees only the pipeline too" "$(counts authenticated "$(sup nse)")" '^0 0 0 0 0 0 0 1$'
+check "nse suppressed: only SEBI's pipeline stays" "$(counts anon "$(sup nse)")" '^0 0 0 0 0 0 0 0 1$'
+check "bse suppressed: the recovered issue and its rows go, NSE's own stay" "$(counts anon "$(sup bse)")" '^1 1 2 1 1 0 1 1 1$'
+check "niftyindices suppressed: the index goes, nothing else" "$(counts anon "$(sup niftyindices)")" '^2 2 2 2 0 1 2 1 1$'
+check "sebi suppressed: the pipeline goes, nothing else" "$(counts anon "$(sup sebi)")" '^2 2 2 2 1 1 2 1 0$'
+check "nse suppressed: authenticated sees only the pipeline too" "$(counts authenticated "$(sup nse)")" '^0 0 0 0 0 0 0 0 1$'
 check "an unrelated source suppressed (fred) changes nothing" "$(counts anon "$(sup fred)")" "^$ALL\$"
 
 # ---------------------------------------------------------------- jobs and the service role
@@ -181,6 +187,86 @@ check "an early-lead statistic starts at year 2" \
   "$(bad "insert into ipo.statistic (kind, key, years_after, sort) values ('lead', 'ahead', 1, 0)")" 'violates check constraint'
 check "an unknown pipeline section is refused" \
   "$(bad "update ipo.pipeline_row set section = 'vii'")" 'violates check constraint'
+
+# ---------------------------------------------------------------- the four additions of 26 Dec 2026 (Spec 03 §0.4)
+# 1. A held or empty book can be told from no book.
+check "a book's policies are ipo.subscription's, word for word" \
+  "$(Q "select count(distinct (policyname, cmd, roles, replace(qual, 'subscription_book', 'subscription'), with_check)) || ':' || count(*)
+        from pg_policies where schemaname = 'ipo' and tablename in ('subscription', 'subscription_book')")" '^2:4$'
+check "a book's grants are ipo.subscription's" \
+  "$(Q "select count(*) || ':' || count(*) filter (where n = 2) from (select grantee, privilege_type, count(*) n
+          from information_schema.role_table_grants where table_schema = 'ipo' and table_name in ('subscription', 'subscription_book')
+          and grantee in ('anon','authenticated','semantic_owner','service_role','job_writer') group by 1, 2) g")" '^7:7$'
+check "anon tells a held book from no book" \
+  "$(Q "begin; $FIX; $SHOW; insert into ipo.issue (slug, company, symbol, status, opened, closed)
+        values ('exipoc', 'Example IPO C Limited', 'EXIPOC', 'closed', '2025-12-01', '2025-12-03'); set local role anon;
+        select string_agg(i.slug || '=' || coalesce(b.state, 'none'), ',' order by i.slug)
+        from ipo.issue i left join ipo.subscription_book b on b.issue_id = i.id")" '^exipoa=ok,exipob=broken,exipoc=none$'
+check "job_writer can turn a stored book into a held one" \
+  "$(Q "begin; $FIX; set local role job_writer; update ipo.subscription_book set state = 'broken', reason = 'bid does not add up to the total'
+        where state = 'ok' returning state")" '^broken$'
+check "job_writer can't delete a book" \
+  "$(Q "begin; $FIX; set local role job_writer; delete from ipo.subscription_book;")" 'permission denied for table subscription_book'
+book() {   # book <date> <state> <reason> <as on> [raw file]: a further book of EXIPOB, all SQL literals
+  bad "insert into ipo.subscription_book (issue_id, book_date, state, reason, as_on, raw_file_id)
+       select id, $1, $2, $3, $4, ${5:-(select min(id) from core.raw_file)} from ipo.issue where slug = 'exipob' returning state"
+}
+check "a broken book without a reason is refused" \
+  "$(book "'2025-11-02'" "'broken'" null "'2025-11-02 17:00+05:30'")" 'violates check constraint "book_needs_reason"'
+check "an empty book with a blank reason is refused" \
+  "$(book "'2025-11-02'" "'empty'" "' '" "'2025-11-02 17:00+05:30'")" 'violates check constraint "book_needs_reason"'
+check "a book that is ok needs no reason" "$(book "'2025-11-02'" "'ok'" null "'2025-11-02 17:00+05:30'")" '^ok$'
+check "a missing book is no row, not a state" \
+  "$(book "'2025-11-02'" "'missing'" "'no rows'" "'2025-11-02 17:00+05:30'")" 'violates check constraint "subscription_book_state_check"'
+check "a second book of the same date is refused" \
+  "$(book "'2025-11-03'" "'ok'" null "'2025-11-03 19:00+05:30'")" 'duplicate key value violates unique constraint'
+check "an empty book that names no time is accepted (NSE writes 'Updated as on null')" \
+  "$(book "'2025-11-02'" "'empty'" "'total offered is zero'" null)" '^empty$'
+check "a book that is ok must name its time" \
+  "$(book "'2025-11-02'" "'ok'" null null)" 'violates check constraint "ok_book_has_time"'
+check "a book dated by anything but its own time is refused" \
+  "$(book "'2025-11-02'" "'ok'" null "'2025-11-01 17:00+05:30'")" 'violates check constraint "book_date_is_its_own"'
+check "a book's date is read in IST (19:00 UTC is the next day)" \
+  "$(book "'2025-11-02'" "'ok'" null "'2025-11-01 19:00+00'")" '^ok$'
+check "a book without its raw file is refused" \
+  "$(book "'2025-11-02'" "'ok'" null "'2025-11-02 17:00+05:30'" null)" 'null value in column "raw_file_id"'
+check "a book's raw file must be a stored one" \
+  "$(book "'2025-11-02'" "'ok'" null "'2025-11-02 17:00+05:30'" -1)" 'violates foreign key constraint'
+check "a category row without its book is refused" \
+  "$(bad "update ipo.subscription set book_date = '2025-10-02'")" 'violates foreign key constraint "subscription_has_its_book"'
+
+# 2. Allotment, refund and demat dates.
+check "an issue without the three dates is accepted (T+3 doesn't apply)" \
+  "$(bad "select count(*) from ipo.issue where slug = 'exipob' and num_nulls(allotment_on, refund_on, demat_on) = 3")" '^1$'
+check "one of the three dates alone is refused" \
+  "$(bad "update ipo.issue set refund_on = null where slug = 'exipoa'")" 'violates check constraint "timetable_dates_together"'
+check "an allotment on the closing day is refused" \
+  "$(bad "update ipo.issue set allotment_on = closed where slug = 'exipoa'")" 'violates check constraint "timetable_dates_in_order"'
+check "a refund before the allotment is refused" \
+  "$(bad "update ipo.issue set refund_on = '2025-10-05' where slug = 'exipoa'")" 'violates check constraint "timetable_dates_in_order"'
+check "a demat credit before the allotment is refused" \
+  "$(bad "update ipo.issue set demat_on = '2025-10-05' where slug = 'exipoa'")" 'violates check constraint "timetable_dates_in_order"'
+early() { bad "insert into ipo.issue (slug, company, symbol, status, opened, closed, allotment_on, refund_on, demat_on)
+               values ('exipod', 'X', 'EXIPOD', 'closed', '2023-11-28', $1, '2023-12-04', '2023-12-05', '2023-12-05') returning slug"; }
+check "dates on an issue closed on 30 Nov 2023 are refused" "$(early "'2023-11-30'")" 'violates check constraint "timetable_from_dec_2023"'
+check "dates on an issue closed on 1 Dec 2023 are accepted" "$(early "'2023-12-01'")" '^exipod$'
+
+# 3. A corporate action's raw file.
+check "a corporate action without its raw file is refused" \
+  "$(bad "update ipo.corporate_action set raw_file_id = null")" 'null value in column "raw_file_id"'
+check "a corporate action's raw file must be a stored one" \
+  "$(bad "update ipo.corporate_action set raw_file_id = -1")" 'violates foreign key constraint'
+
+# 4. The "Listed on BSE first" marker.
+check "an issue isn't marked as listed on BSE first by default" \
+  "$(bad "select string_agg(bse_first::text, ',') from ipo.issue")" '^false,false$'
+check "a listed issue can be marked as listed on BSE first" \
+  "$(bad "update ipo.issue set bse_first = true, listing_note = 'Listed on BSE first' where slug = 'exipoa' returning bse_first")" '^t$'
+check "the marker is yes or no, never unknown" \
+  "$(bad "update ipo.issue set bse_first = null where slug = 'exipoa'")" 'null value in column "bse_first"'
+check "an issue that hasn't listed can't be marked" \
+  "$(bad "insert into ipo.issue (slug, company, symbol, status, opened, closed, bse_first)
+          values ('exipoe', 'X', 'EXIPOE', 'closed', '2025-12-01', '2025-12-03', true)")" 'violates check constraint "bse_first_needs_listing"'
 
 # ---------------------------------------------------------------- the flag-off test (Spec 03 §4)
 # With the IPO rows loaded and site.ipo hidden: every api.ipo* view returns nothing (none exists yet, so this loop is empty

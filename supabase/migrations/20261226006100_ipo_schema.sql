@@ -1,6 +1,7 @@
 -- 0061: the `ipo` schema (IPO-01, night job 13 on #649; Spec 03 §4, with "Handoff - 25 Dec 18:05" items 5 to 7).
--- The eight tables of Spec 03 §4 with their row policies, grants, constraints and comments, the two source rows
--- (`sebi`, `niftyindices`) and the `site.ipo` field policy as hidden. No `api.ipo*` view (IPO-08's `ipo_views`), no task,
+-- The nine tables of Spec 03 §4 with their row policies, grants, constraints and comments (`subscription_book`, the T+3
+-- dates, the corporate actions' raw file and `bse_first` are §0.4's additions, approved by Anand on 26 Dec 2026, 04:28 IST),
+-- the two source rows (`sebi`, `niftyindices`) and the `site.ipo` field policy as hidden. No `api.ipo*` view (IPO-08's `ipo_views`), no task,
 -- no page and no Python module. Decision D1 (Spec 03 §0.2, approved 25 Dec 2026, 15:39 IST): the module writes only this
 -- schema; `ipo.issue.entity_id` links to a company already in the master and creates none.
 -- Conventions as 0019 and 0023: RLS on, the `job_writer_all` policy, explicit grants (never defaults), `delete` for jobs
@@ -47,8 +48,12 @@ create table ipo.issue (
   prospectus_source  text check (prospectus_source in ('nse','sebi')),
   recovered          boolean not null default false,
   listing_note       text,
+  bse_first          boolean not null default false,
   now_symbol         text check (now_symbol ~ '^[A-Z0-9&-]+$'),
   last_traded        date,
+  allotment_on       date,
+  refund_on          date,
+  demat_on           date,
   detail_raw_file_id bigint references core.raw_file(id),
   list_raw_file_id   bigint references core.raw_file(id),
   unique (symbol, opened),
@@ -61,12 +66,32 @@ create table ipo.issue (
   check ((prospectus_url is null) = (prospectus_source is null)),
   check (split_kind <> 'no_text' or size_text is null or size_text = ''),
   check (split_kind in ('both','fresh_only') or (fresh_shares is null and fresh_rupees is null)),
-  check (split_kind in ('both','ofs_only') or (ofs_shares is null and ofs_rupees is null))
+  check (split_kind in ('both','ofs_only') or (ofs_shares is null and ofs_rupees is null)),
+  constraint bse_first_needs_listing check (not bse_first or listed_on is not null),
+  -- SEBI's T+3 timetable (Spec 03 §6): the three dates come together, and only for issues closed on or after 1 Dec 2023.
+  constraint timetable_dates_together check (num_nulls(allotment_on, refund_on, demat_on) in (0, 3)),
+  constraint timetable_dates_in_order check (allotment_on > closed and refund_on >= allotment_on and demat_on >= allotment_on),
+  constraint timetable_from_dec_2023 check (allotment_on is null or closed >= '2023-12-01')
 );
 create index on ipo.issue (entity_id);
 create index on ipo.issue (status);
 
 ------------------------------------------------------------------ subscription books
+-- One row per book read, so a held or empty book can be told from no book, which has no row (Spec 03 §0.4 item 1). NSE
+-- writes "Updated as on null" on most empty books (25 of the 26 in the saved records), so only an ok book must name its time.
+create table ipo.subscription_book (
+  issue_id    bigint not null references ipo.issue(id),
+  book_date   date   not null,
+  state       text   not null check (state in ('ok','empty','broken')),
+  reason      text,
+  as_on       timestamptz,
+  raw_file_id bigint not null references core.raw_file(id),
+  primary key (issue_id, book_date),
+  constraint book_needs_reason check (state = 'ok' or (reason is not null and btrim(reason) <> '')),
+  constraint ok_book_has_time check (state <> 'ok' or as_on is not null),
+  constraint book_date_is_its_own check (as_on is null or book_date = (as_on at time zone 'Asia/Kolkata')::date)
+);
+
 create table ipo.subscription (
   issue_id      bigint  not null references ipo.issue(id),
   book_date     date    not null,
@@ -81,6 +106,7 @@ create table ipo.subscription (
   times         numeric check (times >= 0),
   times_derived boolean not null default false,
   primary key (issue_id, book_date, category),
+  constraint subscription_has_its_book foreign key (issue_id, book_date) references ipo.subscription_book (issue_id, book_date),
   check (not times_derived or times is not null)
 );
 
@@ -141,14 +167,15 @@ create trigger guard_benchmark before update on ipo.benchmark for each row execu
 
 ------------------------------------------------------------------ corporate actions and their factors
 create table ipo.corporate_action (
-  issue_id bigint not null references ipo.issue(id),
-  ex_date  date   not null,
-  kind     text   not null check (kind in ('split','bonus','consolidation','dividend','rights',
-                                             'demerger','merger','buyback','other')),
-  subject  text   not null,
-  factor   numeric check (factor > 0),
-  status   text   not null check (status in ('applied','held')),
-  reason   text,
+  issue_id    bigint not null references ipo.issue(id),
+  ex_date     date   not null,
+  kind        text   not null check (kind in ('split','bonus','consolidation','dividend','rights',
+                                                'demerger','merger','buyback','other')),
+  subject     text   not null,
+  factor      numeric check (factor > 0),
+  status      text   not null check (status in ('applied','held')),
+  reason      text,
+  raw_file_id bigint not null references core.raw_file(id),
   primary key (issue_id, ex_date, kind, subject),
   check (status = 'held' or factor is not null),
   check (status = 'applied' or reason is not null)
@@ -248,6 +275,10 @@ create policy read_published on ipo.issue for select to anon, authenticated, sem
   using (exists (select 1 from core.field_policy fp where fp.field_key = 'site.ipo' and fp.status in ('shown','labelled'))
      and not exists (select 1 from core.source s where s.is_suppressed
                        and (s.key = 'nse' or (s.key = 'bse' and issue.recovered))));
+create policy read_published on ipo.subscription_book for select to anon, authenticated, semantic_owner
+  using (exists (select 1 from core.field_policy fp where fp.field_key = 'site.ipo' and fp.status in ('shown','labelled'))
+     and not exists (select 1 from core.source s where s.key = 'nse' and s.is_suppressed)
+     and exists (select 1 from ipo.issue i where i.id = issue_id));
 create policy read_published on ipo.subscription for select to anon, authenticated, semantic_owner
   using (exists (select 1 from core.field_policy fp where fp.field_key = 'site.ipo' and fp.status in ('shown','labelled'))
      and not exists (select 1 from core.source s where s.key = 'nse' and s.is_suppressed)
@@ -291,6 +322,7 @@ insert into core.field_policy (field_key, status, label, reason) values
 ------------------------------------------------------------------ comments
 comment on schema ipo is 'Module 3 (IPO tracker): mainboard IPOs since 2016, their subscription books, prices, the Nifty IPO index, corporate actions, returns, statistics and SEBI''s pipeline. Written only by jobs; visitors read it only through the api views, and only while site.ipo is shown or labelled.';
 comment on table ipo.issue is 'One row per mainboard equity IPO (NSE EQ or BE, opened on or after 1 Jan 2016, not an FPO): terms as filed, the split of fresh issue and offer for sale, status and dates. entity_id is set only when the company master already holds the ISIN; this module creates no company.';
+comment on table ipo.subscription_book is 'One row per issue and book date: whether the book read cleanly (ok), held nothing (empty) or was held back because its figures don''t agree (broken), with the reason and its raw file. No row means there is no book. Figures may be shown only from a book whose state is ok.';
 comment on table ipo.subscription is 'One row per issue, book date and investor category: the book as filed for both exchanges together, with times derived only where NSE gave none. The last book of an issue is final.';
 comment on table ipo.price is 'One row per issue and trade date: the exchange''s daily figures from the stored bhavcopies, written once (every session for 13 months, then one a week and the six sessions up to each anniversary), with the computed relative lines (100 on the listing day).';
 comment on table ipo.benchmark is 'One row per trade date: the Nifty IPO index close, written once; back_calculated is true for values before 19 Jul 2024.';
@@ -309,9 +341,16 @@ comment on column ipo.issue.split_kind is 'How the size text splits the issue: b
 comment on column ipo.issue.issue_rupees is 'Derived: the parts, or the total, with shares valued at the final price ("up to" amounts, not audited proceeds); null if anything needed is missing.';
 comment on column ipo.issue.prospectus_source is 'The core.source key the prospectus link comes from: nse or sebi.';
 comment on column ipo.issue.recovered is 'True for an issue filed under another type in NSE''s list and recovered by matching BSE''s mainboard listing (Spec 03 §5.2).';
-comment on column ipo.issue.listing_note is 'A note shown with the listing, such as "Listed on BSE first" when the final price and the listing-day previous close differ by more than 0.5%.';
+comment on column ipo.issue.listing_note is 'A note shown with the listing, in words, such as "Listed on BSE first". The rule reads bse_first, never this text.';
+comment on column ipo.issue.bse_first is 'True where the issue listed on BSE before NSE (the final price and the listing-day previous close differ by more than 0.5%: Spec 03 §5.2), so it has no listing gain and no returns.';
+comment on column ipo.issue.allotment_on is 'Allotment date per SEBI''s T+3 timetable, computed by the job from the exchange calendar; null for an issue closed before 1 Dec 2023, as are refund_on and demat_on.';
+comment on column ipo.issue.refund_on is 'The date refunds start, per SEBI''s T+3 timetable.';
+comment on column ipo.issue.demat_on is 'The date shares are credited to demat accounts, per SEBI''s T+3 timetable.';
 comment on column ipo.issue.now_symbol is 'Today''s symbol, only where it changed since the issue.';
 comment on column ipo.issue.last_traded is 'The last trading day, only where the company no longer trades on NSE.';
+comment on column ipo.subscription_book.book_date is 'The date of the book''s own "Updated as on" time in IST. Where the book names none (as_on is null), the date the job''s rule gives it.';
+comment on column ipo.subscription_book.reason is 'Why the book is empty or broken; required for both.';
+comment on column ipo.subscription_book.as_on is 'The book''s own "Updated as on" instant (IST), null where an empty or broken book names none.';
 comment on column ipo.subscription.as_on is 'The book''s own "Updated as on" instant (IST), not the run''s.';
 comment on column ipo.subscription.times_derived is 'True where NSE gave no times and it is bid divided by offered.';
 comment on column ipo.price.rel is '100 times the close divided by the listing-day close times the product of price factors since listing.';
