@@ -4,13 +4,13 @@
   "L1": {
    "title": "Light theme, last round",
    "branch": "grok/light-theme",
-   "status": "ready",
+   "status": "built",
    "round": 1,
    "attempts": 0,
    "from": null,
-   "head": null,
+   "head": "aa9a2608dfc39c61a7cecc3a928eeaf5badefb3d",
    "note": null,
-   "at": null
+   "at": "2026-12-25 16:22 IST"
   },
   "E1": {
    "title": "React error #418",
