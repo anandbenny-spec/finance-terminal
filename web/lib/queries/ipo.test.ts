@@ -9,7 +9,7 @@ vi.mock("next/cache", () => ({ cacheLife: (p: unknown) => state.profiles.push(p)
 vi.mock("@/lib/supabase/public", () => ({ publicClient: () => (state.client ? fakeClient(state.store).db : null) }));
 vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-const { readIpos, readIpoPage, readIpoPrices, readIpoGate, readIpoExists, readIpoName, readIpoDetail, readIpoStatRows, readIpoStats, readIpoPipelineRows, readIpoPipeline } = await import("@/lib/queries/ipo");
+const { readIpos, readIpoPage, readIpoPrices, readIpoGate, readIpoExists, readIpoName, readIpoDetail, readIpoStatRows, readIpoStats, readIpoPipelineRows, readIpoPipeline, readIpoHorizonRows, readIpoLeadRows, readIpoYearRows, readIpoYears } = await import("@/lib/queries/ipo");
 
 function row(i: number): Row {
   return {
@@ -384,6 +384,148 @@ describe("readIpoPipeline", () => {
   it("is a failure without failedRead when this build has no Data API", async () => {
     state.client = false;
     const out = await readIpoPipeline();
+    expect(out.ok).toBe(false);
+    expect(state.profiles).not.toContain("failedRead");
+  });
+});
+
+function horizon(i: number): Row {
+  return {
+    key: i % 2 === 0 ? "all" : String(2016 + (i % 9)),
+    sort: i,
+    year: (i % 5) + 1,
+    issues: 10 + i,
+    n: 8 + i,
+    ended: i % 3,
+    mean: 0.2,
+    median: 0.1,
+    median_nifty_50: 0.05,
+    median_excess: 0.04,
+    share_ahead: 0.6,
+    share_below_listing: 0.2,
+    share_below_issue: 0.3,
+  };
+}
+
+function lead(i: number): Row {
+  return {
+    group: i % 2 === 0 ? "ahead" : "behind",
+    year: (i % 4) + 2,
+    n: 20 + i,
+    ended: 0,
+    share_ahead: 0.5,
+    median_excess: 0.02,
+  };
+}
+
+function yearRow(i: number): Row {
+  return {
+    slug: `ipo-${String(i).padStart(4, "0")}`,
+    company: `Company ${i}`,
+    symbol: null,
+    now_symbol: null,
+    listing_date: "2020-01-15",
+    industry: "Banks",
+    issue_price: 100,
+    listing_close: 120,
+    last_traded: null,
+    note: null,
+    years: [],
+  };
+}
+
+describe("readIpoHorizonRows", () => {
+  it("reads every row whole against the exact count when the view holds more than one request (1,200)", async () => {
+    const { db, seen } = fakeClient({ ipo_horizon_stats: Array.from({ length: 1200 }, (_, i) => horizon(i)) });
+    const rows = await readIpoHorizonRows(db);
+    expect(rows).toHaveLength(1200);
+    const pages = seen.filter((s) => s.view === "ipo_horizon_stats");
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.every((s) => s.countExact)).toBe(true);
+    expect(pages.map((s) => s.params.get("order"))).toEqual(["key.asc,year.asc,sort.asc", "key.asc,year.asc,sort.asc"]);
+    expect(pages.map((s) => Number(s.params.get("offset")))).toEqual([0, 1000]);
+    expect(pages[0]?.params.get("select")).toBe(
+      "key,sort,year,issues,n,ended,mean,median,median_nifty_50,median_excess,share_ahead,share_below_listing,share_below_issue",
+    );
+  });
+
+  it("throws, never returns a cut list, when the view can't be read", async () => {
+    const { db } = fakeClient({});
+    await expect(readIpoHorizonRows(db)).rejects.toBeInstanceOf(IncompleteReadError);
+  });
+});
+
+describe("readIpoLeadRows", () => {
+  it("reads every row whole against the exact count, ordered by group then year", async () => {
+    const { db, seen } = fakeClient({ ipo_lead: Array.from({ length: 1200 }, (_, i) => lead(i)) });
+    const rows = await readIpoLeadRows(db);
+    expect(rows).toHaveLength(1200);
+    const pages = seen.filter((s) => s.view === "ipo_lead");
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.every((s) => s.countExact)).toBe(true);
+    expect(pages.map((s) => s.params.get("order"))).toEqual(["group.asc,year.asc", "group.asc,year.asc"]);
+    expect(pages.map((s) => Number(s.params.get("offset")))).toEqual([0, 1000]);
+    expect(pages[0]?.params.get("select")).toBe("group,year,n,ended,share_ahead,median_excess");
+  });
+
+  it("throws, never returns a cut list, when the view can't be read", async () => {
+    const { db } = fakeClient({});
+    await expect(readIpoLeadRows(db)).rejects.toBeInstanceOf(IncompleteReadError);
+  });
+});
+
+describe("readIpoYearRows", () => {
+  it("reads every row whole against the exact count, ordered by slug, and keeps the years list", async () => {
+    const stored = Array.from({ length: 1200 }, (_, i) => yearRow(i));
+    stored[3] = { ...yearRow(3), years: [{ year: 5, on_date: null, state: "pending", value: null, from_issue: null, nifty_50: null, excess_nifty_50: null }] };
+    const { db, seen } = fakeClient({ ipo_years: stored });
+    const rows = await readIpoYearRows(db);
+    expect(rows).toHaveLength(1200);
+    expect(rows.find((row) => row.slug === "ipo-0003")?.years).toEqual([
+      { year: 5, on_date: null, state: "pending", value: null, from_issue: null, nifty_50: null, excess_nifty_50: null },
+    ]);
+    const pages = seen.filter((s) => s.view === "ipo_years");
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.every((s) => s.countExact)).toBe(true);
+    expect(pages.map((s) => s.params.get("order"))).toEqual(["slug.asc", "slug.asc"]);
+    expect(pages.map((s) => Number(s.params.get("offset")))).toEqual([0, 1000]);
+    expect(pages[0]?.params.get("select")).toBe("slug,company,symbol,now_symbol,listing_date,industry,issue_price,listing_close,last_traded,note,years");
+  });
+
+  it("throws, never returns a cut list, when the view can't be read", async () => {
+    const { db } = fakeClient({});
+    await expect(readIpoYearRows(db)).rejects.toBeInstanceOf(IncompleteReadError);
+  });
+});
+
+describe("readIpoYears", () => {
+  beforeEach(() => {
+    state.profiles = [];
+    state.client = true;
+    state.store = {};
+  });
+
+  it("returns the three views when each of them reads", async () => {
+    state.store = { ipo_horizon_stats: [horizon(1)], ipo_lead: [lead(1)], ipo_years: [yearRow(1)] };
+    const out = await readIpoYears();
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.horizon).toHaveLength(1);
+    expect(out.lead[0]?.group).toBe("behind");
+    expect(out.years[0]?.slug).toBe("ipo-0001");
+    expect(state.profiles).toEqual(["minutesNoExpire"]);
+  });
+
+  it("is a failure, kept on failedRead, when any one view can't be read", async () => {
+    state.store = { ipo_lead: [lead(1)], ipo_years: [yearRow(1)] };
+    const out = await readIpoYears();
+    expect(out.ok).toBe(false);
+    expect(state.profiles.at(-1)).toBe("failedRead");
+  });
+
+  it("is a failure without failedRead when this build has no Data API", async () => {
+    state.client = false;
+    const out = await readIpoYears();
     expect(out.ok).toBe(false);
     expect(state.profiles).not.toContain("failedRead");
   });

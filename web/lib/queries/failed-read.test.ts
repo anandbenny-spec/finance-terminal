@@ -68,6 +68,7 @@ const READS: [string, () => Promise<unknown>][] = [
   ["readIpoPage", () => ipo.readIpoPage()],
   ["readIpoStats", () => ipo.readIpoStats()],
   ["readIpoPipeline", () => ipo.readIpoPipeline()],
+  ["readIpoYears", () => ipo.readIpoYears()],
   ["readPolicyOverview", () => overview.readPolicyOverview()],
   ["readLanguageTimeline", () => timeline.readLanguageTimeline()],
 ];

@@ -1,17 +1,19 @@
 // web/lib/queries/ipo.ts: what the IPO pages read. /ipos reads api.ipos. /ipos/[slug] reads api.ipo,
 // api.ipo_subscription, api.ipo_returns and api.ipo_prices. /ipos/statistics reads api.ipo_stats.
-// /ipos/pipeline reads api.ipo_pipeline. Lists go through lib/queries/read.ts so a list is whole or not at all
-// (CLAUDE.md §6: the Data API cuts a list at 1,000 rows without an error). Each list has a total order, so pages
-// neither overlap nor skip. A price history is read with readAll: one issue can run past one page. The pipeline
-// is about 120 rows today and is still read whole, so a longer list is not cut at 1,000.
+// /ipos/pipeline reads api.ipo_pipeline. /ipos/years reads api.ipo_horizon_stats, api.ipo_lead and api.ipo_years.
+// Lists go through lib/queries/read.ts so a list is whole or not at all (CLAUDE.md §6: the Data API cuts a list at
+// 1,000 rows without an error). Each list has a total order, so pages neither overlap nor skip. A price history is
+// read with readAll: one issue can run past one page. The pipeline is about 120 rows today and is still read whole,
+// so a longer list is not cut at 1,000. The years list is about 565 rows and is read whole the same way.
 //
 // Cached for minutes ('use cache'). A failed read of the field policy leaves policies null, which the page treats
 // as hidden (notFound). A failed read of the list keeps the policies, so a shown list can say the panel failed.
-// A failed read on the issue, statistics or pipeline page is its error state, never a 404. Nothing here computes
-// a figure. api.ipo_stats mixes years and subscription buckets in one view; the page splits them.
+// A failed read on the issue, statistics, pipeline or years page is its error state, never a 404. Nothing here
+// computes a figure. api.ipo_stats mixes years and subscription buckets in one view; the page splits them.
+// api.ipo_years stores each anniversary in a JSON list; the page finds an entry by its year field.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cacheLife, cacheTag } from "next/cache";
-import type { ApiDatabase, FieldPolicyRow, IpoDetailRow, IpoPipelineRow, IpoPriceRow, IpoReturnRow, IpoRow, IpoStatRow, IpoSubscriptionRow } from "@/lib/queries/api";
+import type { ApiDatabase, FieldPolicyRow, IpoDetailRow, IpoHorizonStatRow, IpoLeadRow, IpoPipelineRow, IpoPriceRow, IpoReturnRow, IpoRow, IpoStatRow, IpoSubscriptionRow, IpoYearsRow } from "@/lib/queries/api";
 import { readFieldPolicy, type PolicyDb } from "@/lib/queries/policy";
 import { readAll } from "@/lib/queries/read";
 import { publicClient } from "@/lib/supabase/public";
@@ -282,6 +284,59 @@ export async function readIpoPipeline(): Promise<IpoPipelineData> {
   } catch (error) {
     cacheLife("failedRead");
     console.error(`[ipo] pipeline read failed: ${error instanceof Error ? error.message : String(error)}`);
+    return { ok: false, readAt };
+  }
+}
+
+const HORIZON_COLUMNS =
+  "key,sort,year,issues,n,ended,mean,median,median_nifty_50,median_excess,share_ahead,share_below_listing,share_below_issue";
+
+const LEAD_COLUMNS = "group,year,n,ended,share_ahead,median_excess";
+
+const YEAR_COLUMNS = "slug,company,symbol,now_symbol,listing_date,industry,issue_price,listing_close,last_traded,note,years";
+
+/** Every horizon row. Ordered by key, then year, then sort, so a page boundary cannot skip a row. */
+export async function readIpoHorizonRows(db: IpoDb): Promise<IpoHorizonStatRow[]> {
+  return readAll<IpoHorizonStatRow>("api.ipo_horizon_stats", (from, to) =>
+    db.from("ipo_horizon_stats").select(HORIZON_COLUMNS, { count: "exact" }).order("key").order("year").order("sort").range(from, to),
+  );
+}
+
+/** Every lead row. Ordered by group, then year, so pages neither overlap nor skip. */
+export async function readIpoLeadRows(db: IpoDb): Promise<IpoLeadRow[]> {
+  return readAll<IpoLeadRow>("api.ipo_lead", (from, to) =>
+    db.from("ipo_lead").select(LEAD_COLUMNS, { count: "exact" }).order("group").order("year").range(from, to),
+  );
+}
+
+/** Every IPO's year record. Ordered by slug, which identifies a row. The page sorts by listing date itself. */
+export async function readIpoYearRows(db: IpoDb): Promise<IpoYearsRow[]> {
+  return readAll<IpoYearsRow>("api.ipo_years", (from, to) =>
+    db.from("ipo_years").select(YEAR_COLUMNS, { count: "exact" }).order("slug").range(from, to),
+  );
+}
+
+export type IpoYearsData =
+  | { ok: true; readAt: string; horizon: IpoHorizonStatRow[]; lead: IpoLeadRow[]; years: IpoYearsRow[] }
+  | { ok: false; readAt: string };
+
+/** Everything /ipos/years draws after the gate. One failed view fails the page: the error state, never a 404. */
+export async function readIpoYears(): Promise<IpoYearsData> {
+  "use cache";
+  cacheLife("minutesNoExpire");
+  cacheTag("ipo", "ipo-years");
+  const readAt = new Date().toISOString();
+  const db = publicClient();
+  if (!db) {
+    console.error("[ipo] years read failed: NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY isn't set");
+    return { ok: false, readAt };
+  }
+  try {
+    const [horizon, lead, years] = await Promise.all([readIpoHorizonRows(db), readIpoLeadRows(db), readIpoYearRows(db)]);
+    return { ok: true, readAt, horizon, lead, years };
+  } catch (error) {
+    cacheLife("failedRead");
+    console.error(`[ipo] years read failed: ${error instanceof Error ? error.message : String(error)}`);
     return { ok: false, readAt };
   }
 }
