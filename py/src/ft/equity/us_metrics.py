@@ -205,6 +205,7 @@ def _market(out: UsOut, book: mx.Book, d: mx.Data, na: str | None, ebit_na: str 
         f = max(rows, key=lambda f: (f.end, f.basis == "consolidated", f.kind == "instant", f.order))
         filed = c.take(f, "shares_outstanding")                   # a held count raises its sentence
         mx._shares_agree(c, d, [g for g in rows if g.values.get("shares_outstanding")], f)
+        mx._no_rights_since(c, d, f, t)       # from the period end, not the cover page: its count can predate allotment
         after = cover_date(f)
         prod, used = mx._factor_span(d, after, t, "A corporate action since the last cover page is under review.")
         c.extra["factors"] = used

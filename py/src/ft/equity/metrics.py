@@ -30,6 +30,11 @@ material against EBIT over the same period (`py/config/equity/metrics.yaml`).
 run; each only holds figures back): profit to owners when owners + NCI isn't the period's profit (`owners_disagree`);
 total segment assets filed as zero or less; and the newest filing's share count when it disagrees more than twice
 either way with both of the two filings before it, after the share actions between them (`_shares_agree`).
+
+**A rights issue holds the share count** (Anand, 26 Dec 2026, on Grok's audit 1, finding 1): one that went ex on or
+after the period end of the filing the count comes from leaves that count out of date, so the count, and the market
+cap, P/E, P/B, EV and the DCF built on it, are held until a filing for a period ending after the ex-date gives the new
+count. The new count is never estimated. A dividend paid before a rights issue holds the dividend yield too.
 """
 from __future__ import annotations
 
@@ -689,6 +694,26 @@ def _factor_span(d: Data, after: date, upto: date, held: str) -> tuple[Decimal, 
     return prod, used
 
 
+RIGHTS_HELD = "A rights issue since the last filing changed the share count, and no filing reports the new count yet."
+RIGHTS_DIVIDEND_HELD = ("A rights issue since a dividend changed what one share is worth, so its amount per share today "
+                        "isn't known.")
+
+
+def _rights_since(d: Data, after: date, upto: date) -> list[Action]:
+    """Rights issues with ex-dates in [after, upto]. Their new shares aren't in a count filed for a period ending on or
+    before the ex-date (Grok's audit 1, finding 1, 25 Dec 2026), and the count is never estimated: what is built on it
+    is held until a filing for a later period gives it."""
+    return [a for a in d.actions if a.kind == "rights" and after <= a.ex_date <= upto]
+
+
+def _no_rights_since(c: Calc, d: Data, f: Fin, t: date) -> None:
+    """Hold the share count filed for `f`'s period when a rights issue went ex on or after its period end."""
+    found = _rights_since(d, f.end, t)
+    if found:
+        c.extra["rights_since_filing"] = [{"event": a.slug, "ex_date": a.ex_date.isoformat()} for a in found]
+        raise Held(RIGHTS_HELD)
+
+
 SHARES_BAND = (Decimal("0.5"), Decimal(2))       # newest filed shares ÷ an earlier filing's, after the share actions
 SHARES_HELD = "The latest filing's share count doesn't agree with the company's earlier filings."
 
@@ -748,6 +773,7 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
         f = max(rows, key=lambda f: (f.end, f.basis == "consolidated", f.kind == "quarter", f.order))
         filed = c.take(f, "shares_outstanding")
         _shares_agree(c, d, rows, f)
+        _no_rights_since(c, d, f, t)
         prod, used = _factor_span(d, f.end, t, "A corporate action since the last filing is under review.")
         c.extra["factors"] = used
         return (filed / prod).quantize(Decimal(1))
@@ -900,6 +926,8 @@ def _dividend_yield(c: Calc, d: Data, p: Price) -> Decimal:
             continue
         if a.dps is None:
             raise Held("A dividend's amount couldn't be read.")
+        if _rights_since(d, a.ex_date, t):
+            raise Held(RIGHTS_DIVIDEND_HELD)
         prod, factors = _factor_span(d, a.ex_date, t, "A corporate action since a dividend is under review, so its "
                                                       "amount per share today isn't known.")
         per_share = a.dps * prod
