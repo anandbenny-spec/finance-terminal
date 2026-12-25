@@ -146,8 +146,36 @@ const rows: IpoRow[] = [
   }),
 ];
 
-function html(list: IpoRow[] = rows, filters = NO_IPO_FILTERS) {
-  return renderToStaticMarkup(<IpoList rows={list} openFooter="Source: NSE" listedFooter="Source: NSE" initialFilters={filters} />);
+function html(list: IpoRow[] = rows, filters = NO_IPO_FILTERS, initialSort?: { id: string; desc: boolean }) {
+  return renderToStaticMarkup(
+    <IpoList rows={list} openFooter="Source: NSE" listedFooter="Source: NSE" initialFilters={filters} initialSort={initialSort} />,
+  );
+}
+
+function listedTable(markup: string): string {
+  const parts = markup.split("<table");
+  const found = parts.find((part) => part.includes("Against Nifty IPO"));
+  if (!found) throw new Error("listed table missing");
+  return `<table${found}`;
+}
+
+function headerIndex(table: string, header: string): number {
+  const head = table.slice(table.indexOf("<thead"), table.indexOf("</thead>"));
+  const headers = [...head.matchAll(/<th\b[\s\S]*?<\/th>/g)].map((match) => text(match[0]));
+  const index = headers.indexOf(header);
+  if (index < 0) throw new Error(headers.join(" | "));
+  return index;
+}
+
+function rowCells(table: string, company: string): string[] {
+  const body = table.slice(table.indexOf("<tbody"), table.indexOf("</tbody>"));
+  const row = [...body.matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map((match) => match[0]).find((item) => item.includes(company));
+  if (!row) throw new Error(`${company} missing`);
+  return [...row.matchAll(/<td\b[\s\S]*?<\/td>/g)].map((match) => text(match[0]));
+}
+
+function at(markup: string, names: readonly string[]): number[] {
+  return names.map((name) => markup.indexOf(`>${name}<`));
 }
 
 function between(markup: string, start: string, end: string): string {
@@ -280,6 +308,55 @@ describe("listed since 2016", () => {
     expect(text(out)).toContain("No mainboard IPO listed since 2016 is in the record yet.");
     expect(out).not.toContain("Returns are price only");
     expect(out).not.toContain("Listing year");
+  });
+
+  it("sorts a held book as an empty subscription, not by its hidden multiple", () => {
+    const sorted = [
+      ipo({ slug: "high", company: "Shown High", status: "listed", listing_date: "2024-01-01", book_state: "final", total_times: 100 }),
+      ipo({ slug: "held", company: "Held High", status: "listed", listing_date: "2024-01-02", book_state: "held", total_times: 100 }),
+      ipo({ slug: "low", company: "Shown Low", status: "listed", listing_date: "2024-01-03", book_state: "final", total_times: 1 }),
+    ];
+    const names = ["Held High", "Shown Low", "Shown High"] as const;
+    const ascMarkup = html(sorted, NO_IPO_FILTERS, { id: "times", desc: false });
+    expect(between(ascMarkup, "Held High", "Shown Low")).toContain(">Held<");
+    expect(between(ascMarkup, "Held High", "Shown Low")).not.toContain("100");
+    const asc = at(ascMarkup, names);
+    expect(asc.every((index) => index > -1)).toBe(true);
+    expect(asc[0]).toBeLessThan(asc[1]);
+    expect(asc[1]).toBeLessThan(asc[2]);
+    const desc = at(html(sorted, NO_IPO_FILTERS, { id: "times", desc: true }), names);
+    expect(desc[2]).toBeLessThan(desc[1]);
+    expect(desc[1]).toBeLessThan(desc[0]);
+  });
+
+  it("shows Against Nifty IPO from excess_nifty_ipo, and Against Nifty 50 from excess_nifty_50", () => {
+    const split = ipo({
+      slug: "split",
+      company: "Split Points",
+      status: "listed",
+      listing_date: "2024-06-01",
+      excess_nifty_ipo: 0.11,
+      excess_nifty_50: 0.22,
+    });
+    const table = listedTable(html([split]));
+    const cells = rowCells(table, "Split Points");
+    const ipoColumn = cells[headerIndex(table, "Against Nifty IPO")] ?? "";
+    const fiftyColumn = cells[headerIndex(table, "Against Nifty 50")] ?? "";
+    expect(ipoColumn).toContain("+11.0 pts");
+    expect(ipoColumn).not.toContain("+22.0 pts");
+    expect(fiftyColumn).toContain("+22.0 pts");
+    expect(fiftyColumn).not.toContain("+11.0 pts");
+  });
+
+  it("sorts Against Nifty 50 by excess_nifty_50, not by excess_nifty_ipo", () => {
+    const crossed = [
+      ipo({ slug: "low", company: "Low Fifty", status: "listed", listing_date: "2024-01-01", excess_nifty_50: 0.1, excess_nifty_ipo: 0.9 }),
+      ipo({ slug: "high", company: "High Fifty", status: "listed", listing_date: "2024-02-01", excess_nifty_50: 0.5, excess_nifty_ipo: 0.01 }),
+    ];
+    const names = ["Low Fifty", "High Fifty"] as const;
+    const asc = at(html(crossed, NO_IPO_FILTERS, { id: "nifty_50", desc: false }), names);
+    expect(asc[0]).toBeGreaterThan(-1);
+    expect(asc[0]).toBeLessThan(asc[1]);
   });
 
   it("keeps the returns note under the table", () => {

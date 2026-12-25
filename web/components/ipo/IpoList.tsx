@@ -150,12 +150,15 @@ export function IpoList({
   openFooter,
   listedFooter,
   initialFilters = NO_IPO_FILTERS,
+  initialSort = { id: "listed", desc: true },
 }: {
   rows: IpoRow[];
   openFooter: ReactNode;
   listedFooter: ReactNode;
   /** Filters already set, so a render can show a narrowed list. The page leaves this unset. */
   initialFilters?: IpoFilters;
+  /** The listed table's first sort. The page leaves this unset. */
+  initialSort?: { id: string; desc: boolean };
 }) {
   const open = useMemo(() => openRows(rows), [rows]);
   const listed = useMemo(() => listedRows(rows), [rows]);
@@ -202,7 +205,15 @@ export function IpoList({
     },
     { id: "issue_price", header: "Issue price", align: "right", alignTop: true, sortValue: (row) => row.issue_price, cell: (row) => <IssuePrice row={row} /> },
     { id: "issue_size", header: "Issue size", align: "right", alignTop: true, sortValue: (row) => row.issue_rupees, cell: (row) => <IssueSize row={row} /> },
-    { id: "times", header: "Subscribed", align: "right", alignTop: true, sortValue: (row) => row.total_times, cell: (row) => <Subscribed row={row} withTime={false} /> },
+    {
+      id: "times",
+      header: "Subscribed",
+      align: "right",
+      alignTop: true,
+      // A held book hides its multiple, so the column does not sort by that hidden figure.
+      sortValue: (row) => (subscriptionCell(row).kind === "held" ? null : row.total_times),
+      cell: (row) => <Subscribed row={row} withTime={false} />,
+    },
     {
       id: "gain_open",
       header: "Listing gain (open)",
@@ -354,7 +365,7 @@ export function IpoList({
               rows={shown}
               rowKey={(row) => row.slug}
               caption="Mainboard IPOs listed since 2016"
-              initialSort={{ id: "listed", desc: true }}
+              initialSort={initialSort}
               scroll
               empty={<StateNote kind="empty">No IPO matches these filters.</StateNote>}
             />
