@@ -1160,3 +1160,52 @@ def test_amendment_after_the_filing_date_supersedes_a_repost(tmp_path):
     assert pick(data, R_AND_D, end, "year", view="as_of").amount.value == 72
     before = datetime(2026, 4, 1, tzinfo=UTC)
     assert pick(data, R_AND_D, end, "year", view="as_of", as_of=before).amount.value == 70
+
+
+REPOST_AMENDMENT = "0000000101-27-000002"
+FILED = "2026-02-10"
+# The end of the filing date in New York, when both reposts become available.
+FILING_DAY_END = datetime(2026, 2, 11, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("view", ["original", "as_of"])
+def test_reposts_from_one_filing_date_are_ordered_by_form(tmp_path, view):
+    # The amendment's repost was accepted first: acceptance says nothing about the originals' order.
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "CRM", [
+        filing(REPOST, "10-K", end, "2027-01-21T21:13:45Z", [(RD, "USD", 70)], filed=FILED),
+        filing(REPOST_AMENDMENT, "10-K/A", end, "2027-01-20T21:13:45Z", [(RD, "USD", 72)], filed=FILED),
+    ])
+    expected = 72 if view == "as_of" else 70
+    assert pick(data, R_AND_D, end, "year", view=view).amount.value == expected
+    assert pick(data, R_AND_D, end, "year", view=view, as_of=FILING_DAY_END).amount.value == expected
+    assert not list(data.observations(view=view, as_of=datetime(2026, 2, 11, 4, 59, 59, tzinfo=UTC)))
+
+
+@pytest.mark.parametrize(("entries", "views"), [
+    # Two reposts of one form and filing date.
+    ([(REPOST, "10-K", "2027-01-20T21:13:45Z", FILED), (REPOST_AMENDMENT, "10-K", "2027-01-21T21:13:45Z", FILED)],
+     ("original", "as_of")),
+    ([("listed", "10-K", "2026-02-01T14:00:00Z", None), (REPOST, "10-K/A", "2027-01-20T21:13:45Z", FILED),
+      (REPOST_AMENDMENT, "10-K/A", "2027-01-21T21:13:45Z", FILED)], ("as_of",)),
+    # A listed amendment and a reposted one from its filing date: either may be the later.
+    ([("listed", "10-K", "2026-02-01T14:00:00Z", None), ("amended", "10-K/A", "2026-02-10T15:00:00Z", None),
+      (REPOST_AMENDMENT, "10-K/A", "2027-01-20T21:13:45Z", FILED)], ("as_of",)),
+    ([(REPOST, "10-K", "2027-01-21T21:13:45Z", FILED), ("amended", "10-K/A", "2026-02-10T15:00:00Z", None),
+      (REPOST_AMENDMENT, "10-K/A", "2027-01-20T21:13:45Z", FILED)], ("as_of",)),
+    # Accepted after hours on the repost's filing date, so dated the next day: later by date, earlier by
+    # availability, and the reader orders by availability.
+    ([(REPOST, "10-K", "2027-01-21T21:13:45Z", FILED), ("amended", "10-K/A", "2026-02-10T23:30:00Z", "2026-02-11"),
+      (REPOST_AMENDMENT, "10-K/A", "2027-01-20T21:13:45Z", FILED)], ("as_of",)),
+    ([(REPOST, "10-K", "2027-01-21T21:13:45Z", FILED), ("late", "10-K", "2026-02-10T23:30:00Z", "2026-02-11")],
+     ("original", "as_of")),
+], ids=["two-annuals", "two-amendments", "listed-and-reposted-amendment", "beside-a-reposted-annual",
+        "after-hours-amendment", "after-hours-annual"])
+def test_repost_without_a_verified_order_still_fails_closed(tmp_path, entries, views):
+    data = make_inputs(tmp_path, "CRM", [
+        filing(accession, form, "2025-12-31", accepted, [(RD, "USD", value)], filed=filed)
+        for value, (accession, form, accepted, filed) in enumerate(entries, start=70)
+    ])
+    for view in views:
+        with pytest.raises(ValueError, match="no verified order"):
+            list(data.observations(view=view))
