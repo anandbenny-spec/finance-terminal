@@ -1,5 +1,5 @@
 // Theme choice: dark by default, remembered in the browser, dark again when storage is blocked.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_THEME,
   THEME_BOOT_SCRIPT,
@@ -10,6 +10,7 @@ import {
   setTheme,
   syncThemeChrome,
   themeOn,
+  toggleTheme,
   writeStoredTheme,
   type ThemeRoot,
   type ThemeStore,
@@ -201,6 +202,47 @@ describe("theme chrome", () => {
     expect(tags["color-scheme"]).toHaveLength(1);
     expect(tags["theme-color"][0].content).toBe("#ffffff");
     expect(tags["color-scheme"][0].content).toBe("light");
+  });
+});
+
+describe("toggleTheme, the switch's click", () => {
+  function click(start: string[], stored: Record<string, string> = {}) {
+    const root = fakeRoot(start);
+    const store = memoryStore(stored);
+    const events: string[] = [];
+    vi.stubGlobal("document", { documentElement: root, querySelector: () => null, querySelectorAll: () => [] });
+    vi.stubGlobal("localStorage", store);
+    vi.stubGlobal("window", { dispatchEvent: (event: Event) => events.push(event.type) });
+    try {
+      toggleTheme();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    return { root, store, events };
+  }
+
+  it("turns dark into light, stores light and fires ft-theme once", () => {
+    const { root, store, events } = click(["dark"]);
+    expect(themeOn(root)).toBe("light");
+    expect(root.classes.has("dark")).toBe(false);
+    expect(root.style.colorScheme).toBe("light");
+    expect(store.data[THEME_KEY]).toBe("light");
+    expect(events).toEqual(["ft-theme"]);
+  });
+
+  it("turns light into dark, stores dark and fires ft-theme once", () => {
+    const { root, store, events } = click(["light"], { [THEME_KEY]: "light" });
+    expect(themeOn(root)).toBe("dark");
+    expect(root.classes.has("light")).toBe(false);
+    expect(root.style.colorScheme).toBe("dark");
+    expect(store.data[THEME_KEY]).toBe("dark");
+    expect(events).toEqual(["ft-theme"]);
+  });
+
+  it("reads the theme from the root, not from storage", () => {
+    const { root, store } = click(["dark"], { [THEME_KEY]: "light" });
+    expect(themeOn(root)).toBe("light");
+    expect(store.data[THEME_KEY]).toBe("light");
   });
 });
 

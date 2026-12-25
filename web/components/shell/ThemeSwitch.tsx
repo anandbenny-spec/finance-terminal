@@ -10,10 +10,10 @@ import {
   THEME_EVENT,
   applyTheme,
   readStoredTheme,
-  setTheme,
   syncThemeChrome,
   themeOn,
   themeStorage,
+  toggleTheme,
   type Theme,
 } from "@/lib/theme";
 
@@ -60,10 +60,7 @@ export function ThemeSwitch() {
       type="button"
       aria-label={label}
       className="grid size-8 shrink-0 place-items-center rounded-md text-ink-1 hover:bg-raised"
-      onClick={() => {
-        const next: Theme = light ? "dark" : "light";
-        setTheme(next, document.documentElement, themeStorage(), chromeDoc());
-      }}
+      onClick={toggleTheme}
     >
       {light ? <Moon aria-hidden className="size-4" /> : <Sun aria-hidden className="size-4" />}
     </button>

@@ -125,6 +125,13 @@ export function setTheme(theme: Theme, root: ThemeRoot, store: ThemeStore | null
   if (typeof window !== "undefined") window.dispatchEvent(new Event(THEME_EVENT));
 }
 
+/** The switch's click: reads the theme on <html> and applies the other one. Takes no arguments, so it can be the
+ *  onClick handler itself (React's event is ignored). */
+export function toggleTheme(): void {
+  const root = document.documentElement;
+  setTheme(themeOn(root) === "light" ? "dark" : "light", root, themeStorage(), document);
+}
+
 // Runs in <head> before first paint. Dark is already on <html> from the server; this only switches to light
 // when storage holds that choice. A throw (blocked storage) leaves the default. Colours stay in CSS.
 export const THEME_BOOT_SCRIPT =

@@ -21,13 +21,11 @@ describe("ThemeSwitch", () => {
     expect(out).toContain('aria-label="Switch to light theme"');
   });
 
-  it("calls setTheme from its click handler", async () => {
+  it("passes toggleTheme to onClick with nothing around it (lib/theme.test.ts tests what it does)", async () => {
     const { readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const src = readFileSync(join(new URL("../../", import.meta.url).pathname, "components/shell/ThemeSwitch.tsx"), "utf8");
-    const click = /onClick=\{\(\) => \{([\s\S]*?)\}\}/.exec(src);
-    expect(click, "the switch has a click handler").not.toBeNull();
-    expect(click![1]).toContain("setTheme(");
+    expect(src.match(/onClick=\{[^}]*\}/g)).toEqual(["onClick={toggleTheme}"]);
   });
 });
 
