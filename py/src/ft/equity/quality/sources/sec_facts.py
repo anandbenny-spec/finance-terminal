@@ -693,7 +693,7 @@ def _submission_rows(columns: dict, cik: int) -> Iterator[_Submission]:
 
 
 def _note_unlisted(
-    unlisted: dict[str, UnlistedFiling], cik: int, entry: dict, listed: Iterable[str], floor: date, *,
+    unlisted: dict[str, UnlistedFiling], cik: int, entry: dict, listed: set[str], floor: date, *,
     period_end: bool,
 ) -> None:
     accession, filed, end = entry.get("accn"), entry.get("filed"), entry.get("end")
@@ -736,7 +736,7 @@ def _read_reports(
         # Every taxonomy names accessions; cover-page (dei) facts are not dated at a period end.
         for taxonomy, concepts in source["facts"].items():
             for body in concepts.values():
-                for entries in body["units"].values():
+                for entries in body.get("units", {}).values():
                     for entry in entries:
                         _note_unlisted(unlisted, cik, entry, listed, historical_floor, period_end=taxonomy != "dei")
         fiscal_periods: dict[str, set[str]] = {}
