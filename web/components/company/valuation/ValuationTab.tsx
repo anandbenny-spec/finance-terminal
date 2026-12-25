@@ -101,9 +101,14 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
   const imf = valuation.imf ? imfContext(valuation.imf, data.today) : null;
   const gridHeld = valuation.scenarios.length > 0 && valuation.scenarios.every((r) => r.state === "held");
   const dcfHeld = def?.state === "held" || gridHeld || !valuationDependenciesShown(def, valuation.policies);
-  const baseline = dcfHeld ? null : baselineValue(def);
+  // The page can be newer than the database's views: it deploys on merge, and the migration is pushed by hand. Until then a
+  // row carries no revision key or axes, which also means the database hasn't replayed its value (FQ-01 re-review, 26 Dec 2026).
+  const baselineUnchecked = !dcfHeld && def?.status === "solved" && def.state === "value" && !def.revision_key;
+  const gridUnchecked = valuation.scenarios.some((r) => r.state !== "held" && !r.scenario_axes);
+  const baseline = dcfHeld || baselineUnchecked ? null : baselineValue(def);
   const baselineReason = dcfHeld
     ? (def?.state === "held" ? visitorText(def.reason) ?? HELD : HELD)
+    : baselineUnchecked ? "The stored baseline can't be checked against its scenario grid yet. Update delayed."
     : visitorText(def?.reason ?? null) ?? (def?.status === "solved" ? "Stored baseline evidence is unavailable or inconsistent." : "No baseline DCF value has been published for this company yet.");
   const gridDate = calendarDate(valuation.scenarios[0]?.as_of);
   const mixedGridDates = valuation.scenarios.some((r) => r.as_of !== gridDate);
@@ -195,7 +200,7 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
             </>
           ) : (
             <div className="p-3">
-              <StateNote kind={dcfHeld ? "held" : "unavailable"}>
+              <StateNote kind={dcfHeld ? "held" : baselineUnchecked ? "delayed" : "unavailable"}>
                 {baselineReason}
               </StateNote>
             </div>
@@ -214,6 +219,10 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
           {dcfHeld || gridDependencyHeld || invalidMatchingBaseline || mixedGridDates || mixedGridRevisions || gridIdentityMismatch || inconsistentValue || contradictoryEvidence || duplicateCells ? (
             <div className="p-3">
               <StateNote kind={dcfHeld || gridDependencyHeld ? "held" : "delayed"}>{dcfHeld || gridDependencyHeld ? HELD : mixedGridDates ? "The scenario grid contains different run dates. Update delayed." : "The scenario grid has inconsistent stored revision or valuation evidence. Update delayed."}</StateNote>
+            </div>
+          ) : gridUnchecked || (!centre && valuation.scenarios.length > 0) ? (
+            <div className="p-3">
+              <StateNote kind="delayed">The stored scenario grid can&apos;t be checked against its assumptions yet. Update delayed.</StateNote>
             </div>
           ) : centre ? (
             <>

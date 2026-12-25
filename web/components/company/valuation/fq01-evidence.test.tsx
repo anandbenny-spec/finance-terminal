@@ -5,7 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { assumptionRows, baselineValue, valuationDependenciesShown } from "@/lib/equity/valuation";
 import type { CompanyValuationRow, ValuationScenarioRow } from "@/lib/queries/api";
 import { company, page } from "@/tests/company-rows";
-import { baselineRun, cell, lenderRun, POLICIES, run } from "@/tests/valuation-rows";
+import { baselineRun, cell, grid, lenderRun, POLICIES, run } from "@/tests/valuation-rows";
 import engine from "@/tests/fixtures/fq01-engine-evidence.json";
 import missingCagrApi from "@/tests/fixtures/fq01-missing-cagr-api.json";
 import debtFreeApi from "@/tests/fixtures/fq01-missing-cagr-debt-free-api.json";
@@ -202,5 +202,59 @@ describe("FQ-01 baseline against its stored projection", () => {
     const inputs: Record<string, unknown> = { ...engine.baseline.inputs };
     delete inputs.projection;
     expect(baselineValue(baselineRun({ ...engine.baseline, inputs }))).toBeNull();
+  });
+});
+
+// FQ-01 re-review (26 Dec 2026), finding 2: the page deploys on merge and migration 0060 is pushed by hand, so for a while
+// the new page reads the views as they were before it: no revision key, no terminal assumption and no axes in the row.
+describe("FQ-01 page on the views from before 0060", () => {
+  const before = <T extends CompanyValuationRow | ValuationScenarioRow>(row: T): T => {
+    const old = { ...row } as Record<string, unknown>;
+    for (const key of ["revision_key", "terminal_growth_assumption", "scenario_axes"]) delete old[key];
+    return old as T;
+  };
+  const panel = (html: string, id: string) => {
+    const from = html.slice(html.indexOf(`aria-labelledby="${id}"`));
+    return from.slice(0, from.indexOf("</section>") + 1 || undefined);
+  };
+  const oldGrid = grid().map(before);
+  const missingCagr = before(baselineRun({ status: "not_applicable", state: "not_applicable", result: null, inputs: engine.missing_cagr, reason: "Missing historical growth." }));
+
+  it.each([
+    ["a solved baseline", [before(baseline)]],
+    ["no baseline", []],
+    ["a baseline without historical growth", [missingCagr]],
+  ])("says the stored grid is delayed, never that none is stored, beside %s", (_label, runs) => {
+    const html = panel(render(runs, oldGrid), "panel-scenario");
+    expect(html).toContain("Update delayed");
+    expect(html).toContain('data-state-kind="delayed"');
+    expect(html).not.toContain("No scenario grid is stored");
+    expect(html).not.toContain("Missing historical growth.");
+    expect(html).not.toContain("1,111.00");
+  });
+
+  it("holds a baseline the database hasn't replayed, with its assumptions", () => {
+    for (const run of [before(baseline), { ...baseline, revision_key: null }]) {
+      const html = panel(render([run], oldGrid), "panel-baseline");
+      expect(html).toContain("Update delayed");
+      expect(html).toContain('data-state-kind="delayed"');
+      expect(html).not.toContain("176.90");
+      expect(html).not.toContain("Model-implied baseline value");
+    }
+    expect(panel(render([baseline], [gridCell]), "panel-baseline")).toContain("176.90");
+  });
+
+  it("delays the whole grid when one row carries no axes", () => {
+    const html = panel(render([], grid().map((r, i) => (i ? r : { ...r, scenario_axes: null }))), "panel-scenario");
+    expect(html).toContain("Update delayed");
+    expect(html).not.toContain("1,111.00");
+  });
+
+  it("still says so when no grid is stored, and keeps a held grid held", () => {
+    expect(panel(render([baseline]), "panel-scenario")).toContain("No scenario grid is stored for this company yet.");
+    const held = oldGrid.map((r) => ({ ...r, state: "held" as const, growth: null, ebit_margin: null, wacc: null, value_per_share: null }));
+    const html = panel(render([], held), "panel-scenario");
+    expect(html).toContain('data-state-kind="held"');
+    expect(html).not.toContain("Update delayed");
   });
 });
