@@ -14,16 +14,16 @@ because the row then lacks the field that boundary was holding.
 
 The number in the number column is the row's height. A company or a lead manager wraps over
 two or three lines, above and below that height. Each other piece on that page goes to the
-nearest number, and only when it is at most 16 points away. Exactly 16 is kept. When two
-numbers are the same distance away, the one higher on the page wins, and an equal height then
-the one further left. A paragraph further away belongs to no row.
+nearest row number or table header on that page, and only when it is at most 16 points away.
+Exactly 16 is kept. When two of those are the same distance away, the one higher on the page
+wins, and an equal height then the one further left. A piece whose nearest mark is a header,
+and a paragraph further than 16 points from every one of them, belongs to no row.
 
 A piece in the number column that reads "S.No", with or without dots, spaces or capitals
 ("S. No.", "SNo", "Sr. No."), marks a table header. It takes part in that search like a row
-number, with the same 16 points and the same tie. The pieces nearest to it belong to no row.
-A company name that starts 10 points above its number, and 6 points below the "S.No" of a
-header 16 points above the number, goes to the header, because that is nearer. A header
-repeated at the top of a new page works the same way.
+number, with the same 16 points and the same tie. A company name that starts 10 points above
+its number, and 6 points below the "S.No" of a header 16 points above the number, goes to the
+header, because that is nearer. A header repeated at the top of a new page works the same way.
 
 Sections are headings, and a heading is told by how it is written, not by where it sits in the
 PDF's own order. A heading can be drawn above its table and still be stored after the table's
