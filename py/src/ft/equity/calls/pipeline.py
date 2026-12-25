@@ -13,6 +13,8 @@ the subject and the file name.
 filing of a season is resolved (fetch, the full test, the quarter by `rows.decide_quarter`), then:
 - a filing that names a general meeting (subject, file name, or the page before the first speaker label) is set aside
   before any quarter is decided: registered as another meeting, never a call (rule 3);
+- so is a filing that is a curated subsidiary's own call (#490: Hindalco filing Novelis's), by its subject, its file name or
+  the page before its first speaker label (`classify.names_subsidiary`, `classify.is_subsidiary_header`);
 - a stored filing held `no_quarter` or `quarter_conflict` never takes a slot;
 - the season's call is the first stored filing whose quarter is the season's own; a later stored filing of the same
   quarter is a revised version of it or another meeting (§4);
@@ -149,6 +151,8 @@ class Report:
     late_calls: list[str] = field(default_factory=list)                       # company, quarter, season filed in, filed date
     general_meetings: list[str] = field(default_factory=list)                 # filings set aside as a general meeting
     gm_filings: list[tuple[int, str, str]] = field(default_factory=list)      # the same, as (entity id, exchange, filing key)
+    subsidiary_calls: list[str] = field(default_factory=list)                 # filings set aside as a subsidiary's call (#490)
+    sub_filings: list[tuple[int, str, str]] = field(default_factory=list)     # the same, as (entity id, exchange, filing key)
     stored_revised: list[str] = field(default_factory=list)                   # a late filing that revises a call in the database
     first_pages: int = 0                                                       # filings whose first page was opened
     not_kept: int = 0                                                          # files read and not stored (#287)
@@ -262,9 +266,14 @@ def _name(co: CompanyRef, a: Announcement) -> str:
     return f"{co.slug} {a.season}"
 
 
-def _doc(doc_type: str, a: Announcement, f: File, info: pdfs.PdfInfo, co: CompanyRef, label: str, *, meeting: bool = False) -> Doc:
+MEETING_DOC = {"general_meeting": "general meeting transcript", "subsidiary_call": "subsidiary's call transcript"}
+MEETING_WHY = {"general_meeting": "general meeting", "subsidiary_call": "a subsidiary's call"}
+
+
+def _doc(doc_type: str, a: Announcement, f: File, info: pdfs.PdfInfo, co: CompanyRef, label: str, *,
+         meeting: str | None = None) -> Doc:
     source = a.exchange.lower()
-    kind = "general meeting transcript" if meeting else "call transcript" if doc_type == "call_transcript" else "call cover letter"
+    kind = MEETING_DOC[meeting] if meeting else "call transcript" if doc_type == "call_transcript" else "call cover letter"
     return Doc(doc_type, source, f"{a.exchange}/{a.file_name or a.filing_key}", f.url,
                f"{co.name} {kind}, {label}", f, info, a.disseminated)
 
@@ -336,7 +345,7 @@ class Resolved:
     company_url: str | None = None
     info: pdfs.PdfInfo | None = None     # the exchange file's
     quarter: rows.Quarter | None = None
-    meeting: str | None = None           # general_meeting: set aside before any quarter is decided (#285 rule 3)
+    meeting: str | None = None           # general_meeting (#285 rule 3) or subsidiary_call (#490): set aside before any quarter
 
 
 def quarter_of(r: Resolved, results: list[rows.ResultsEvent]) -> rows.Quarter:
@@ -349,12 +358,16 @@ def quarter_of(r: Resolved, results: list[rows.ResultsEvent]) -> rows.Quarter:
 def resolve_filing(run: Run, co: CompanyRef, a: Announcement, results: list[rows.ResultsEvent]) -> Resolved:
     """Fetch and classify one transcript filing; for a cover letter follow its links, then the curated table. A filing that
     names a general meeting, in its subject, its file name or the page before its first speaker label, is set aside as one
-    (#285 rule 3): its transcript is kept as another meeting's, and no quarter is decided for it."""
+    (#285 rule 3): its transcript is kept as another meeting's, and no quarter is decided for it. A curated subsidiary's own
+    call filed by the company is set aside the same way (#490)."""
     named = cl.is_general_meeting(a.subject) or cl.is_general_meeting(a.file_name)
+    sub_named = cl.names_subsidiary(co.slug, a.subject) or cl.names_subsidiary(co.slug, a.file_name)
     f = run.exchange_file(a)
     if f is None:
         if named:
             return Resolved(a, None, meeting="general_meeting")
+        if sub_named:
+            return Resolved(a, None, meeting="subsidiary_call")
         if run.was_declined(a):                                # read on an earlier run and not kept (#287): not a failure to serve
             return Resolved(a, None)
         run.report.not_served.append(f"{_name(co, a)} ({a.exchange} {a.file_name or a.filing_key})")
@@ -365,10 +378,18 @@ def resolve_filing(run: Run, co: CompanyRef, a: Announcement, results: list[rows
         doc = None
         if cls == "full":
             doc = _with_text(_doc("call_transcript", a, run.keep(f), info, co,
-                                  f"filed {rows.india_date(a.disseminated).isoformat()}", meeting=True), run, co, a)
+                                  f"filed {rows.india_date(a.disseminated).isoformat()}", meeting="general_meeting"), run, co, a)
         else:
             run.reject(f)                                      # a general meeting's letter or notice: not a call's file
         return Resolved(a, None, "none", doc, None, None, info, meeting="general_meeting")
+    if sub_named or (cls in ("full", "cover_letter") and cl.is_subsidiary_header(co.slug, pdfs.header_text(info))):
+        doc = None
+        if cls == "full":
+            doc = _with_text(_doc("call_transcript", a, run.keep(f), info, co,
+                                  f"filed {rows.india_date(a.disseminated).isoformat()}", meeting="subsidiary_call"), run, co, a)
+        else:
+            run.reject(f)                                      # a subsidiary call's letter: not the company's call's file
+        return Resolved(a, None, "none", doc, None, None, info, meeting="subsidiary_call")
     if cls == "full":
         label = rows.decide_quarter(a.disseminated, results, info.quarter).label or a.season      # #285 rule 4: the call's quarter
         return Resolved(a, "stored", "exchange_pdf",
@@ -621,9 +642,12 @@ def build_calls(run: Run, co: CompanyRef, season: str, filings: list[Announcemen
     rep = run.report
     resolved = [resolve_filing(run, co, a, results) for a in filings]
     for r in resolved:
-        if r.meeting:
+        if r.meeting == "general_meeting":
             rep.general_meetings.append(_line(co, r.filing, "names an annual or extraordinary general meeting"))
             rep.gm_filings.append((co.entity_id, r.filing.exchange, r.filing.filing_key))
+        elif r.meeting == "subsidiary_call":
+            rep.subsidiary_calls.append(_line(co, r.filing, "is a subsidiary's own call"))
+            rep.sub_filings.append((co.entity_id, r.filing.exchange, r.filing.filing_key))
     pairs = [(r, quarter_of(r, results)) for r in resolved if r.status is not None]
     groups: dict[str, list[Resolved]] = {}                  # stored filings with a decided quarter, by quarter, in filing order
     for r, q in pairs:
@@ -662,10 +686,10 @@ def build_calls(run: Run, co: CompanyRef, season: str, filings: list[Announcemen
         for r, q in pairs:                                   # held filings: never a call, registered as another meeting or revision
             if r.status == "stored" and q.held_reason and r.filing.filing_key not in taken:
                 _add_extra(rep, co, head, r, HELD_WHY[q.held_reason])
-        for r in resolved:                                   # general meetings: registered as other meetings, never a call
+        for r in resolved:                                   # general meetings and subsidiaries' calls: other meetings, never a call
             if r.meeting and r.transcript is not None and r.transcript.text is not None:
-                head.extras.append(Extra("other_meeting", r.filing, r.transcript, "general meeting"))
-                rep.other_meetings.append(_line(co, r.filing, "general meeting"))
+                head.extras.append(Extra("other_meeting", r.filing, r.transcript, MEETING_WHY[r.meeting]))
+                rep.other_meetings.append(_line(co, r.filing, MEETING_WHY[r.meeting]))
     return plans
 
 

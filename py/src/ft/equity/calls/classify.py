@@ -102,6 +102,43 @@ def is_general_meeting(text: str | None, *, short: bool = True) -> bool:
     return any(p.search(t) for p in rules().general_meeting) or (short and any(p.search(t) for p in rules().general_meeting_short))
 
 
+@dataclass(frozen=True)
+class _Parent:
+    own: tuple[re.Pattern, ...]
+    subsidiaries: tuple[re.Pattern, ...]
+
+
+@lru_cache(maxsize=1)
+def subsidiary_rules() -> dict[str, _Parent]:
+    """`call_classifier.yaml`'s `subsidiary_calls`, by company slug (#490)."""
+    cfg = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
+    return {slug: _Parent(tuple(re.compile(p) for p in v["own"]), tuple(re.compile(p) for p in v["subsidiaries"]))
+            for slug, v in (cfg.get("subsidiary_calls") or {}).items()}
+
+
+def _first(patterns: tuple[re.Pattern, ...], text: str) -> int | None:
+    return min((m.start() for p in patterns if (m := p.search(text))), default=None)
+
+
+def names_subsidiary(slug: str, text: str | None) -> bool:
+    """Does `text` (a subject or a file name) name one of the company's curated subsidiaries (#490)? A company with no
+    curated subsidiary never does."""
+    parent = subsidiary_rules().get(slug)
+    return parent is not None and _first(parent.subsidiaries, _meeting_words(text)) is not None
+
+
+def is_subsidiary_header(slug: str, text: str | None) -> bool:
+    """Is a first page's header (the text before the first speaker label) a subsidiary's call (#490)? It names one of the
+    company's curated subsidiaries, and names it before the company itself, or doesn't name the company at all. The parent's
+    own call names itself first, even when it lists a subsidiary's officers further down its header."""
+    parent = subsidiary_rules().get(slug)
+    if parent is None:
+        return False
+    t = _meeting_words(text)
+    sub, own = _first(parent.subsidiaries, t), _first(parent.own, t)
+    return sub is not None and (own is None or sub < own)
+
+
 def classify(subject: str | None, filename: str | None = "") -> Classification:
     """The kit's V1.2 rule on the subject and the file name."""
     fw = file_words(filename)

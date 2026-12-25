@@ -374,6 +374,23 @@ def test_a_held_row_on_the_slug_is_replaced_by_the_call_whose_quarter_is_decided
 
 @pytest.mark.db
 @needs_fixtures
+def test_a_row_held_as_a_subsidiarys_call_is_replaced_by_the_companys_own_call_for_its_quarter(s3):
+    # #490: Hindalco's Q2 FY26 row was held by hand as Novelis's call, keeping its quarter; the company's own call takes the row
+    eid = make_company("HINDUNILVR", "Hindustan Unilever Limited")
+    seeded = seed_call(eid, "zf-hindunilvr-call-q1-fy27", "q1-fy27", "Q1 FY27", "a-subsidiarys-filing", published=False,
+                       reason="subsidiary_call")
+    code, tr = go(Web())
+    assert code == 0 and tr[0] == "success", tr
+    [hul] = calls("zf-hindunilvr")
+    assert hul[:8] == ("zf-hindunilvr-call-q1-fy27", "stored", False, "Q1 FY27", "text", "q1-fy27", "exchange_pdf", None)
+    assert hul[8] is not None and hul[13] != "a-subsidiarys-filing"               # the company's own filing, not the held one
+    assert q("select id from core.event where entity_id = %s and event_type = 'earnings_call'", eid) == [(seeded,)]     # the same event
+    c = checks(tr)
+    assert "call_clashes" not in c and c["subsidiary_calls"]["passed"] and "subsidiary_calls_unpublished" not in c
+
+
+@pytest.mark.db
+@needs_fixtures
 def test_a_stored_call_built_on_a_general_meeting_is_unpublished_and_the_real_call_takes_its_row(s3):
     eid = make_company("HINDUNILVR", "Hindustan Unilever Limited")
     web = Web()
