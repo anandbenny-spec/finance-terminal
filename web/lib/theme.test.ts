@@ -129,7 +129,8 @@ describe("the boot script", () => {
   it("is what the layout runs, without reading cookies or headers", () => {
     const layout = readWeb("app/layout.tsx");
     expect(layout).toContain("THEME_BOOT_SCRIPT");
-    expect(layout).toContain("THEME_CHROME_SCRIPT");
+    expect(layout).toContain("__html: THEME_CHROME_SCRIPT");
+    expect(layout).not.toMatch(/themeColor|colorScheme/);
     expect(layout).not.toMatch(/cookies\(|headers\(/);
   });
 });
@@ -160,5 +161,62 @@ describe("theme chrome", () => {
     expect(metas['meta[name="theme-color"]'].content).toBe("#ffffff");
     expect(metas['meta[name="color-scheme"]'].content).toBe("light");
     expect(root.style.colorScheme).toBe("light");
+  });
+
+  it("leaves exactly one theme-color and one color-scheme tag", () => {
+    const root = fakeRoot(["light"]);
+    const make = (name: string, content: string) => {
+      const node = {
+        name,
+        content,
+        setAttribute(attr: string, value: string) {
+          if (attr === "content") this.content = value;
+        },
+        parentNode: { removeChild() {} },
+        remove() {
+          const list = tags[name];
+          const i = list.indexOf(node);
+          if (i >= 0) list.splice(i, 1);
+        },
+      };
+      return node;
+    };
+    const tags: Record<string, ReturnType<typeof make>[]> = {
+      "theme-color": [make("theme-color", "#fff"), make("theme-color", "#000000")],
+      "color-scheme": [make("color-scheme", "light"), make("color-scheme", "dark")],
+    };
+    syncThemeChrome({
+      documentElement: root,
+      querySelector: (selector) => {
+        const name = selector.includes("theme-color") ? "theme-color" : "color-scheme";
+        return tags[name][0] ?? null;
+      },
+      querySelectorAll: (selector) => {
+        const name = selector.includes("theme-color") ? "theme-color" : "color-scheme";
+        return tags[name];
+      },
+      defaultView: { getComputedStyle: () => ({ getPropertyValue: (n) => (n === "--canvas" ? "#ffffff" : "") }) },
+    });
+    expect(tags["theme-color"]).toHaveLength(1);
+    expect(tags["color-scheme"]).toHaveLength(1);
+    expect(tags["theme-color"][0].content).toBe("#ffffff");
+    expect(tags["color-scheme"][0].content).toBe("light");
+  });
+});
+
+describe("setTheme's event", () => {
+  it("fires ft-theme on window so charts and the switch can follow", () => {
+    const seen: string[] = [];
+    const previous = globalThis.window;
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { dispatchEvent: (event: Event) => seen.push(event.type) },
+    });
+    try {
+      setTheme("light", fakeRoot(), memoryStore());
+      expect(seen).toEqual(["ft-theme"]);
+    } finally {
+      Object.defineProperty(globalThis, "window", { configurable: true, value: previous });
+    }
   });
 });

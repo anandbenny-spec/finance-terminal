@@ -20,6 +20,15 @@ describe("ThemeSwitch", () => {
     const out = html(<TopBar />);
     expect(out).toContain('aria-label="Switch to light theme"');
   });
+
+  it("calls setTheme from its click handler", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const src = readFileSync(join(new URL("../../", import.meta.url).pathname, "components/shell/ThemeSwitch.tsx"), "utf8");
+    const click = /onClick=\{\(\) => \{([\s\S]*?)\}\}/.exec(src);
+    expect(click, "the switch has a click handler").not.toBeNull();
+    expect(click![1]).toContain("setTheme(");
+  });
 });
 
 describe("overlays stay a dark scrim in both themes", () => {
