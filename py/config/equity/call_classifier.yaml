@@ -45,3 +45,17 @@ general_meeting_patterns:
 general_meeting_short_patterns:
   - '\bagms?\b'
   - '\begms?\b'
+
+# Subsidiaries' calls (job 2B-07e, #490; Anand, 13 Nov 2026: "Hold it, then flip"). A parent sometimes files a listed or major
+# subsidiary's own earnings-call transcript: Hindalco filed Novelis's Q2 FY26 call on NSE on 6 Nov 2025, before its own
+# results. Such a filing is set aside like a general meeting: never the parent's call, no quarter decided, its transcript kept
+# as another meeting's document, never published. Per company (its slug in companies.yaml): `subsidiaries` are the names that
+# make a filing a subsidiary's call, `own` the company's own name. Matched on the same split, lower-cased text as the general
+# meeting terms. A subject or a file name that names a subsidiary is enough (NSE's file names start with the parent's symbol,
+# so the parent's name there says nothing). On a first page, before the first speaker label, the subsidiary must be named
+# before the company itself, or the company not named at all: the parent's own call often lists a subsidiary's officers.
+# Text further down the transcript is never read. Add a company only from a filing seen on the exchange.
+subsidiary_calls:
+  hindalco:
+    own: ['\bhindalco\b']
+    subsidiaries: ['\bnovelis\b']

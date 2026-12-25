@@ -128,6 +128,75 @@ def test_the_header_is_the_page_before_the_first_speaker_label():
     assert pdfs.header_text(pdfs.read_pdf(b"%PDF-1.4 broken")) == ""
 
 
+# ---------------------------------------------------------------------------------------------- #490: a subsidiary's own call
+HCO = pl.CompanyRef(2, "hindalco", "Hindalco Industries Ltd.", "HINDALCO")       # the slug `call_classifier.yaml` names
+
+
+def h_filing(name, when, subject="Transcript of the earnings call"):
+    when = when.replace(hour=12)
+    return dc.Announcement("NSE", name, "HINDALCO", "INE038A01020", None, when.astimezone(dc.INDIA), subject, name, NSE + name,
+                           "transcript", "", dc.season_of_filing(when), HCO.entity_id)
+
+
+def h_earnings(quarter, held_on, seed, extra=(), mention=None):
+    return call_pdf([HCO.name, f"{quarter} Earnings Conference Call", f"The call was held on {held_on}", *extra], seed=seed,
+                    mention=mention)
+
+
+@pytest.mark.parametrize("by", ["file name", "first page"])
+def test_a_subsidiarys_call_filed_by_the_company_is_set_aside_and_its_own_call_filed_later_is_the_call(by):
+    named = by == "file name"
+    sub_name = "HINDALCO_16072026183000_Novelis_Q1FY27_Transcript_160726_signed.pdf" if named else "Transcript.pdf"
+    header = ["First Quarter Earnings Conference Call", "The call was held on 15 July 2026"] if named else \
+        ["Novelis Inc.", "Fiscal 2027 First Quarter Earnings Conference Call", "The call was held on 15 July 2026"]
+    files = {sub_name: call_pdf(header, seed=7), "Call.pdf": h_earnings("Q1 FY27", "29 July 2026", seed=1)}
+    run = run_for(files)
+    [p] = pl.process_company(run, HCO, [h_filing(sub_name, at(7, 16)), h_filing("Call.pdf", at(8, 3))], [Q4_RESULTS, Q1_RESULTS],
+                             weekly=False, newest_call=None)
+    assert p.filing.file_name == "Call.pdf" and p.is_stored and labels([p]) == [("Q1 FY27", "Q1 FY27", False)]
+    assert len(run.report.subsidiary_calls) == 1 and sub_name in run.report.subsidiary_calls[0]
+    assert run.report.sub_filings == [(2, "NSE", sub_name)]
+    assert run.report.general_meetings == [] and run.report.gm_filings == []
+    assert [(x.kind, x.filing.file_name, x.reason) for x in p.extras] == [("other_meeting", sub_name, "a subsidiary's call")]
+    assert p.extras[0].doc.title == "Hindalco Industries Ltd. subsidiary's call transcript, filed 2026-07-16"   # never titled a call
+
+
+def test_a_season_with_only_a_subsidiarys_call_has_no_call_and_names_it():
+    name = "HINDALCO_16072026183000_Novelis_Q1FY27_Transcript_160726_signed.pdf"
+    run = run_for({name: call_pdf(["Novelis Inc.", "Fiscal 2027 First Quarter Earnings Conference Call"], seed=7)})
+    assert pl.process_company(run, HCO, [h_filing(name, at(7, 16))], [Q1_RESULTS], weekly=False, newest_call=None) == []
+    assert run.report.sub_filings == [(2, "NSE", name)] and run.report.late_calls == []
+
+
+def test_the_companys_own_call_that_mentions_its_subsidiary_in_its_header_and_remarks_is_still_its_call():
+    call = h_earnings("Q1 FY27", "29 July 2026", seed=1, extra=["Steve Fisher, President and CEO, Novelis Inc."],
+                      mention="Novelis shipped more aluminium in the quarter, and Novelis Inc. raised its outlook.")
+    info = pdfs.read_pdf(call)
+    assert "Novelis" in pdfs.header_text(info) and not cl.is_subsidiary_header("hindalco", pdfs.header_text(info))
+    run = run_for({"Call.pdf": call})
+    [p] = pl.process_company(run, HCO, [h_filing("Call.pdf", at(8, 3))], [Q1_RESULTS], weekly=False, newest_call=None)
+    assert p.is_stored and p.quarter.label == "Q1 FY27" and run.report.subsidiary_calls == [] and run.report.sub_filings == []
+
+
+@pytest.mark.parametrize("slug, text, is_sub", [
+    ("hindalco", "HINDALCO_06112025183000_Novelis_Q2FY26_Transcript_061125_signed.pdf", True),
+    ("hindalco", "Transcript of the earnings call of Novelis Inc., a subsidiary of the Company", True),
+    ("hindalco", "HINDALCO_14112025190000_Transcript_Q2FY26.pdf", False),
+    ("hindalco", "Transcript of the earnings call", False), ("hindalco", None, False),
+    ("asian-paints", "HINDALCO_06112025183000_Novelis_Q2FY26_Transcript_061125_signed.pdf", False)])   # not its subsidiary
+def test_only_a_curated_subsidiary_of_the_same_company_is_named_in_a_subject_or_file_name(slug, text, is_sub):
+    assert cl.names_subsidiary(slug, text) is is_sub
+
+
+@pytest.mark.parametrize("text, is_sub", [
+    ("Novelis Inc.\nFiscal 2026 Second Quarter Earnings Conference Call", True),
+    ("Novelis Inc., a subsidiary of Hindalco Industries Limited\nSecond Quarter Earnings Call", True),     # named first
+    ("Hindalco Industries Ltd.\nQ2 FY26 Earnings Conference Call\nSteve Fisher, CEO, Novelis Inc.", False),
+    ("HindalcoIndustries Q2 FY26 Earnings Call", False), ("", False)])
+def test_on_a_first_page_the_subsidiary_must_be_named_before_the_company(text, is_sub):
+    assert cl.is_subsidiary_header("hindalco", text) is is_sub
+
+
 # ---------------------------------------------------------------------------------------------- rule 1: the first filing that resolves
 def test_a_filing_held_for_no_quarter_never_takes_the_slot_and_the_next_filing_is_the_call():
     first = call_pdf([CO.name, "Investor conference call", "The call was held on 9 July 2026"], seed=3)           # names no quarter
