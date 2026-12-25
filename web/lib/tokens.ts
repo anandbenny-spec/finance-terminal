@@ -1,6 +1,7 @@
 // web/lib/tokens.ts: the design tokens for canvas charts (Design 01 §1.5, §2.3). Lightweight Charts takes its
-// colours in JavaScript, not CSS, so TimeSeriesChart reads them from globals.css's variables once at mount through
-// `chartTokens()`; the canvas then can't drift from the tokens. Nothing here holds a colour value of its own.
+// colours in JavaScript, not CSS, so TimeSeriesChart reads them from globals.css's variables through
+// `chartTokens()` at mount and again when the theme changes; the canvas then can't drift from the tokens.
+// Nothing here holds a colour value of its own.
 //
 // Rules from Design 01 §2.3: colour follows the entity, never its order on a chart (cyan for the US and the Fed,
 // violet for India and the RBI, magenta for a third series); at most three series; lines 2 px; markers at least
@@ -72,7 +73,7 @@ export function readChartTokens(style: StyleSource): ChartTokens {
   };
 }
 
-/** The chart tokens from the page's root element. Browser only: call it once when a chart mounts. */
+/** The chart tokens from the page's root element. Browser only: call it when a chart mounts and when the theme changes. */
 export function chartTokens(): ChartTokens {
   return readChartTokens(getComputedStyle(document.documentElement));
 }

@@ -108,8 +108,11 @@ def reconcile(
     if aggregate_tax_effect is not None:
         if tax_only:
             # A bridge total cannot establish the tax effect of a specific
-            # line. Complete allocations may be checked against the total.
-            if (line_tax is not None and aggregate_tax_effect.value is not None
+            # line. Known line effects are checked against the total only
+            # when the ledger is complete. Missing lines need not add up
+            # to it; that bridge is held.
+            if (coverage_complete
+                    and line_tax is not None and aggregate_tax_effect.value is not None
                     and line_tax != aggregate_tax_effect.value):
                 raise ValueError("per-adjustment tax effects do not reconcile to the aggregate tax effect")
         elif any(line.tax_effect is not None for line in adjustments):

@@ -53,7 +53,7 @@ export function useAdmin(): AdminState {
  *  button (#147) the top bar has no room for the word at 320 px (checked with Plex: 347 px of content in 320). */
 export function AdminBadgeView() {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-sm border border-line-strong px-1.5 text-meta text-ink-2">
+    <span data-admin-badge className="inline-flex items-center gap-1.5 rounded-sm border border-line-strong px-1.5 text-meta text-ink-2">
       <ShieldCheck aria-hidden className="size-3.5 text-ink-3" />
       <span className="max-sm:sr-only">Admin</span>
     </span>
