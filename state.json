@@ -1,0 +1,126 @@
+{
+ "updated": "2026-12-25 16:22 IST",
+ "jobs": {
+  "L1": {
+   "title": "Light theme, last round",
+   "branch": "grok/light-theme",
+   "status": "ready",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "E1": {
+   "title": "React error #418",
+   "branch": "grok/error-418",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "F1": {
+   "title": "Python trial: two FQ-04 items",
+   "branch": "grok/fq04-followups",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "W1": {
+   "title": "IPO list page",
+   "branch": "grok/ipo-web",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "W2": {
+   "title": "One IPO's page",
+   "branch": "grok/ipo-web",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "W3": {
+   "title": "IPO statistics and pipeline pages",
+   "branch": "grok/ipo-web",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "W4": {
+   "title": "1 to 5 years after listing",
+   "branch": "grok/ipo-web",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "P1": {
+   "title": "IPO detail record reader",
+   "branch": "grok/ipo-py",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "P2": {
+   "title": "IPO lists and recovery",
+   "branch": "grok/ipo-py",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "P3": {
+   "title": "SEBI pipeline and index readers",
+   "branch": "grok/ipo-py",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  },
+  "P4": {
+   "title": "IPO returns and statistics",
+   "branch": "grok/ipo-py",
+   "status": "todo",
+   "round": 1,
+   "attempts": 0,
+   "from": null,
+   "head": null,
+   "note": null,
+   "at": null
+  }
+ }
+}
