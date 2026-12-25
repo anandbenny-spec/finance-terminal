@@ -1,8 +1,10 @@
 /* web/app/globals.css — Finance Terminal design tokens (Design 01, 20 Oct 2026).
-   Dark, all black (29 Oct 2026). Every colour below was contrast-checked (Design 01 §8); change one only by re-running that check.
-   shadcn/ui reads the role variables (--background, --primary, …); our components read the finance
+   Dark, all black (29 Oct 2026) is the default. A light palette overrides the same colour names on html.light.
+   Every colour below was contrast-checked (Design 01 §8); change one only by re-running that check.
+   The dark :root block stays first: readOgTokens and rootVariables take the first match, so preview images
+   and icons stay dark. shadcn/ui reads the role variables (--background, --primary, …); our components read the finance
    variables (--canvas, --up, --series-1, …). Note the name clash: in shadcn, "accent" is the HOVER SURFACE,
-   not a brand colour. The accent (--highlight, white) is "primary". */
+   not a brand colour. The accent (--highlight, white on dark, black on light) is "primary". */
 @import "tailwindcss";
 /* keep any other @import lines `shadcn init` adds (e.g. tw-animate-css) */
 @import "tw-animate-css";
@@ -53,6 +55,7 @@
   --series-2: #9085e9;        /* India / RBI (violet) */
   --series-3: #d55181;        /* third series (magenta) */
   --band-alpha: 0.12;         /* range bands: series colour at this opacity */
+  --overlay: #000000;         /* dimming scrim behind the menu drawer and the guided tour */
 
   /* ---- sizes ---- */
   --topbar-h: 48px;
@@ -98,6 +101,56 @@
   --chart-3: var(--series-3);
 }
 
+/* Light palette: same token names, dark stays the default. Applied only when html.light is set
+   (the stored choice). No prefers-color-scheme: a visitor whose system is light still sees dark
+   until they use the switch. Series keep their hues (cyan US/Fed, violet India/RBI, magenta third)
+   at a lightness that meets the same floors as dark. The accent is black. */
+html.light {
+  color-scheme: light;
+
+  --canvas: #ffffff;
+  --panel: #ffffff;
+  --raised: #f0f2f5;
+  --active: #e4e7eb;
+
+  --line: #d5d9de;
+  --line-strong: #8b939e;
+  --line-input: #5c6570;
+
+  --ink-1: #1a1d21;
+  --ink-2: #3d4450;
+  --ink-3: #4f5662;
+
+  --highlight: #000000;
+  --highlight-ink: #ffffff;
+  --highlight-wash: rgb(0 0 0 / 0.08);
+
+  --up: #0c6e2e;
+  --down: #b91c1c;
+  --flat: var(--ink-2);
+
+  --ok: var(--up);
+  --warn: #8f4708;
+  --error: var(--down);
+
+  --ins-ink: #0b6428;
+  --ins-wash: rgb(12 110 46 / 0.14);
+  --del-ink: #a81b1b;
+  --del-wash: rgb(185 28 28 / 0.14);
+
+  --series-1: #1480a4;
+  --series-2: #5b4db8;
+  --series-3: #a01e72;
+  --band-alpha: 0.12;
+  --overlay: #000000;
+}
+
+/* Outline buttons take --line-input as their border in dark through `dark:border-input`. Light drops
+   the dark class, so the same control boundary is restored here from the token. */
+html.light [data-slot="button"][data-variant="outline"] {
+  border-color: var(--line-input);
+}
+
 @theme inline {
   /* colours -> utilities such as bg-panel, text-ink-2, border-line, text-up */
   --color-canvas: var(--canvas);
@@ -126,6 +179,7 @@
   --color-series-1: var(--series-1);
   --color-series-2: var(--series-2);
   --color-series-3: var(--series-3);
+  --color-overlay: var(--overlay);
   /* shadcn roles */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -195,6 +249,38 @@
   * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 }
 
+/* The top bar hides the wordmark's visible text where the command bar's search button would overlap
+   it: below 360 px for a visitor, and below 390 px when the admin badge is in the bar (it moves the
+   search button 36 px left). The name stays in the accessibility tree, and the link keeps its 24 px
+   minimum width. From 390 px up the row is unchanged. Named media queries, not bracketed utilities:
+   components take no arbitrary values. */
+@media (width < 360px) {
+  .topbar-wordmark-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
+@media (width < 390px) {
+  header:has([data-admin-badge]) .topbar-wordmark-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
     animation-duration: 0.01ms !important;
@@ -210,9 +296,9 @@
    break. tests/globals-css.test.ts checks both, and web/README.md says why. */
 
 /* 1. The `dark:` variant, as `shadcn init` wrote it. Without this line Tailwind's `dark:` follows the viewer's OS
-   setting (prefers-color-scheme), so a primitive would look different on a Mac set to light mode. The site is dark
-   only, so app/layout.tsx puts `dark` on <html> and shadcn's dark styling always applies (its controls then take
-   --input, which is --line-input, as their border: the control boundary of Design 01 §2.5). */
+   setting (prefers-color-scheme), so a primitive would look different on a Mac set to light mode. Dark is the
+   default: app/layout.tsx puts `dark` on <html> and shadcn's dark styling applies (its controls then take
+   --input, which is --line-input, as their border: the control boundary of Design 01 §2.5). Light removes `dark`. */
 @custom-variant dark (&:is(.dark *));
 
 /* 2. Radius: Design 01 §2.5 allows 2 px and 4 px only. Nova's primitives use rounded-lg … rounded-4xl, which

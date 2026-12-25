@@ -231,6 +231,7 @@ describe("TopBar and the admin badge (#147)", () => {
     expect(text(out)).toBe("Admin");
     expect(out).toMatch(/<svg[^>]*aria-hidden="true"/);
     expect(out).toContain('<span class="max-sm:sr-only">Admin</span>');
+    expect(out).toMatch(/^<span data-admin-badge="true"/); // the top bar's narrow rule finds the badge by it (globals.css)
     expect(out).not.toContain("hidden "); // never display:none: that would drop the word for screen readers
   });
 

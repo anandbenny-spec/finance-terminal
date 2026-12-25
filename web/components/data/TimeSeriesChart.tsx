@@ -5,8 +5,9 @@
 // a custom series) and `histogram` (bars from a zero line: ChangeStrip's added and removed words, #89, which also uses
 // `axisFormat`, `valueRange`, `onSelect` and `compact`). At most three series, one y-axis on the right, horizontal gridlines in --line, axis text in
 // Plex Mono 12 px --ink-3, the crosshair a vertical hairline that snaps to the nearest day, no floating tooltip:
-// the parent's legend row turns into the readout through `onHover`. Colours follow the entity, read once from the
-// tokens at mount (lib/tokens.ts). The TradingView logo stays off; the footer carries the licence's link.
+// the parent's legend row turns into the readout through `onHover`. Colours follow the entity, read from the
+// tokens at mount and again when the theme changes (lib/tokens.ts), without rebuilding the chart or dropping
+// the visible range. The TradingView logo stays off; the footer carries the licence's link.
 // Every label goes through lib/format.ts. Browser only: load it without server rendering.
 //
 // The range in view (Anand's report, 28 Oct 2026: Long rates fell back to a few months whenever the pointer moved):
@@ -30,12 +31,14 @@ import {
   createChart,
   createSeriesMarkers,
   type IChartApi,
+  type ISeriesMarkersPluginApi,
   type Time,
 } from "lightweight-charts";
 import { useEffect, useRef } from "react";
 import { BandSeries, type BandData, type BandOptions } from "@/components/data/band-series";
 import { formatAxisDate, formatAxisNumber, formatDate } from "@/lib/format";
-import { CHART, bandFill, chartTokens, entityColour, type ChartEntity } from "@/lib/tokens";
+import { CHART, bandFill, chartTokens, entityColour, type ChartEntity, type ChartTokens } from "@/lib/tokens";
+import { THEME_EVENT } from "@/lib/theme";
 
 export type ChartSeries =
   | { id: string; kind: "band"; entity: ChartEntity; data: { time: string; low: number; high: number }[]; lowerEdge?: boolean }
@@ -54,6 +57,54 @@ export function timeToDate(time: Time): string {
 
 /** The default `markers`: one list for every render, so leaving markers out never rebuilds the chart. */
 const NO_MARKERS: ChartMarker[] = [];
+
+type PaintedSeries = {
+  id: string;
+  api: { applyOptions(options: object): void };
+  markers: { setMarkers: ISeriesMarkersPluginApi<Time>["setMarkers"] } | null;
+};
+
+type RecolourChart = Pick<IChartApi, "applyOptions" | "timeScale">;
+
+/** Recolours an existing chart from the tokens and restores the logical range that was in view. */
+export function recolourChart(
+  chart: RecolourChart,
+  painted: PaintedSeries[],
+  series: ChartSeries[],
+  markers: ChartMarker[],
+  tokens: ChartTokens,
+): void {
+  const range = chart.timeScale().getVisibleLogicalRange();
+  chart.applyOptions({
+    layout: {
+      background: { type: ColorType.Solid, color: tokens.surface },
+      textColor: tokens.axisText,
+    },
+    grid: { horzLines: { color: tokens.grid } },
+    rightPriceScale: { borderColor: tokens.baseline },
+    timeScale: { borderColor: tokens.baseline },
+    crosshair: { vertLine: { color: tokens.baseline } },
+  });
+  for (const item of painted) {
+    const s = series.find((x) => x.id === item.id);
+    if (!s) continue;
+    if (s.kind === "histogram") {
+      item.api.applyOptions({ color: s.tone === "ins" ? tokens.ins : tokens.del });
+    } else if (s.kind === "band") {
+      item.api.applyOptions({ fillColor: bandFill(tokens, s.entity), edgeColor: entityColour(tokens, s.entity) });
+    } else {
+      item.api.applyOptions({ color: entityColour(tokens, s.entity) });
+    }
+    if (item.markers && s.kind !== "histogram") {
+      const own = markers.filter((m) => m.seriesId === item.id);
+      const markerColour = entityColour(tokens, s.entity);
+      item.markers.setMarkers(
+        own.map((m) => ({ time: m.time, position: "atPriceMiddle" as const, price: m.price, shape: "circle" as const, color: markerColour, size: 0.5 })),
+      );
+    }
+  }
+  if (range) chart.timeScale().setVisibleLogicalRange(range);
+}
 
 /** Shows the range preset: from `visibleFrom` to the last day of any series, or every day when it's undefined. */
 export function showRange(c: Pick<IChartApi, "timeScale">, series: ChartSeries[], visibleFrom: string | undefined): void {
@@ -106,14 +157,19 @@ export default function TimeSeriesChart({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
+  const painted = useRef<PaintedSeries[]>([]);
   const hover = useRef(onHover);
   const select = useRef(onSelect);
   const from = useRef(visibleFrom);
+  const seriesRef = useRef(series);
+  const markersRef = useRef(markers);
   useEffect(() => {
     hover.current = onHover;
     select.current = onSelect;
     from.current = visibleFrom;
-  }, [onHover, onSelect, visibleFrom]);
+    seriesRef.current = series;
+    markersRef.current = markers;
+  }, [onHover, onSelect, visibleFrom, series, markers]);
 
   useEffect(() => {
     const el = box.current;
@@ -144,7 +200,7 @@ export default function TimeSeriesChart({
     });
     chart.current = c;
 
-    const byId = new Map<string, ReturnType<IChartApi["addSeries"]> | ReturnType<IChartApi["addCustomSeries"]>>();
+    const nextPainted: PaintedSeries[] = [];
     for (const s of series) {
       if (s.kind === "histogram") {
         const bars = c.addSeries(HistogramSeries, {
@@ -155,7 +211,7 @@ export default function TimeSeriesChart({
           ...(valueRange ? { autoscaleInfoProvider: () => ({ priceRange: { minValue: valueRange.min, maxValue: valueRange.max } }) } : {}),
         });
         bars.setData(s.data);
-        byId.set(s.id, bars);
+        nextPainted.push({ id: s.id, api: bars, markers: null });
         continue;
       }
       const colour = entityColour(t, s.entity);
@@ -169,7 +225,7 @@ export default function TimeSeriesChart({
           lastValueVisible: false,
         });
         band.setData(s.data);
-        byId.set(s.id, band);
+        nextPainted.push({ id: s.id, api: band, markers: null });
       } else {
         const line = c.addSeries(LineSeries, {
           color: colour,
@@ -180,29 +236,40 @@ export default function TimeSeriesChart({
           crosshairMarkerVisible: false,
         });
         line.setData(s.data);
-        byId.set(s.id, line);
+        nextPainted.push({ id: s.id, api: line, markers: null });
       }
     }
-    for (const [id, target] of byId) {
-      const own = markers.filter((m) => m.seriesId === id);
+    for (const item of nextPainted) {
+      const own = markers.filter((m) => m.seriesId === item.id);
       if (own.length === 0) continue;
-      const s = series.find((x) => x.id === id)!;
+      const s = series.find((x) => x.id === item.id)!;
       if (s.kind === "histogram") continue; // bars carry no decision-day markers
       const markerColour = entityColour(t, s.entity);
-      createSeriesMarkers(
-        target,
+      item.markers = createSeriesMarkers(
+        item.api as Parameters<typeof createSeriesMarkers>[0],
         own.map((m) => ({ time: m.time, position: "atPriceMiddle" as const, price: m.price, shape: "circle" as const, color: markerColour, size: 0.5 })),
       );
     }
+    painted.current = nextPainted;
 
     showRange(c, series, from.current);
     c.subscribeCrosshairMove((param) => hover.current?.(param.time ? timeToDate(param.time) : null));
     c.subscribeClick((param) => select.current?.(param.time ? timeToDate(param.time) : null));
     return () => {
       chart.current = null;
+      painted.current = [];
       c.remove();
     };
   }, [series, markers, axisFormat, valueRange]);
+
+  // Theme change: recolour from the tokens, keep the range in view, do not rebuild.
+  useEffect(() => {
+    const onTheme = () => {
+      if (chart.current) recolourChart(chart.current, painted.current, seriesRef.current, markersRef.current, chartTokens());
+    };
+    window.addEventListener(THEME_EVENT, onTheme);
+    return () => window.removeEventListener(THEME_EVENT, onTheme);
+  }, []);
 
   // A preset click (a new `visibleFrom`, or the same one with a new `rangeKey`) moves the existing chart's view.
   useEffect(() => {

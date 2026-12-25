@@ -273,12 +273,12 @@ function TourStep({
       {ring ? (
         <>
           {dimRects(ring, view).map((r, i) => (
-            <div key={i} aria-hidden className="fixed z-50 bg-canvas/70" style={px(r)} />
+            <div key={i} aria-hidden className="fixed z-50 bg-overlay/70" style={px(r)} />
           ))}
           <div aria-hidden className="pointer-events-none fixed z-50 rounded-sm ring-2 ring-highlight" style={px(ring)} />
         </>
       ) : (
-        !missing && <div aria-hidden className="fixed inset-0 z-50 bg-canvas/70" />
+        !missing && <div aria-hidden className="fixed inset-0 z-50 bg-overlay/70" />
       )}
       <div
         ref={panel}

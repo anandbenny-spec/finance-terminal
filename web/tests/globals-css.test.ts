@@ -4,7 +4,7 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { WEB, loadDesignSystem, normalise, readWeb, rootVariables } from "./css";
+import { WEB, lightVariables, loadDesignSystem, normalise, readWeb, rootVariables } from "./css";
 
 const DESIGN_TOKENS: Record<string, string> = {
   // §2.1 surfaces, lines and ink
@@ -101,9 +101,25 @@ describe("globals.css: the tokens (Design 01 §2.6)", () => {
     expect(imports).toEqual(['@import "tailwindcss";', '@import "tw-animate-css";', '@import "shadcn/tailwind.css";']);
   });
 
-  it("is dark only", () => {
+  it("defaults to dark, with a light override that does not follow the system setting", () => {
     expect(code).toMatch(/:root \{\s*color-scheme: dark;/);
+    expect(code).toMatch(/html\.light \{\s*color-scheme: light;/);
     expect(code).not.toMatch(/prefers-color-scheme/);
+    const rootAt = code.search(/:root\s*\{/);
+    const lightAt = code.search(/html\.light\s*\{/);
+    expect(rootAt).toBeGreaterThanOrEqual(0);
+    expect(lightAt).toBeGreaterThan(rootAt);
+  });
+
+  it("overrides every colour token in the light palette and keeps the token names", () => {
+    const light = lightVariables(globals);
+    for (const name of Object.keys(DESIGN_TOKENS)) {
+      if (name === "--market-edge") continue;
+      expect(light.has(name), name).toBe(true);
+    }
+    expect(light.get("--highlight")).toBe("#000000");
+    expect(light.get("--highlight-ink")).toBe("#ffffff");
+    expect(light.get("--canvas")).not.toBe(root.get("--canvas"));
   });
 });
 
@@ -272,6 +288,9 @@ describe("fonts.ts (Design 01 §2.7)", () => {
     const layout = readWeb("app/layout.tsx");
     expect(layout).toContain('import { plexMono, plexSans } from "./fonts"');
     expect(layout).toMatch(/className=\{`\$\{plexSans\.variable\} \$\{plexMono\.variable\} dark/);
+    expect(layout).toContain("suppressHydrationWarning");
+    expect(layout).toContain("THEME_BOOT_SCRIPT");
+    expect(layout).not.toMatch(/cookies\(|headers\(/);
     expect(layout).not.toMatch(/Geist/);
   });
 });
