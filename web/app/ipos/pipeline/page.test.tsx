@@ -98,6 +98,18 @@ describe("/ipos/pipeline", () => {
     expect(body).not.toContain("as on");
   });
 
+  it("shows one panel when the view returned no row at all", async () => {
+    gate.mockResolvedValue(policy("shown"));
+    pipeline.mockResolvedValue({ ok: true, readAt: "2024-12-20T04:00:00Z", rows: [] });
+    const markup = renderToStaticMarkup(await page.default());
+    const body = text(markup);
+    expect(body).toContain("No pipeline list is in the record yet.");
+    expect(body).not.toContain("Under process");
+    expect(body).not.toContain("No company is in this section.");
+    expect(markup.match(/<table\b/g)).toBeNull();
+    expect(body.match(/Source: SEBI/g)).toHaveLength(1);
+  });
+
   it("keeps the six sections in order, and a missing section is one line with no table", async () => {
     gate.mockResolvedValue(policy("shown"));
     const markup = renderToStaticMarkup(await page.default());

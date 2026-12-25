@@ -1,4 +1,5 @@
-// /ipos/pipeline: draft offer documents at SEBI, one table for each section of api.ipo_pipeline.
+// /ipos/pipeline: draft offer documents at SEBI. A returned row is one table for each section of api.ipo_pipeline.
+// No row at all is one panel.
 //
 // Prerendered: nothing here reads the request, and every read is cached. HIDDEN behind site.ipo, the same gate
 // as /ipos. A failed read is the error state, never a 404. Not in the menu, and never indexed. This fixed route

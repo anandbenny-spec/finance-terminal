@@ -1,5 +1,5 @@
 // The pipeline tables, rendered to the HTML the server sends. Test rows, not real companies.
-// Every cell of a row starts on one line.
+// Every cell of a row starts on one line. No row at all is one panel, not six empty sections.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IpoPipeline } from "@/components/ipo/IpoPipeline";
@@ -29,6 +29,36 @@ function classTokens(tag: string): string[] {
   const match = /class="([^"]*)"/.exec(tag);
   return match?.[1]?.split(/\s+/).filter((token) => token !== "") ?? [];
 }
+
+const TITLES = [
+  "Under process",
+  "Clarification awaited from the lead manager",
+  "Exchange approval awaited",
+  "Comments awaited from other regulators",
+  "Kept in abeyance",
+  "Observations issued, withdrawn or returned this week",
+];
+
+describe("an empty pipeline list", () => {
+  it("shows one panel when the view returned no row", () => {
+    const markup = render([]);
+    expect(markup.match(/<h3\b/g)).toHaveLength(1);
+    expect(markup).toContain(">Pipeline<");
+    expect(text(markup)).toContain("No pipeline list is in the record yet.");
+    expect(markup).not.toContain("<table");
+    for (const title of TITLES) expect(markup).not.toContain(title);
+    expect(markup).not.toContain("No company is in this section.");
+  });
+
+  it("keeps the six sections when at least one row came back", () => {
+    const markup = render([row({ section: "abeyance", position: 1, company: "Only One" })]);
+    expect(markup.match(/<h3\b/g)).toHaveLength(6);
+    for (const title of TITLES) expect(text(markup)).toContain(title);
+    expect(text(markup).match(/No company is in this section\./g)).toHaveLength(5);
+    expect(markup).toContain("Only One");
+    expect(markup).not.toContain("No pipeline list is in the record yet.");
+  });
+});
 
 describe("pipeline row alignment", () => {
   it("aligns every cell of a row to the top", () => {

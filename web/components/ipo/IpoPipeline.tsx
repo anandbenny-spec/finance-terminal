@@ -1,9 +1,10 @@
 "use client";
 
-// The six sections of /ipos/pipeline. Every cell is a stored field of api.ipo_pipeline. A section with no row is
-// one line, not an empty table. The observations section's last column is last_text. The others show last_on.
-// The document's own text is not copied here. Each section gets its own footer: a server-rendered footer is shown
-// once, so the page passes one per section.
+// The six sections of /ipos/pipeline when the view returned a row. No row at all is one panel, not six empty
+// sections. A section with no row of its own is one line, not an empty table. Every cell is a stored field of
+// api.ipo_pipeline. The observations section's last column is last_text. The others show last_on. The document's
+// own text is not copied here. Each section gets its own footer: a server-rendered footer is shown once, so the
+// page passes one per section. The empty panel uses the first of those.
 import type { ReactNode } from "react";
 import { DataTable, type Column } from "@/components/data/DataTable";
 import { Panel } from "@/components/data/Panel";
@@ -13,6 +14,7 @@ import { formatTableDate, NOT_AVAILABLE, NOT_AVAILABLE_LABEL } from "@/lib/forma
 import type { IpoPipelineRow } from "@/lib/queries/api";
 
 const EMPTY = "No company is in this section.";
+const NONE = "No pipeline list is in the record yet.";
 
 function Dash() {
   return (
@@ -52,6 +54,15 @@ function columns(section: PipelineSectionId): Column<IpoPipelineRow>[] {
 }
 
 export function IpoPipeline({ rows, footers }: { rows: readonly IpoPipelineRow[]; footers: readonly ReactNode[] }) {
+  if (rows.length === 0) {
+    return (
+      <Panel title="Pipeline" titleId="ipo-pipeline-empty" variant="flush" footer={footers[0]}>
+        <div className="p-3">
+          <StateNote kind="empty">{NONE}</StateNote>
+        </div>
+      </Panel>
+    );
+  }
   return (
     <>
       {PIPELINE_SECTIONS.map((section, index) => {
