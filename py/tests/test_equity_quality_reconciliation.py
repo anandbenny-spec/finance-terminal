@@ -499,3 +499,21 @@ def test_later_tax_only_line_is_not_satisfied_by_an_aggregate_tax_alone(represen
     assert result.tax_effect is result.after_tax_effect is result.figure.amount.value is None
     assert result.gaps == (Gap.TAX_EFFECT_UNAVAILABLE,)
     assert result.aggregate_tax_effect is aggregate
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_tax_only_rejects_a_negative_pretax_amount(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    amount = disclosed("-5")
+    line = Adjustment(
+        "loss",
+        scope,
+        "disposal",
+        amount,
+        (Component("loss", amount),),
+        disclosed("-3"),
+        "Remove the documented disposal loss",
+    )
+    assert line.pretax.value == line.components[0].pretax.value == Decimal(-5)
+    with pytest.raises(ValueError, match="tax_only"):
+        tax_only_bridge(representation, baseline(scope=scope), (replace(line, category="tax_only"),))
