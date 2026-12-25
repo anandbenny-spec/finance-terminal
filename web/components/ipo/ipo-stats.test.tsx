@@ -1,5 +1,5 @@
 // The statistics tables, rendered to the HTML the server sends. Test rows, not real figures.
-// Every cell of a row starts on one line.
+// Every cell of a row starts on one line. The subscription IPOs column is n_gain, not issues.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IpoStats } from "@/components/ipo/IpoStats";
@@ -49,6 +49,28 @@ function headerCount(table: string): number {
   return [...head.matchAll(/<th\b[\s\S]*?<\/th>/g)].length;
 }
 
+function headerIndex(table: string, header: string): number {
+  const head = table.slice(table.indexOf("<thead"), table.indexOf("</thead>"));
+  const headers = [...head.matchAll(/<th\b[\s\S]*?<\/th>/g)].map((match) => text(match[0]));
+  const index = headers.indexOf(header);
+  if (index < 0) throw new Error(headers.join(" | "));
+  return index;
+}
+
+function rowCells(table: string, needle: string): string[] {
+  const body = table.slice(table.indexOf("<tbody"), table.indexOf("</tbody>"));
+  const row = [...body.matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map((match) => match[0]).find((item) => text(item).includes(needle));
+  if (!row) throw new Error(`${needle} missing`);
+  return [...row.matchAll(/<td\b[\s\S]*?<\/td>/g)].map((match) => text(match[0]));
+}
+
+function cellAt(markup: string, tableHeader: string, rowNeedle: string, column: string): string {
+  const table = tableWith(markup, tableHeader);
+  const value = rowCells(table, rowNeedle)[headerIndex(table, column)];
+  if (value === undefined) throw new Error(`${column} missing`);
+  return value;
+}
+
 function expectAligned(markup: string, tableHeader: string, needle: string) {
   const table = tableWith(markup, tableHeader);
   const cells = rowCellTags(table, needle);
@@ -71,5 +93,18 @@ describe("statistics row alignment", () => {
 
   it("aligns every cell of a subscription row to the top", () => {
     expectAligned(markup, "Total subscription", "Under 3×");
+  });
+});
+
+describe("subscription IPOs", () => {
+  it("shows n_gain after the bucket, not the issue count", () => {
+    const markup = render(ROWS);
+    const table = tableWith(markup, "Total subscription");
+    const head = table.slice(table.indexOf("<thead"), table.indexOf("</thead>"));
+    const headers = [...head.matchAll(/<th\b[\s\S]*?<\/th>/g)].map((match) => text(match[0]));
+    expect(headers[0]).toBe("Total subscription");
+    expect(headers[1]).toBe("IPOs");
+    expect(cellAt(markup, "Total subscription", "Under 3×", "IPOs")).toBe("7");
+    expect(rowCells(table, "Under 3×").join(" ")).not.toContain("80");
   });
 });

@@ -125,6 +125,8 @@ export function IpoStats({
   ];
   const bucketColumns: Column<IpoStatRow>[] = [
     { id: "bucket", header: "Total subscription", alignTop: true, sortValue: (row) => row.sort, cell: (row) => bucketLabel(row.key) },
+    // n_gain is how many IPOs the four figures are made of. issues is the wider count, and it is not this column.
+    { id: "ipos", header: "IPOs", align: "right", alignTop: true, sortValue: (row) => row.n_gain, cell: (row) => formatCount(row.n_gain) },
     ...gainColumns(),
   ];
 
