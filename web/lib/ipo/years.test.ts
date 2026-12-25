@@ -92,9 +92,10 @@ describe("horizon keys and rows", () => {
 });
 
 describe("horizon cells", () => {
-  it("shows the issue count, and a null figure as too few even when n is large", () => {
+  it("shows n, not issues, and a null figure as too few even when n is large", () => {
     const row = horizon({ key: "all", year: 1, issues: 66, n: 100, ended: 5, ...NULLS, median: null });
-    expect(horizonIpos(row)).toEqual({ kind: "count", value: 66 });
+    expect(horizonIpos(row)).toEqual({ kind: "count", value: 100 });
+    expect(horizonIpos(horizon({ key: "all", year: 1, issues: 300, n: 294, ended: 5 }))).toEqual({ kind: "count", value: 294 });
     expect(horizonReturn(row, "median")).toEqual({ kind: "few" });
     expect(horizonReturn(row, "mean")).toEqual({ kind: "few" });
     expect(horizonShare(row, "share_ahead")).toEqual({ kind: "few" });
@@ -106,7 +107,8 @@ describe("horizon cells", () => {
     expect(horizonReturn(row, "mean")).toEqual({ kind: "return", value: -0.041 });
     expect(horizonReturn(row, "median_nifty_50")).toEqual({ kind: "few" });
     expect(horizonShare(row, "share_below_listing")).toEqual({ kind: "share", value: 0.22 });
-    expect(horizonIpos(row)).toEqual({ kind: "count", value: 8 });
+    expect(horizonIpos(row)).toEqual({ kind: "count", value: 3 });
+    expect(horizonIpos(horizon({ key: "all", year: 2, issues: 6, n: 4 }))).toEqual({ kind: "count", value: 4 });
   });
 
   it("calls a missing row not reached, and never a zero", () => {

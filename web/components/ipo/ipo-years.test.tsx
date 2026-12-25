@@ -59,7 +59,7 @@ const HORIZON: IpoHorizonStatRow[] = [
   horizon({ key: "beta", year: 1, sort: 80, issues: 2 }),
   horizon({ key: "999", year: 1, sort: 100, issues: 3 }),
   horizon({ key: "1000", year: 1, sort: 1, issues: 4 }),
-  horizon({ key: "2016", year: 1, sort: 50, issues: 7, median: 0.5 }),
+  horizon({ key: "2016", year: 1, sort: 50, issues: 7, n: 17, median: 0.5 }),
   horizon({ key: "2024", year: 1, sort: 0, issues: 9 }),
   horizon({
     key: "all",
@@ -245,7 +245,7 @@ describe("All IPOs together", () => {
 
   it("shows the chosen year's stored row, found by its year, and the line under the count", () => {
     const first = rowSlice(together, "1 year");
-    expect(text(first)).toContain("66");
+    expect(text(first)).toContain("41");
     expect(text(first)).toContain("5 more stopped trading first");
     expect(text(first)).toContain("+12.3%");
     expect(text(first)).toContain("−4.1%");
@@ -253,7 +253,7 @@ describe("All IPOs together", () => {
     expect(text(first)).toContain("55.0%");
     expect(text(first)).toContain("22.0%");
     expect(text(first)).toContain("30.0%");
-    expect(text(first)).not.toContain("41");
+    expect(text(first)).not.toContain("66");
     expect(text(first)).not.toContain("+42.0%");
     expect(text(together)).not.toContain("+77.0");
     expect(text(together)).not.toContain("77.0%");
@@ -273,21 +273,42 @@ describe("All IPOs together", () => {
     const second = rowSlice(together, "2 years");
     expect(second.match(/aria-hidden="true">Too few<\/span>/g)).toHaveLength(6);
     expect(second).toContain('title="Fewer than 5 IPOs"');
-    expect(text(second)).toContain("12");
+    expect(text(second)).toContain("80");
     expect(text(second)).not.toContain("more stopped trading first");
-    expect(text(second)).not.toContain("80");
+    expect(text(second)).not.toContain("12");
     const third = rowSlice(together, "3 years");
     expect(text(third)).toContain("Not reached yet");
     expect(third).not.toContain("Too few");
     expect(together).toContain(AVERAGE_NOTE);
   });
 
+  it("shows n, and the stopped-trading line stays under it without counting those companies again", () => {
+    const markup = html({
+      horizon: [
+        horizon({ key: "all", year: 1, issues: 300, n: 294, ended: 5, median: 0.1 }),
+        horizon({ key: "all", year: 2, issues: 6, n: 4, ended: 0, ...blank }),
+      ],
+      lead: [],
+      years: [],
+    });
+    const together = panel(markup, "All IPOs together", "Does an early lead last?");
+    const first = rowSlice(together, "1 year");
+    expect(text(first)).toContain("294");
+    expect(text(first)).toContain("5 more stopped trading first");
+    expect(text(markup)).not.toContain("300");
+    const second = text(rowSlice(together, "2 years"));
+    expect(second).toContain("4");
+    expect(second).toContain("Too few");
+    expect(second).not.toContain("6");
+  });
+
   it("shows another listing year when that key is selected", () => {
     const chosen = panel(html({ initialKey: "2016" }), "All IPOs together", "Does an early lead last?");
     const select = chosen.match(/<select[^>]*name="horizon-year"[^>]*>[\s\S]*?<\/select>/)?.[0] ?? "";
     expect(chosenOption(select)).toBe("2016");
-    expect(text(rowSlice(chosen, "1 year"))).toContain("7");
+    expect(text(rowSlice(chosen, "1 year"))).toContain("17");
     expect(text(rowSlice(chosen, "1 year"))).not.toContain("66");
+    expect(text(rowSlice(chosen, "1 year"))).not.toContain("41");
     expect(text(rowSlice(chosen, "2 years"))).toContain("Not reached yet");
   });
 });

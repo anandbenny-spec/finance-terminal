@@ -84,10 +84,13 @@ function figure(value: number | null | undefined, present: AggregateCell): Aggre
   return value == null ? { kind: "few" } : present;
 }
 
-/** The IPOs column. `issues` is the count, the same field the statistics page shows. A missing row has not been reached. */
+/**
+ * The IPOs column. `n` is the count. `issues` already includes the companies that stopped trading, so showing it
+ * beside the line under this count would count them twice. A missing row has not been reached.
+ */
 export function horizonIpos(row: IpoHorizonStatRow | undefined): AggregateCell {
   if (!row) return { kind: "unreached" };
-  return { kind: "count", value: row.issues };
+  return { kind: "count", value: row.n };
 }
 
 export function horizonReturn(
