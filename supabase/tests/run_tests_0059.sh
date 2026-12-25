@@ -125,6 +125,10 @@ check "a superseded AI output removes them" "$(RUN "update core.ai_output set st
 check "a corrected observation removes every page" "$(RUN "update core.observation set value = 99 where obs_date = '2036-01-02';")" "gone gone gone"
 check "a corrected price would remove the company's page (the database already refuses one)" \
   "$(psql $H -U postgres -c "select calls_delivery.removes('equity.price_daily', '{\"close\": 100}', '{\"close\": 99}')" 2>&1)" t
+# only equity.guidance_outcome may change its inputs, map_version or rule_version and keep the page; a tone rule changed
+# is a new score, so widening that exemption to every table fails here (#620 re-check of 0740933, P3 item 3)
+check "a call's tone re-made under a new rule version removes its page" \
+  "$(psql $H -U postgres -c "select calls_delivery.removes('equity.call_tone', '{\"event_id\": 1, \"rule_version\": \"1\"}', '{\"event_id\": 1, \"rule_version\": \"2\"}')" 2>&1)" t
 check "a corporate action withdrawn removes it" "$(RUN "update core.event set status = 'withdrawn' where slug = 't59-dividend';")" "current gone current"
 check "a corporate action corrected removes it" "$(RUN "update equity.corporate_action set ex_date = '2026-12-24' where event_id = $(EV t59-dividend);")" "current gone current"
 check "a held price factor removes it" "$(RUN "insert into equity.adjustment_factor (event_id, entity_id, ex_date, method, status, reason) values ($(EV t59-dividend), $CO, '2026-12-23', 'reviewed', 'held', 'check');")" "current gone current"

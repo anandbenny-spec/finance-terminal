@@ -2,7 +2,7 @@
 
 // "Peers" (2A-19; Spec 02A §5.11, §8): the company's curated peer group in the same market, each peer's multiples and
 // returns from the latest weekly snapshot, and the median of the other members when there are at least three (else the
-// stored note, "Too few peers in the Nifty 50 for a median", with the peers still listed). Every figure is a stored value
+// note "Too few peers covered here for a median", with the peers still listed). Every figure is a stored value
 // from `api.peer_comps`; a peer with no value shows a dash labelled "Not available". For a lender or an insurer the EV
 // columns read N/A (Brief §6.3). Comps stay within one market and one currency (CLAUDE.md §1).
 import Link from "next/link";
@@ -18,6 +18,13 @@ import type { PeerCompRow } from "@/lib/queries/api";
 type Figure = "pe_ttm" | "pb" | "ev_ebit" | "ev_sales" | "roe" | "ebit_margin" | "revenue_cagr_3y";
 
 const NOT_FOR_LENDERS = "Not meaningful for a lender or an insurer.";
+
+// #620: an Indian peer group keeps a company that has left the Nifty 50, so its note can't say "in the Nifty 50". The
+// view's stored note still does, and changing it needs a migration, so an Indian company's note is worded here.
+// The US note ("in the Dow 30") is shown as stored.
+export function peersNote(market: Market, stored: string): string {
+  return market === "IN" ? "Too few peers covered here for a median" : stored;
+}
 
 export function PeersPanel({
   peers,
@@ -105,7 +112,7 @@ export function PeersPanel({
           />
           {median?.median_note && (
             <div className="border-t border-line px-3 py-2">
-              <StateNote kind="empty">{median.median_note}.</StateNote>
+              <StateNote kind="empty">{peersNote(market, median.median_note)}.</StateNote>
             </div>
           )}
         </>
