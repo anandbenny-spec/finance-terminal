@@ -16,10 +16,16 @@ carries rows. "missing" means none were kept.
 "empty" means Total's offered is zero or null (a missing Total is a null offered). A blank figure is not added as
 zero.
 
-The issue-size sentence is cut at the first word starting "includ", brackets immediately before it included, and
-"face value of Rs.N each" is removed, before "fresh issue", "offer for sale" and the word "ofs" split it. A repeated
-mark keeps the first part that has an amount. "[.]" is not a number. A unit after a figure, or Rs / Re / ₹ / INR
-before it, makes it rupees; a figure followed by "shares" is shares.
+The issue-size sentence is cut at the first word starting "includ" or at the word "anchor", whichever comes first,
+together with an "and" or brackets directly before it. Face value is removed before amounts are read: an optional
+"face value", an optional "of", then a currency amount, an optional "/-", and "each", "per share" or "per equity
+share". "fresh issue", "offer for sale", "offer of sale" and the word "ofs" then split what remains. A repeated mark
+keeps the first part that has an amount. "[.]" is not a number. Units are million and mn (1000000), billion
+(1000000000), crore, crores and cr (10000000), and lakh, lakhs, lac and lacs (100000). A currency sign before a
+number makes it rupees, even when "equity shares" follows its unit. A number with a unit and no currency sign,
+followed by "shares", is shares, unless it comes to 1000000000 or more, when it is no amount. A rupee amount with no
+unit and below 10000000 is not the size of an issue: it is skipped and the next amount in the part is read. A unit
+after a figure, with no currency sign and not followed by "shares", is rupees.
 """
 from __future__ import annotations
 
@@ -60,22 +66,34 @@ _TWO_LAKH = re.compile(r"\b(?:two|2)\s+lakhs?\b")
 _TEN_LAKH = re.compile(r"\b(?:ten|10)\s+lakhs?\b")
 _HEADER_SR = {"sr.no.", "sr.no", "srno", "srno."}
 
-_UNIT_NAME = r"million|mn|crores|crore|cr|lakhs|lakh|billion"
+_SHARE_CAP = Decimal(1_000_000_000)   # a unit followed by "shares" at or above this is no amount
+_RUPEE_FLOOR = Decimal(10_000_000)     # a unitless rupee amount below this is not an issue size
+
+# Longer names first, so "lakh" is not read as "lac" and "crore" is not read as "cr".
+_UNIT_NAME = r"billion|million|crores|crore|lakhs|lacs|lakh|lac|mn|cr"
 _NUM = r"(?P<num>\d[\d,]*(?:\.\d+)?)"
-_UNIT = rf"(?P<unit>{_UNIT_NAME})"
+_UNIT = rf"(?P<unit>{_UNIT_NAME})\b"
 _UNIT_OF = {
     "million": Decimal(1_000_000), "mn": Decimal(1_000_000), "billion": Decimal(1_000_000_000),
     "crore": Decimal(10_000_000), "crores": Decimal(10_000_000), "cr": Decimal(10_000_000),
-    "lakh": Decimal(100_000), "lakhs": Decimal(100_000),
+    "lakh": Decimal(100_000), "lakhs": Decimal(100_000), "lac": Decimal(100_000), "lacs": Decimal(100_000),
 }
 # Rs, Rs., Rs. Rs., Re, ₹ or INR. The number is not inside the prefix, so "Rs." is not a decimal point.
 _CURRENCY = r"(?:(?:(?:rs|re)\.?\s*){1,2}|₹\s*|inr\s*)"
 _SHARE = re.compile(rf"(?<![\d,]){_NUM}(?:\s+{_UNIT})?\s+(?:equity\s+)?shares\b")
-_RUPEE_CUR = re.compile(rf"{_CURRENCY}{_NUM}(?:\s+{_UNIT})?(?!\s+(?:equity\s+)?shares\b)")
+# A currency sign makes the figure rupees even when "equity shares" follows the unit.
+_RUPEE_CUR = re.compile(rf"{_CURRENCY}{_NUM}(?:\s+{_UNIT})?")
 _RUPEE_UNIT = re.compile(rf"(?<![\d,]){_NUM}\s+{_UNIT}(?!\s+(?:equity\s+)?shares\b)")
-_FACE = re.compile(rf"face\s+value\s+of\s+{_CURRENCY}\d[\d,]*(?:\.\d+)?\s*(?:/-)?\s*each\b")
-_CUT = re.compile(r"[\(\[]+\s*(?=includ)|(?<![a-z])includ")
-_MARK = re.compile(r"fresh issue|offer for sale|\bofs\b")
+_FACE = re.compile(
+    rf"(?:face\s+value\s+)?(?:of\s+)?{_CURRENCY}\d[\d,]*(?:\.\d+)?"
+    rf"\s*(?:/-)?\s*(?:per\s+equity\s+share|per\s+share|each)\b"
+)
+# The first "includ..." or the word "anchor", plus an "and" or brackets directly in front of it.
+_CUT = re.compile(
+    r"(?:\band\s+)?"
+    r"(?:[\(\[]+\s*(?=(?:includ|anchor\b))|(?<![a-z])(?:includ|anchor\b))"
+)
+_MARK = re.compile(r"fresh issue|offer for sale|offer of sale|\bofs\b")
 _CUR_AMT = re.compile(rf"{_CURRENCY}(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
 _TO_BARE = re.compile(r"\bto\s+(\d[\d,]*(?:\.\d+)?)\b")
 _DATE_TOKEN = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}-[A-Za-z]+-\d{4}")
@@ -375,26 +393,49 @@ def parse_book(active_cat) -> Book:
     return Book("ok", as_on, tuple(rows), None)
 
 
+def _currency_precedes(text: str, start: int) -> bool:
+    """True when a rupee sign sits directly before this index. A word ending in "rs" does not count."""
+    return re.search(rf"(?:^|[^a-z])(?:{_CURRENCY})$", text[:start]) is not None
+
+
+def _share_hits(part: str):
+    """Share-shaped figures with no currency sign. A unit of 1000000000 or more is no amount, and its span stays
+    blocked so the same figure is not read as rupees."""
+    for match in _SHARE.finditer(part):
+        if _currency_precedes(part, match.start("num")):
+            continue
+        unit = match.group("unit")
+        value = _scaled(match.group("num"), unit)
+        if unit is not None and value >= _SHARE_CAP:
+            value = None
+        yield match, value
+
+
 def _first_shares(part: str) -> Decimal | None:
-    match = _SHARE.search(part)
-    if match is None:
-        return None
-    return _scaled(match.group("num"), match.group("unit"))
+    for _, value in _share_hits(part):
+        if value is not None:
+            return value
+    return None
 
 
 def _first_rupees(part: str) -> Decimal | None:
-    """The earliest rupee figure that is not itself the share figure (a unit before the word 'shares' is shares)."""
-    blocked = [match.span() for match in _SHARE.finditer(part)]
+    """The earliest rupee figure. A currency sign wins even when "equity shares" follows the unit. A unit with no
+    currency sign, followed by "shares", is shares and is not read here. A currency amount with no unit below
+    10000000 is skipped, and the next figure in the part is used."""
+    blocked = [match.span() for match, _ in _share_hits(part)]
     found = []
     for priority, pattern in ((0, _RUPEE_CUR), (1, _RUPEE_UNIT)):
         for match in pattern.finditer(part):
             if any(match.start() < end and match.end() > start for start, end in blocked):
                 continue
             found.append((match.start(), priority, match))
-    if not found:
-        return None
-    match = min(found)[2]
-    return _scaled(match.group("num"), match.group("unit"))
+    for _, _, match in sorted(found, key=lambda item: (item[0], item[1])):
+        unit = match.group("unit")
+        value = _scaled(match.group("num"), unit)
+        if unit is None and value < _RUPEE_FLOOR:
+            continue
+        return value
+    return None
 
 
 def _part_amount(part: str) -> Amount | None:
@@ -405,7 +446,7 @@ def _part_amount(part: str) -> Amount | None:
 
 
 def _prepare_size(text: str) -> str | None:
-    """Quotes off, case folded, face value removed, and the sentence cut where the 'including' clause starts."""
+    """Quotes off, case folded, face value removed, then cut at "including" or "anchor"."""
     cooked = text.strip()
     while len(cooked) >= 2 and cooked[0] == cooked[-1] and cooked[0] in "\"'":
         cooked = cooked[1:-1].strip()
@@ -420,8 +461,8 @@ def _prepare_size(text: str) -> str | None:
 
 
 def parse_issue_size(text: str | None) -> IssueSize:
-    """The fresh issue, the offer for sale and the total named before either mark. No text is no_text; text with
-    no mark is not_stated and the whole sentence is the total."""
+    """The fresh issue, the offer for sale ("offer of sale" included) and the total named before either mark.
+    No text is no_text; text with no mark is not_stated and the whole sentence is the total."""
     if not isinstance(text, str):
         return IssueSize("no_text", None, None, None)
     cooked = _prepare_size(text)

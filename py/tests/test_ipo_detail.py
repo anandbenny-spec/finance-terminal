@@ -385,6 +385,36 @@ _SIZES = [
     (("Initial Public offer of [.] Equity Shares aggregating up to Rs. 1,175.00 million comprising a fresh issue of "
       "up to Rs.800.00 million and an offer for sale of up to Rs. 375 million"),
      "both", Amount(None, D("800000000")), Amount(None, D("375000000")), Amount(None, D("1175000000"))),
+    # The review's sentences. "lacs" is 100000. Face value in every form is not an amount. A unitless rupee figure
+    # below 10000000 is not the size. "Rs. N million Equity Shares" is rupees. "offer of sale" is an offer for sale.
+    # The sentence stops at "anchor" as well as at "includ". 1500 million shares is not an amount.
+    (("Initial Public Offer of Fresh issue of Upto Rs 12,300 Lacs (including anchor portion of 10,00,000 "
+      "Equity Shares)"),
+     "fresh_only", Amount(None, D("1230000000")), None, None),
+    (("Initial Public Offer of Fresh Issue of up to 80,00,000 Equity Shares of face value Rs. 10 each "
+      "(including anchor investor portion of 20,00,000 Equity Shares)"),
+     "fresh_only", Amount(D("8000000"), None), None, None),
+    (("Initial Public Offer of Fresh Issue of up to 90,00,000 Equity Shares of Rs 10 each aggregating up to "
+      "Rs [.] lakhs (Including Anchor allocation of 30,00,000 Equity Shares)"),
+     "fresh_only", Amount(D("9000000"), None), None, None),
+    (("Public Issue of [.] Equity Shares of face value Rs. 10/- each for cash at a price of Rs. [.] per Equity "
+      "Share aggregating Rs. 1200 million.(including anchor portion of 5,00,000 Equity Shares)"),
+     "not_stated", None, None, Amount(None, D("1200000000"))),
+    (("Initial Public offer of [.] Equity Shares comprising a Fresh Issue of Rs 500.50 Million and an Offer for "
+      "Sale of [.] Equity Shares aggregating up to Rs. 6000.Mi"),
+     "both", Amount(None, D("500500000")), None, None),
+    (("Initial Public Offer of Fresh Issue of up to Rs. 6000 million Equity Shares and offer for sale of up to "
+      "1500 million Equity Shares and Anchor Allocation of 40,00,000 Equity Shares"),
+     "both", Amount(None, D("6000000000")), None, None),
+    (("Initial Public Offer of Shares comprising of fresh issue aggregating upto 1,500 million and offer of sale "
+      "of upto 30,00,000 Equity Shares (including anchor allocation portion of 20,00,000 Equity Shares)"),
+     "both", Amount(None, D("1500000000")), Amount(D("3000000"), None), None),
+    (("Initial Public Offer of Fresh Issue of up to Rs. 1000 million and offer for sale of up to 400 million "
+      "and Anchor Allocation 20,00,000 Equity Shares"),
+     "both", Amount(None, D("1000000000")), Amount(None, D("400000000")), None),
+    (("Initial Public offer of 50,000,000 Equity Shares of Rs.5 each comprising of an Offer for Sale of up to "
+      "50,000,000 Equity Shares (Including Anchor portion of 15,000,000 Equity Shares)"),
+     "ofs_only", None, Amount(D("50000000"), None), Amount(D("50000000"), None)),
 ]
 
 
@@ -423,10 +453,75 @@ def test_issue_size_edges():
     assert parse_issue_size("Offer for Sale of 2 mn Equity Shares").ofs.shares == D("2000000")
     assert parse_issue_size("Fresh Issue of Rs. 1.5 billion").fresh.rupees == D("1500000000")
     assert parse_issue_size("Fresh Issue of 2 lakhs Equity Shares").fresh.shares == D("200000")
+    assert parse_issue_size("Fresh Issue of 2 lac Equity Shares").fresh.shares == D("200000")
+    assert parse_issue_size("Fresh Issue of 2 lacs Equity Shares").fresh.shares == D("200000")
     folded = parse_issue_size("  FRESH   ISSUE of   rs.   2   Crore  ")
     assert folded == IssueSize("fresh_only", Amount(None, D("20000000")), None, None)
     quoted = parse_issue_size(f'"{SIZE}"')
     assert quoted.fresh == Amount(None, D("1234500000")) and quoted.ofs == Amount(D("12345678"), None)
+
+
+def test_lac_and_lacs_are_a_hundred_thousand():
+    text = ("Initial Public Offer of Fresh issue of Upto Rs 12,300 Lacs (including anchor portion of "
+            "10,00,000 Equity Shares)")
+    assert parse_issue_size(text) == IssueSize("fresh_only", Amount(None, D("1230000000")), None, None)
+    assert parse_issue_size("Offer for Sale of 3 lac Equity Shares").ofs.shares == D("300000")
+    assert parse_issue_size("Fresh Issue of Rs. 4 lacs").fresh.rupees == D("400000")
+
+
+def test_face_value_in_every_form_is_removed_before_the_amounts():
+    """10000000 is not below the rupee floor, so only removing the phrase keeps it out of the size."""
+    forms = (
+        "Fresh Issue of 80,00,000 Equity Shares of face value Rs. 10000000 per equity share",
+        "Fresh Issue of 80,00,000 Equity Shares of face value of Rs. 10000000/- each",
+        "Fresh Issue of 80,00,000 Equity Shares of Rs. 10000000/- per share",
+        "Fresh Issue of 80,00,000 Equity Shares of Rs. 10000000 each",
+    )
+    for text in forms:
+        assert parse_issue_size(text).fresh == Amount(D("8000000"), None), text
+
+
+def test_a_unitless_rupee_below_one_crore_is_not_the_issue_size():
+    truncated = ("Initial Public offer of [.] Equity Shares comprising a Fresh Issue of Rs 500.50 Million and an "
+                 "Offer for Sale of [.] Equity Shares aggregating up to Rs. 6000.Mi")
+    got = parse_issue_size(truncated)
+    assert got == IssueSize("both", Amount(None, D("500500000")), None, None)
+    assert parse_issue_size("Fresh Issue of Rs. 10000000").fresh.rupees == D("10000000")
+    skipped = parse_issue_size("Fresh Issue of Rs. 9999999 aggregating Rs. 20 million")
+    assert skipped.fresh == Amount(None, D("20000000"))
+    assert parse_issue_size("Fresh Issue of Rs. 50").fresh is None
+
+
+def test_a_currency_sign_keeps_the_figure_in_rupees():
+    got = parse_issue_size("Fresh Issue of up to Rs. 600 million Equity Shares")
+    assert got.fresh == Amount(None, D("600000000"))
+    big = parse_issue_size("Fresh Issue of up to Rs. 6000 million Equity Shares")
+    assert big.fresh == Amount(None, D("6000000000"))
+
+
+def test_a_share_count_of_a_billion_or_more_is_no_amount():
+    assert parse_issue_size("Offer for Sale of 1500 million Equity Shares").ofs is None
+    assert parse_issue_size("Offer for Sale of 1000 million Equity Shares").ofs is None
+    kept = parse_issue_size("Offer for Sale of 999 million Equity Shares")
+    assert kept.ofs == Amount(D("999000000"), None)
+    assert parse_issue_size("Offer for Sale of 2 mn Equity Shares").ofs.shares == D("2000000")
+
+
+def test_offer_of_sale_is_read_as_an_offer_for_sale():
+    text = ("Initial Public Offer of Shares comprising of fresh issue aggregating upto 1,500 million and offer of "
+            "sale of upto 30,00,000 Equity Shares (including anchor allocation portion of 20,00,000 Equity Shares)")
+    assert parse_issue_size(text) == IssueSize(
+        "both", Amount(None, D("1500000000")), Amount(D("3000000"), None), None)
+
+
+def test_anchor_cuts_the_issue_size_sentence():
+    text = ("Initial Public Offer of Fresh Issue of up to Rs. 1000 million and offer for sale of up to 400 million "
+            "and Anchor Allocation 20,00,000 Equity Shares")
+    assert parse_issue_size(text) == IssueSize(
+        "both", Amount(None, D("1000000000")), Amount(None, D("400000000")), None)
+    both_marks = ("Initial Public Offer of Fresh Issue of up to Rs. 6000 million Equity Shares and offer for sale "
+                  "of up to 1500 million Equity Shares and Anchor Allocation of 40,00,000 Equity Shares")
+    assert parse_issue_size(both_marks).ofs is None
 
 
 def test_the_sample_reply_reads_every_field_and_ignores_bid_details():
