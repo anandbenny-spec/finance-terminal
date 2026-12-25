@@ -433,6 +433,15 @@ describe("Every IPO", () => {
     expect(linkClass.filter((token) => token.startsWith("w-"))).toEqual([]);
   });
 
+  it("sorts First-day close by the close, not by the issue price", () => {
+    const rows = [
+      ipo({ slug: "dear-close", company: "Dear Close", listing_date: "2020-01-02", issue_price: 10, listing_close: 500 }),
+      ipo({ slug: "cheap-close", company: "Cheap Close", listing_date: "2020-01-01", issue_price: 500, listing_close: 10 }),
+    ];
+    const out = html({ years: rows, initialSort: { id: "close", desc: false } });
+    expect(out.indexOf(">Cheap Close<")).toBeLessThan(out.indexOf(">Dear Close<"));
+  });
+
   it("lists the newest listing first, and a missing price is a dash", () => {
     const rows = [
       ipo({ slug: "old", company: "Old Co", listing_date: "2016-01-02", issue_price: null, listing_close: null }),
