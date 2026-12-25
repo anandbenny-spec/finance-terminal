@@ -463,6 +463,17 @@ export function formatPrice(value: Num, currency: Currency): string {
   return formatMoney(value, currency, { decimals: 2 });
 }
 
+/**
+ * A per-share price band in its own currency: `700`, `742`, INR → `₹700.00–₹742.00`. Equal ends are one price.
+ * A missing end is a dash (the band is not known). Nothing converts between currencies.
+ */
+export function formatPriceRange(low: Num, high: Num, currency: Currency): string {
+  if (isMissing(low) || isMissing(high)) return NOT_AVAILABLE;
+  if (low > high) throw new RangeError(`formatPriceRange: low ${low} is above high ${high}`);
+  if (low === high) return formatPrice(low, currency);
+  return `${formatPrice(low, currency)}${EN_DASH}${formatPrice(high, currency)}`;
+}
+
 /** Rupees given in full, shown in crore (1 crore = 10,000,000): `1.2345e12` → `₹1,23,450 cr`. */
 export function formatRupeesAsCrore(rupees: Num): string {
   if (isMissing(rupees)) return NOT_AVAILABLE;

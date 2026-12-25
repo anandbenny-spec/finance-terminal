@@ -97,3 +97,43 @@ describe("DataTable's sticky first column on a phone", () => {
   });
 });
 
+describe("DataTable sort of a missing value", () => {
+  type ValueRow = { id: string; value: number | null };
+  // Stored order is 3, null, 0, -2. The cell shows the number, or nothing when the value is missing.
+  const rows: ValueRow[] = [
+    { id: "three", value: 3 },
+    { id: "empty", value: null },
+    { id: "zero", value: 0 },
+    { id: "minus", value: -2 },
+  ];
+  const columns: Column<ValueRow>[] = [
+    { id: "value", header: "Value", sortValue: (row) => row.value, cell: (row) => (row.value === null ? "" : row.value) },
+  ];
+  const sorted = (desc: boolean) => {
+    const markup = renderToStaticMarkup(
+      <DataTable columns={columns} rows={rows} rowKey={(row) => row.id} caption="Values" initialSort={{ id: "value", desc }} empty="None" />,
+    );
+    const body = markup.slice(markup.indexOf("<tbody"), markup.indexOf("</tbody>"));
+    return [...body.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
+  };
+
+  it("sorts 3, null, 0, -2 as -2, 0, 3, empty when ascending", () => {
+    expect(sorted(false)).toEqual(["-2", "0", "3", ""]);
+  });
+
+  it("sorts 3, null, 0, -2 as 3, 0, -2, empty when descending", () => {
+    expect(sorted(true)).toEqual(["3", "0", "-2", ""]);
+  });
+});
+
+describe("DataTable row height", () => {
+  it("uses a fixed height, which a table cell already grows past when its text runs onto two lines", () => {
+    const markup = renderToStaticMarkup(
+      <DataTable columns={COLUMNS} rows={ROWS.slice(0, 1)} rowKey={(row) => row.id} caption="Test rows" empty="None" />,
+    );
+    const classes = markup.match(/<td class="([^"]*)"/)?.[1].split(" ") ?? [];
+    expect(classes).toContain("h-8");
+    expect(classes).not.toContain("min-h-8");
+  });
+});
+

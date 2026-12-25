@@ -1,6 +1,7 @@
 // The company-figure formats (module 2; Spec 02A §8): fractions as per cent, multiples, prices and crore, by the figure's market.
 import { describe, expect, it } from "vitest";
 import {
+  EN_DASH,
   formatAmount,
   formatCount,
   formatDollarsAsMillion,
@@ -11,6 +12,7 @@ import {
   formatMultiple,
   formatPercentLevel,
   formatPrice,
+  formatPriceRange,
   formatRupeesAsCrore,
   formatRupeesAsCroreFine,
   NOT_AVAILABLE,
@@ -39,6 +41,15 @@ describe("company figures", () => {
   it("shows a price in its own currency", () => {
     expect(formatPrice(1234.5, "INR")).toBe("₹1,234.50");
     expect(formatPrice(98.1, "USD")).toBe("$98.10");
+  });
+  it("shows a price band as two prices, one price when the ends match, and a dash when either end is missing", () => {
+    expect(formatPriceRange(700, 742, "INR")).toBe(`₹700.00${EN_DASH}₹742.00`);
+    expect(formatPriceRange(700, 700, "INR")).toBe("₹700.00");
+    expect(formatPriceRange(98.1, 100, "USD")).toBe(`$98.10${EN_DASH}$100.00`);
+    expect(formatPriceRange(null, 742, "INR")).toBe(NOT_AVAILABLE);
+    expect(formatPriceRange(700, null, "INR")).toBe(NOT_AVAILABLE);
+    expect(formatPriceRange(undefined, undefined, "INR")).toBe(NOT_AVAILABLE);
+    expect(() => formatPriceRange(742, 700, "INR")).toThrow(RangeError);
   });
   it("shows full rupees as crore with Indian grouping", () => {
     expect(formatRupeesAsCrore(1_234_500_000_000)).toBe("₹1,23,450 cr");
