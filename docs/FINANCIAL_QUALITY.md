@@ -180,3 +180,17 @@ scope review and provenance may differ. The original view excludes amendments
 and historical cutoffs exclude filings accepted after the cutoff. Candidate
 facts remain accessible independently. Simultaneous reports for different
 periods retain their separate identities.
+
+A repost shares its availability time, the end of its filing date, with
+every other repost from that date, but its original was filed at an unknown
+time on that date (SEC dates an after-hours filing to the next business day).
+So when a repost is involved, the filing order comes from the filing dates and
+the form, not from acceptance. Within one filing date an amendment follows the
+report it amends: a reposted 10-K/A supersedes a reposted 10-K from the same
+filing date in the as-of view, whichever repost SEC accepted first. A listed
+report and a repost of the same form and filing date are taken as the
+original and its copy, and the listed one stays selected. Any other pair of
+the same base form and kind (two reports or two amendments) from one filing
+date, with at least one repost, has no verified order, and neither has a pair
+whose filing dates and availability times point in opposite orders. Both
+raise an explicit error like simultaneous submissions.

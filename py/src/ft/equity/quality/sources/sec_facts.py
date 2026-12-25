@@ -140,10 +140,47 @@ class _Submission:
     available: datetime
     report_end: date
     document: str
+    filed: date
 
     @property
     def amendment(self) -> bool:
         return self.form.endswith("/A")
+
+    @property
+    def repost(self) -> bool:
+        return self.available != self.accepted
+
+
+def _after(a: _Submission, b: _Submission) -> bool:
+    """Whether SEC's dates show that a was filed after b."""
+    if not (a.repost or b.repost):
+        return a.available > b.available
+    # A repost's original was filed at an unknown time on its filing date, and
+    # SEC dates an after-hours filing to the next business day.
+    return a.filed > b.filed or (not a.repost and a.available > b.available)
+
+
+def _unordered(a: _Submission, b: _Submission) -> bool:
+    """Whether two submissions for one CIK, report end and base form have no verified filing order."""
+    if not (a.repost or b.repost):
+        return a.available == b.available
+    if a.amendment != b.amendment:
+        # An amendment follows the report it amends (_follows).
+        return False
+    later, earlier = _after(a, b), _after(b, a)
+    if not later and not earlier:
+        # One filing date. A listed report and a repost of the same form are
+        # the original and its copy; any other pair could be in either order.
+        return a.amendment or (a.repost and b.repost)
+    # The reader orders by availability, so the dates must agree with it.
+    return later == earlier or later != (a.available > b.available)
+
+
+def _follows(amendment: _Submission, base: _Submission) -> bool:
+    """Whether an amendment counts as filed after the report it amends."""
+    if amendment.repost and base.repost and amendment.filed == base.filed:
+        return True
+    return amendment.available > base.available
 
 
 @dataclass(frozen=True)
@@ -361,14 +398,16 @@ class IssuerFacts:
             raise ValueError(f"unknown SEC view: {view}")
         amendments: _Amendments = {}
         originals: dict[tuple[date, str], _Report] = {}
-        simultaneous: dict[tuple[int, date, str, datetime], str] = {}
+        seen: dict[tuple[int, date, str], list[_Submission]] = {}
         for report in sorted(reports, key=lambda r: (r.meta.available, r.meta.accession)):
             m = report.meta
             if view == "as_of" or not m.amendment:
-                key_at_time = (m.cik, m.report_end, m.form.removesuffix("/A"), m.available)
-                other = simultaneous.setdefault(key_at_time, m.accession)
-                if other != m.accession:
-                    raise ValueError(f"Simultaneous SEC filings have no verified order: {other}, {m.accession}.")
+                group = seen.setdefault((m.cik, m.report_end, m.form.removesuffix("/A")), [])
+                for other in group:
+                    if _unordered(other, m):
+                        kind = "Reposted" if other.repost or m.repost else "Simultaneous"
+                        raise ValueError(f"{kind} SEC filings have no verified order: {other.accession}, {m.accession}.")
+                group.append(m)
             # Submission-only identities participate in collision detection,
             # but ordinary metadata alone is not a period or amendment fact.
             if report.facts is None and m.form not in {"10-KT", "10-QT"}:
@@ -424,7 +463,7 @@ class IssuerFacts:
         start = period.start if presentation == "primary" else period.quarter_start
         kind = period.kind if presentation == "primary" else "quarter"
         latest = amendments.get((m.cik, m.report_end, m.form), ())
-        reports = [period.report, *(r for r in latest if r.meta.available > m.available
+        reports = [period.report, *(r for r in latest if _follows(r.meta, m)
                                     and (cutoff is None or r.meta.available <= cutoff))]
         current = None
         skipped: list[_Report] = []
@@ -645,8 +684,9 @@ def _submission_rows(columns: dict, cik: int) -> Iterator[_Submission]:
             instant = datetime.fromisoformat(accepted)
             if instant.utcoffset() is None:
                 raise ValueError(f"{accession}: submissions acceptance timestamp must have an offset")
-            available = _available_at(accession, instant, date.fromisoformat(filed))
-            yield _Submission(cik, accession, form, instant, available, date.fromisoformat(end), document)
+            filing_date = date.fromisoformat(filed)
+            available = _available_at(accession, instant, filing_date)
+            yield _Submission(cik, accession, form, instant, available, date.fromisoformat(end), document, filing_date)
 
 
 def _read_reports(
