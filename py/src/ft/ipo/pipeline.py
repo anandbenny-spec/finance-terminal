@@ -37,14 +37,19 @@ can have no rows. A line that merely mentions one of these phrases is not a head
 has to open the line, and the keyword has to be on that line or the next line of the same page.
 
 `as_on` is the date in "As on October 16, 2026". A cell date is "29 December 2025" (a full
-month or its first three letters). In observations the last column is a sentence ending
-"on 13-10-2026": `last_text` is that sentence and `last_on` is the date. In every other section
-the last column is a date, `last_text` is None and `last_on` is the date.
+month or its first three letters). An empty last cell, in any section, gives `last_text` None
+and `last_on` None. In observations the last column is a sentence. When it ends
+"on 13-10-2026", `last_text` is that sentence and `last_on` is the date. When it does not end
+with a date, `last_text` is the sentence and `last_on` is None. A date there that is not a
+real day is a layout error. In every other section a last cell that is not empty is a date,
+`last_text` is None and `last_on` is the date, and anything else is a layout error. Company,
+lead manager, type and received date stay required.
 
 `LayoutError` carries the page and what was wrong. It is raised when there is no as-on date,
 when more than one as-on date is printed, when a row sits above every heading, when the numbers
-in a section do not run 1, 2, 3, when a row lacks a company, a lead manager, a type, a received
-date or a last date, or when the company or the lead manager does not start within 6 points of
+in a section do not run 1, 2, 3, when a row lacks a company, a lead manager, a type or a
+received date, when a last cell outside observations is not a date, when an observations date
+is not a real day, or when the company or the lead manager does not start within 6 points of
 the row above. Exactly 6 still agrees. The first row has nothing above it. The start is the
 left edge of the top line, so a later line of a wrap is not a new column.
 
@@ -111,7 +116,12 @@ class LayoutError(Exception):
 
 @dataclass(frozen=True)
 class Row:
-    """One draft offer document. In observations `last_text` is the sentence; otherwise it is None."""
+    """One draft offer document.
+
+    `last_text` is the observations sentence, or None when the last cell is empty and for every
+    other section. `last_on` is None when the last cell is empty, and in observations when the
+    text does not end with a date.
+    """
     section: str
     position: int
     company: str
@@ -119,7 +129,7 @@ class Row:
     issue_type: str
     received_on: date
     last_text: str | None
-    last_on: date
+    last_on: date | None
 
 
 @dataclass(frozen=True)
@@ -366,7 +376,7 @@ class _Built:
     issue_type: str
     received_on: date
     last_text: str | None
-    last_on: date
+    last_on: date | None
 
 
 def _build(anchor: _Frag, pieces: list[_Frag], headings: list[tuple[int, float, str]]) -> _Built:
@@ -395,17 +405,22 @@ def _build(anchor: _Frag, pieces: list[_Frag], headings: list[tuple[int, float, 
         raise LayoutError(anchor.page, f"row {position} lacks a received date")
     received_on = _need_date(received, anchor.page, f"row {position} lacks a received date")
     section = _section_at(headings, anchor.page, anchor.y)
-    if section == "observations":
+    last_text: str | None
+    last_on: date | None
+    if last == "":
+        last_text = None
+        last_on = None
+    elif section == "observations":
         match = _VI_LAST.fullmatch(last)
         if match is None:
-            raise LayoutError(anchor.page, f"row {position} observations text does not end with a date")
-        last_on = _make_date(int(match.group(3)), int(match.group(2)), int(match.group(1)))
-        if last_on is None:
-            raise LayoutError(anchor.page, f"row {position} observations text does not end with a date")
-        last_text: str | None = last
+            last_text = last
+            last_on = None
+        else:
+            last_on = _make_date(int(match.group(3)), int(match.group(2)), int(match.group(1)))
+            if last_on is None:
+                raise LayoutError(anchor.page, f"row {position} observations date is not a real day")
+            last_text = last
     else:
-        if last == "":
-            raise LayoutError(anchor.page, f"row {position} lacks a last date")
         last_on = _need_date(last, anchor.page, f"row {position} lacks a last date")
         last_text = None
     return _Built(anchor.page, anchor.y, section, position, company, company_x, lead, lead_x,

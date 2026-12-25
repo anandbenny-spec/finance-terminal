@@ -438,3 +438,74 @@ def test_a_header_repeated_at_the_top_of_a_new_page_stays_out_of_that_row():
     assert [item.company for item in found] == ["Example Foods Limited", "Example Drinks Limited"]
     assert [item.last_text for item in found] == [None, None]
     assert [item.last_on for item in found] == [LAST, LAST]
+
+
+def _open_last(heading, section):
+    parts = [
+        piece(1, 300, 40, "As on October 16, 2026"),
+        piece(1, 40, 80, heading),
+        *[part for part in cells(1, 200, 1) if part[1] != 463],
+    ]
+    found = rows_from(parts).rows[0]
+    assert found.section == section
+    assert found.company == "Example Foods Limited"
+    assert found.lead_manager == "North Bridge Capital"
+    assert found.issue_type == "IPO (Fresh + OFS)"
+    assert found.received_on == RECEIVED
+    assert found.last_text is None
+    assert found.last_on is None
+
+
+@pytest.mark.parametrize(("heading", "section"), (
+    (HEAD_I, "under_process"),
+    (HEAD_II, "clarification"),
+    (HEAD_VI, "observations"),
+))
+def test_an_empty_last_cell_leaves_the_text_and_the_date_open(heading, section):
+    _open_last(heading, section)
+
+
+def test_observations_keep_a_last_cell_that_does_not_end_with_a_date():
+    parts = [
+        piece(1, 300, 40, "As on October 16, 2026"),
+        piece(1, 40, 80, HEAD_VI),
+        *cells(1, 200, 1, last="Letter returned to the lead manager"),
+    ]
+    found = rows_from(parts).rows[0]
+    assert found.last_text == "Letter returned to the lead manager"
+    assert found.last_on is None
+    assert found.received_on == RECEIVED
+
+
+def test_a_last_cell_that_is_not_a_date_is_rejected_outside_observations():
+    parts = base(*cells(1, 200, 1, last="Letter returned to the lead manager"))
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert caught.value.page == 1
+    assert "last date" in caught.value.detail
+
+
+@pytest.mark.parametrize(("drop", "detail"), (
+    (78.6, "company"),
+    (197.5, "lead manager"),
+    (320, "type"),
+    (392, "received date"),
+))
+def test_an_empty_last_cell_does_not_excuse_a_missing_field(drop, detail):
+    parts = [part for part in base(*cells(1, 200, 1)) if part[1] not in (drop, 463)]
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert caught.value.page == 1
+    assert detail in caught.value.detail
+
+
+def test_an_observations_date_that_is_not_a_real_day_is_rejected():
+    parts = [
+        piece(1, 300, 40, "As on October 16, 2026"),
+        piece(1, 40, 80, HEAD_VI),
+        *cells(1, 200, 1, last="Observations issued during the Week on 31-02-2026"),
+    ]
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert caught.value.page == 1
+    assert "not a real day" in caught.value.detail
