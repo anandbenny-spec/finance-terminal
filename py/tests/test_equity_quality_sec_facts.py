@@ -1209,3 +1209,21 @@ def test_repost_without_a_verified_order_still_fails_closed(tmp_path, entries, v
     for view in views:
         with pytest.raises(ValueError, match="no verified order"):
             list(data.observations(view=view))
+
+
+@pytest.mark.parametrize(("accepted", "filed"), [
+    ("2026-02-10T21:00:00Z", FILED),  # 16:00 in New York on the repost's filing date
+    ("2026-02-10T01:00:00Z", FILED),  # after hours the evening before, dated to the filing date
+    ("2026-02-10T23:30:00Z", "2026-02-11"),  # after hours on the filing date, dated to the next day
+])
+def test_same_day_amendment_supersedes_a_repost(tmp_path, accepted, filed):
+    end = "2025-12-31"
+    data = make_inputs(tmp_path, "CRM", [
+        filing(REPOST, "10-K", end, "2027-01-20T21:13:45Z", [(RD, "USD", 70)], filed=FILED),
+        filing("amended", "10-K/A", end, accepted, [(RD, "USD", 72)], filed=filed),
+    ])
+    assert annual(data, R_AND_D).amount.value == 70
+    assert pick(data, R_AND_D, end, "year", view="as_of").amount.value == 72
+    assert pick(data, R_AND_D, end, "year", view="as_of", as_of=FILING_DAY_END).amount.value == 72
+    # Until the repost is available there is no report for the amendment to amend.
+    assert not list(data.observations(view="as_of", as_of=datetime(2026, 2, 11, 4, 59, 59, tzinfo=UTC)))
