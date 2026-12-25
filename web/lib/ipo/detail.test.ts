@@ -99,6 +99,12 @@ describe("subscription", () => {
     expect(view.columns.map((column) => column.label)).toEqual(["Retail Individual Investors(RIIs)", "Non Institutional Investors"]);
   });
 
+  it("takes the later final day when two days are final, in either stored order", () => {
+    const early = book({ book_date: "2024-01-02", category: "rii", label: "Retail Individual Investors(RIIs)", sort: 1, is_final: true, times: 1.5 });
+    const later = book({ book_date: "2024-01-05", category: "qib", label: "Qualified Institutional Buyers(QIBs)", sort: 2, is_final: true, times: 9.25 });
+    expect([chosenBookDate([early, later]), chosenBookDate([later, early])]).toEqual(["2024-01-05", "2024-01-05"]);
+  });
+
   it("keeps one day as a single book and orders categories by the filed sort, not the label", () => {
     const view = subscriptionBook([institutions, retail]);
     expect(view.days).toEqual(["2024-01-02"]);

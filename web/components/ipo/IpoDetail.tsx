@@ -16,9 +16,11 @@ import { changeOf } from "@/lib/delta";
 import { PREVIEW_FEEDS } from "@/lib/feeds";
 import { priceBandText } from "@/lib/ipo/band";
 import {
+  DAY_BY_DAY,
   HELD_BOOK,
   NO_BOOK,
   ONE_DAY_BOOK,
+  ONE_DAY_NOT_FINAL,
   SPLIT_NOTE,
   exchangesLabel,
   industryLabel,
@@ -52,6 +54,8 @@ import { IpoPriceChart } from "@/components/ipo/IpoPriceChart";
 
 const TIMETABLE = "per SEBI's T+3 timetable";
 const TASKS = PREVIEW_FEEDS.ipos;
+/** The one-day sentence and the day-by-day line. Same note, with the one-day sentence's top border. */
+const BOOK_NOTE = "border-t border-line px-3 py-3 text-data text-ink-2";
 
 export type IpoFoot = {
   dataTo: string | null;
@@ -284,11 +288,13 @@ function Subscription({ detail, rows }: { detail: IpoDetailRow; rows: IpoSubscri
     );
   }
   const book = subscriptionBook(rows);
+  // One filed day. The sentence follows those rows' is_final, not the issue's status and not the clock.
+  const oneDayFinal = book.chosen.length > 0 && book.chosen.every((row) => row.is_final);
   const columns: Column<IpoSubscriptionRow>[] = [
     { id: "category", header: "Category", alignTop: true, wrapCell: true, cell: (row) => row.label },
-    { id: "offered", header: "Offered", align: "right", cell: (row) => <Count value={row.offered} />, sortValue: (row) => row.offered },
-    { id: "bid", header: "Bid", align: "right", cell: (row) => <Count value={row.bid} />, sortValue: (row) => row.bid },
-    { id: "times", header: "Times", align: "right", cell: (row) => <Times row={row} />, sortValue: (row) => row.times },
+    { id: "offered", header: "Offered", align: "right", alignTop: true, cell: (row) => <Count value={row.offered} />, sortValue: (row) => row.offered },
+    { id: "bid", header: "Bid", align: "right", alignTop: true, cell: (row) => <Count value={row.bid} />, sortValue: (row) => row.bid },
+    { id: "times", header: "Times", align: "right", alignTop: true, cell: (row) => <Times row={row} />, sortValue: (row) => row.times },
   ];
   const days = book.days.map((book_date) => ({
     book_date,
@@ -317,6 +323,11 @@ function Subscription({ detail, rows }: { detail: IpoDetailRow; rows: IpoSubscri
         empty={<StateNote kind="empty">No category is in this book.</StateNote>}
       />
       {book.days.length >= 2 ? (
+        <p className={BOOK_NOTE}>{DAY_BY_DAY}</p>
+      ) : book.days.length === 1 ? (
+        <p className={BOOK_NOTE}>{oneDayFinal ? ONE_DAY_BOOK : ONE_DAY_NOT_FINAL}</p>
+      ) : null}
+      {book.days.length >= 2 ? (
         <DataTable
           columns={dayColumns}
           rows={days}
@@ -325,8 +336,6 @@ function Subscription({ detail, rows }: { detail: IpoDetailRow; rows: IpoSubscri
           focusable
           empty={<StateNote kind="empty">No category is in this book.</StateNote>}
         />
-      ) : book.days.length === 1 ? (
-        <p className="border-t border-line px-3 py-3 text-data text-ink-2">{ONE_DAY_BOOK}</p>
       ) : null}
     </>
   );

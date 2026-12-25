@@ -1,5 +1,5 @@
 // web/lib/ipo/detail.ts: the issue page's pure rules. Nothing here reads a view or computes a figure the row
-// didn't already store. A split is shown as filed. A book is the final day, or the newest day when none is final.
+// didn't already store. A split is shown as filed. A book is the later final day, or the newest day when none is final.
 // A return cell shows its state, or the stored numbers, and a null number stays null. Relative prices are plotted
 // as stored: they already start at 100, and this file does not rescale them.
 import { dateInZone, formatCount, formatDate, formatRupeesAsCrore } from "@/lib/format";
@@ -62,12 +62,17 @@ export function splitParts(row: Pick<IpoDetailRow, "split_kind" | "fresh_shares"
 
 export const HELD_BOOK = "Held: NSE's record of this book is damaged.";
 export const NO_BOOK = "Not in NSE's issue record.";
+/** One filed day whose chosen rows are final. */
 export const ONE_DAY_BOOK = "Final figures. Day-by-day figures exist only for issues tracked while open.";
+/** One filed day whose chosen rows are not final. The day-by-day table needs a second day. */
+export const ONE_DAY_NOT_FINAL = "Not final yet. The day-by-day table starts with the second day's book.";
+/** The line between the category table and the day-by-day table. */
+export const DAY_BY_DAY = "Day by day, times subscribed";
 
 export type BookColumn = { category: string; label: string };
 
 export type SubscriptionBook = {
-  /** The final day's rows, or the newest day's when no day is final. Filed sort order. */
+  /** The later final day's rows, or the newest day's when no day is final. Filed sort order. */
   chosen: IpoSubscriptionRow[];
   /** Every book date, oldest first. */
   days: string[];
@@ -75,7 +80,7 @@ export type SubscriptionBook = {
   columns: BookColumn[];
 };
 
-/** The final day if any row is final, otherwise the newest day. Null when there are no rows. */
+/** The later final day if any row is final, otherwise the newest day. Null when there are no rows. */
 export function chosenBookDate(rows: readonly IpoSubscriptionRow[]): string | null {
   let newest: string | null = null;
   let finalDay: string | null = null;

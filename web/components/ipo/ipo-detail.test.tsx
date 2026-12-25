@@ -1,6 +1,7 @@
 // The issue page's sections, rendered to the HTML the server sends. Test rows, not real figures.
-// A split follows split_kind. A book is the final day, or the held and missing sentences. A return state
-// replaces a stored number. Relative prices are copied: a stored 100 stays 100.
+// A split follows split_kind. A book is the final day, or the held and missing sentences. One filed day
+// says the figures are final only when that day's rows are. A return state replaces a stored number.
+// Relative prices are copied: a stored 100 stays 100.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IpoDetail, type IpoFoot } from "@/components/ipo/IpoDetail";
@@ -130,6 +131,48 @@ function render(partial: Partial<IpoDetailRow> = {}, extra?: { subscription?: Ip
   );
 }
 
+function tableWith(markup: string, header: string): string {
+  const found = markup.split("<table").find((part) => part.includes(header));
+  if (!found) throw new Error(`table missing: ${header}`);
+  return `<table${found}`;
+}
+
+function headerIndex(table: string, header: string): number {
+  const head = table.slice(table.indexOf("<thead"), table.indexOf("</thead>"));
+  const headers = [...head.matchAll(/<th\b[\s\S]*?<\/th>/g)].map((match) => text(match[0]));
+  const index = headers.indexOf(header);
+  if (index < 0) throw new Error(headers.join(" | "));
+  return index;
+}
+
+function rowCells(table: string, needle: string): string[] {
+  const body = table.slice(table.indexOf("<tbody"), table.indexOf("</tbody>"));
+  const row = [...body.matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map((match) => match[0]).find((item) => text(item).includes(needle));
+  if (!row) throw new Error(`${needle} missing`);
+  return [...row.matchAll(/<td\b[\s\S]*?<\/td>/g)].map((match) => text(match[0]));
+}
+
+function cellAt(markup: string, tableHeader: string, rowNeedle: string, column: string): string {
+  const table = tableWith(markup, tableHeader);
+  const cells = rowCells(table, rowNeedle);
+  const value = cells[headerIndex(table, column)];
+  if (value === undefined) throw new Error(`${column} missing`);
+  return value;
+}
+
+function classTokens(tag: string): string[] {
+  const match = /class="([^"]*)"/.exec(tag);
+  return match?.[1]?.split(/\s+/).filter((token) => token !== "") ?? [];
+}
+
+function labelled(markup: string, label: string): string {
+  const at = markup.indexOf(`>${label}<`);
+  if (at < 0) throw new Error(`${label} missing`);
+  const dd = markup.indexOf("<dd", at);
+  const end = markup.indexOf("</dd>", dd);
+  return text(markup.slice(dd, end));
+}
+
 describe("the issue header, dates and documents", () => {
   it("names the filing, the renamed symbol, and a company that stopped trading", () => {
     const body = text(render());
@@ -151,6 +194,15 @@ describe("the issue header, dates and documents", () => {
     expect(body).not.toContain("No trades on NSE since");
     expect(body).not.toContain("now LTM");
     expect(body).toContain("Food");
+  });
+
+  it("shows Refunds from the refund date, not the demat date", () => {
+    const markup = render({ allotment_date: "2025-10-06", refund_date: "2025-10-08", demat_date: "2025-10-10" });
+    expect(labelled(markup, "Allotment")).toContain("6 Oct 2025");
+    expect(labelled(markup, "Refunds")).toContain("8 Oct 2025");
+    expect(labelled(markup, "Refunds")).not.toContain("10 Oct 2025");
+    expect(labelled(markup, "Refunds")).not.toContain("6 Oct 2025");
+    expect(labelled(markup, "Demat credit")).toContain("10 Oct 2025");
   });
 
   it("shows the middle dates only when they are filed, each marked as SEBI's timetable", () => {
@@ -271,13 +323,82 @@ describe("subscription", () => {
     expect(body).not.toMatch(/\brii\b/);
   });
 
+  it("with one final day, keeps the final-figures sentence even when the issue is still open", () => {
+    const body = text(
+      render(
+        { status: "open", book_state: "live", listing_date: null },
+        { subscription: [book({ book_date: "2027-03-01", label: retail, is_final: true, times: 4.5 })] },
+      ),
+    );
+    expect(body).toContain("Final figures. Day-by-day figures exist only for issues tracked while open.");
+    expect(body).not.toContain("Not final yet");
+  });
+
+  it("with one day that is not final, says the book is not final yet", () => {
+    const body = text(
+      render(
+        { status: "listed", book_state: "final" },
+        { subscription: [book({ book_date: "2025-10-03", label: retail, is_final: false, times: 1.25 })] },
+      ),
+    );
+    expect(body).toContain("Not final yet. The day-by-day table starts with the second day's book.");
+    expect(body).not.toContain("Final figures");
+  });
+
+  it("aligns every cell of a subscription row to the top", () => {
+    const markup = render(
+      { book_state: "final" },
+      { subscription: [book({ book_date: "2025-10-03", label: retail, is_final: true, offered: 1111, bid: 2222, times: 3.5 })] },
+    );
+    const table = tableWith(markup, "Offered");
+    const body = table.slice(table.indexOf("<tbody"), table.indexOf("</tbody>"));
+    const rows = [...body.matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map((match) => [...match[0].matchAll(/<td\b[^>]*>/g)].map((tag) => tag[0]));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const cells of rows) {
+      expect(cells).toHaveLength(4);
+      for (const cell of cells) expect(classTokens(cell).join(" "), cell).toContain("align-top");
+    }
+  });
+
+  it("shows Offered from the shares offered, not the shares bid", () => {
+    const markup = render(
+      { book_state: "final" },
+      { subscription: [book({ book_date: "2025-10-03", label: retail, is_final: true, offered: 1111, bid: 2222, times: 3.5 })] },
+    );
+    expect(cellAt(markup, "Offered", retail, "Offered")).toBe("1,111");
+    expect(cellAt(markup, "Offered", retail, "Bid")).toBe("2,222");
+    expect(cellAt(markup, "Offered", retail, "Times")).toBe("3.50×");
+  });
+
+  it("an open issue with one live book never says the figures are final", () => {
+    const body = text(
+      render(
+        { status: "open", book_state: "live", listing_date: null },
+        { subscription: [book({ book_date: "2025-10-03", label: retail, is_final: false, times: 1.25 })] },
+      ),
+    );
+    expect(body).not.toContain("Final figures");
+    expect(body).toContain("Not final yet. The day-by-day table starts with the second day's book.");
+    expect(body).toContain(retail);
+    expect(body).toContain("1.25×");
+  });
+
   it("with two or more dates, draws the final day and a day-by-day table of times", () => {
     const rows = [
       book({ book_date: "2025-10-04", label: retail, is_final: false, times: 7.77, sort: 2, category: "rii" }),
       book({ book_date: "2025-10-03", label: retail, is_final: true, times: 8.88, sort: 2, category: "rii" }),
       book({ book_date: "2025-10-03", label: "Qualified Institutional Buyers(QIBs)", is_final: true, times: 3, sort: 1, category: "qib" }),
     ];
-    const body = text(render({ book_state: "final" }, { subscription: rows }));
+    const markup = render({ book_state: "final" }, { subscription: rows });
+    const body = text(markup);
+    const category = markup.indexOf("the final or newest subscription book");
+    const line = markup.indexOf("Day by day, times subscribed");
+    const byDay = markup.indexOf("subscription by day, times only");
+    expect(category).toBeGreaterThan(-1);
+    expect(line).toBeGreaterThan(category);
+    expect(byDay).toBeGreaterThan(line);
+    expect(markup).toContain('<p class="border-t border-line px-3 py-3 text-data text-ink-2">Day by day, times subscribed</p>');
+    expect(body).toContain("Orkla India: the final or newest subscription book");
     expect(body).toContain("Orkla India: subscription by day, times only");
     expect(body).not.toContain(ONE_DAY_BOOK);
     expect(body.match(/8\.88×/g)).toHaveLength(2);
@@ -326,6 +447,44 @@ describe("returns and the price chart", () => {
     expect(body).toContain("4 years");
     expect(body).toContain("Close, return");
     expect(body).toContain("Issue price, vs Nifty IPO");
+  });
+
+  it("reads Nifty 50 from the Nifty 50 return in both column groups", () => {
+    const markup = render(
+      {},
+      {
+        returns: [
+          ret({
+            horizon: "y1",
+            state: "ok",
+            base: "listing_close",
+            value: 0.51,
+            nifty_50: 0.11,
+            nifty_ipo: 0.22,
+            excess_nifty_50: 0.013,
+            excess_nifty_ipo: 0.024,
+          }),
+          ret({
+            horizon: "y1",
+            state: "ok",
+            base: "issue",
+            value: 0.61,
+            nifty_50: 0.33,
+            nifty_ipo: 0.44,
+            excess_nifty_50: 0.035,
+            excess_nifty_ipo: 0.046,
+          }),
+        ],
+      },
+    );
+    expect([
+      cellAt(markup, "Close, Nifty 50", "1 year", "Close, Nifty 50"),
+      cellAt(markup, "Close, Nifty 50", "1 year", "Issue price, Nifty 50"),
+    ]).toEqual(["+11.0%", "+33.0%"]);
+    expect([
+      cellAt(markup, "Close, Nifty 50", "1 year", "Close, Nifty IPO"),
+      cellAt(markup, "Close, Nifty 50", "1 year", "Issue price, Nifty IPO"),
+    ]).toEqual(["+22.0%", "+44.0%"]);
   });
 
   it("copies the relatives into the table, and does not rescale a line that already starts at 100", () => {
