@@ -488,6 +488,18 @@ describe("Every IPO", () => {
   });
 });
 
+describe("row height", () => {
+  it("uses h-8 on every cell, not a minimum height a browser ignores on a table cell", () => {
+    const cells = [...html().matchAll(/<(?:td|th)\b[^>]*class="([^"]*)"/g)];
+    expect(cells.length).toBeGreaterThan(0);
+    for (const cell of cells) {
+      const tokens = cell[1]?.split(" ") ?? [];
+      expect(tokens).toContain("h-8");
+      expect(tokens).not.toContain("min-h-8");
+    }
+  });
+});
+
 describe("empty years panels", () => {
   it("says what is missing and does not invent five empty rows or a note", () => {
     const markup = html({ horizon: [], lead: [], years: [] });

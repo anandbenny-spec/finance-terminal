@@ -218,7 +218,7 @@ function LeadTable({ rows }: { rows: readonly IpoLeadRow[] }) {
             <tr key={year} className="group border-b border-line last:border-b-0 hover:bg-raised">
               <th
                 scope="row"
-                className="sticky left-0 min-h-8 bg-panel px-3 text-left align-top font-normal text-ink-1 group-hover:bg-raised max-md:max-w-44 max-md:whitespace-normal"
+                className="sticky left-0 h-8 bg-panel px-3 text-left align-top font-normal text-ink-1 group-hover:bg-raised max-md:max-w-44 max-md:whitespace-normal"
               >
                 {afterLabel(year)}
               </th>
@@ -245,7 +245,7 @@ function LeadCells({ row }: { row: IpoLeadRow | undefined }) {
   return (
     <>
       {cells.map(([id, cell]) => (
-        <td key={id} className="min-h-8 px-3 text-right align-top whitespace-normal text-ink-1">
+        <td key={id} className="h-8 px-3 text-right align-top whitespace-normal text-ink-1">
           <Aggregate cell={cell} few={LEAD_FEW} />
         </td>
       ))}
@@ -436,7 +436,6 @@ export function IpoYears({
               rowKey={(row) => String(row.year)}
               caption="All IPOs together, one to five years after listing"
               focusable
-              expandRows
               empty={null}
             />
             {noteLine(AVERAGE_NOTE)}
@@ -551,7 +550,6 @@ export function IpoYears({
               initialSort={initialSort}
               scroll
               focusable
-              expandRows
               empty={<StateNote kind="empty">No IPO matches these filters.</StateNote>}
             />
             {noteLine(PRICE_NOTE)}

@@ -126,19 +126,14 @@ describe("DataTable sort of a missing value", () => {
   });
 });
 
-describe("DataTable rows that hold two lines", () => {
-  it("uses a minimum height so the second line is not clipped, and a fixed height otherwise", () => {
-    const grown = renderToStaticMarkup(
-      <DataTable columns={COLUMNS} rows={ROWS.slice(0, 1)} rowKey={(row) => row.id} caption="Test rows" expandRows empty="None" />,
-    );
-    const fixed = renderToStaticMarkup(
+describe("DataTable row height", () => {
+  it("uses a fixed height, which a table cell already grows past when its text runs onto two lines", () => {
+    const markup = renderToStaticMarkup(
       <DataTable columns={COLUMNS} rows={ROWS.slice(0, 1)} rowKey={(row) => row.id} caption="Test rows" empty="None" />,
     );
-    const classes = (markup: string) => markup.match(/<td class="([^"]*)"/)?.[1].split(" ") ?? [];
-    expect(classes(grown)).toContain("min-h-8");
-    expect(classes(grown)).not.toContain("h-8");
-    expect(classes(fixed)).toContain("h-8");
-    expect(classes(fixed)).not.toContain("min-h-8");
+    const classes = markup.match(/<td class="([^"]*)"/)?.[1].split(" ") ?? [];
+    expect(classes).toContain("h-8");
+    expect(classes).not.toContain("min-h-8");
   });
 });
 

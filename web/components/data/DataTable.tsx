@@ -2,7 +2,8 @@
 
 // DataTable (Design 01 §1.6, §4.4): the only file that imports TanStack Table (pinned at v8.21; v9 postdates the
 // build model's training), so an upgrade touches this file alone. A sticky header on raised (meta 500, ink-2, units
-// in the header), 32 px rows (28 dense), data size, hairline dividers, hover raised. Numbers right-aligned, text
+// in the header), 32 px rows (28 dense; h-8, not min-height, because a browser ignores min-height on a table cell
+// and h-8 already grows for a second line), data size, hairline dividers, hover raised. Numbers right-aligned, text
 // left. Sorting shown by an icon and aria-sort. A row that links has a real anchor in its first cell. Below md the
 // table scrolls sideways inside its panel, with the first column sticky. Cells arrive formatted (lib/format.ts):
 // this component never formats a number.
@@ -55,7 +56,6 @@ export function DataTable<Row>({
   dense = false,
   scroll = false,
   focusable = false,
-  expandRows = false,
   empty,
 }: {
   columns: Column<Row>[];
@@ -69,8 +69,6 @@ export function DataTable<Row>({
   scroll?: boolean;
   /** A sideways-only table wider than a phone: a named, focusable region, so a keyboard can scroll it (WCAG 2.1.1). */
   focusable?: boolean;
-  /** Let a two-line cell grow past the 32 px row. Off, the fixed height clips the second line. */
-  expandRows?: boolean;
   /** What to show when no row matches (a StateNote). */
   empty: ReactNode;
 }) {
@@ -166,7 +164,7 @@ export function DataTable<Row>({
                   className={cn(
                     "px-3 text-ink-1",
                     wrapCell.has(cell.column.id) ? "whitespace-normal" : "whitespace-nowrap",
-                    dense ? "h-7" : expandRows ? "min-h-8" : "h-8",
+                    dense ? "h-7" : "h-8",
                     align.get(cell.column.id) === "right" ? "text-right" : "text-left",
                     alignTop.has(cell.column.id) && "align-top",
                     i === 0 && "sticky left-0 bg-panel group-hover:bg-raised max-md:max-w-44 max-md:whitespace-normal",
