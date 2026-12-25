@@ -11,7 +11,7 @@ from core.entity where slug like 'fq01-test-%';
 insert into equity.valuation_run (entity_id,kind,as_of,status,reason,price,result,inputs,model_version)
 select id, 'dcf_default', '2026-12-18', case when market = 'US' then 'not_applicable' else 'solved' end,
        case when market = 'US' then 'Missing historical growth.' end, 100,
-       case when market = 'IN' then 123.45 end,
+       case when market = 'IN' then 18.48 end,
        jsonb_build_object('company', '{
             "revenue_ttm": {"value": "100", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
             "ebit_ttm": {"value": "20", "unit": "money", "as_of": "2026-12-17", "source": "Synthetic filed input"},
@@ -38,7 +38,10 @@ select id, 'dcf_default', '2026-12-18', case when market = 'US' then 'not_applic
              || jsonb_build_object('grid_wacc_steps',case when market='IN' then '["-0.02892","-0.07892","-0.03892","-0.00892"]'::jsonb else '["-0.01992"]'::jsonb end),
          'capital', '{"cost_of_debt":"0.10","cost_of_debt_raw":"0.10","cost_of_debt_bounded":null,"cost_of_debt_label":"derived","cost_of_equity":"0.1238","wacc":"0.11892","weight_equity":"0.9","weight_debt":"0.1"}'::jsonb,
          'market', '{"erp":{"value":"0.06","unit":"fraction","as_of":"2026-12-17","source":"Synthetic filed input"},"gross_yield":{"value":"0.07","unit":"fraction","as_of":"2026-12-17","source":"Synthetic filed input"},"marginal_tax":{"value":"0.25","unit":"fraction","as_of":"2026-12-17","source":"Synthetic filed input"}}'::jsonb || jsonb_build_object('market',market,'currency',currency,'risk_free',jsonb_build_object('unit','fraction','value',case when market = 'IN' then '0.05' else '0.04' end,'source',case when market = 'IN' then 'Synthetic India rate' else 'Synthetic US rate' end,'as_of','2026-12-17')),
-         'beta','legacy-beta','cost_of_debt','legacy-debt','unknown_private_section','not public'), 'dcf-1'
+         'beta','legacy-beta','cost_of_debt','legacy-debt','unknown_private_section','not public')
+         -- The engine's stored projection; 18.48 and every cell value below are dcf-1's own outputs for these
+         -- synthetic operands (computed with ft.equity.valuation.dcf), since the views now replay each published value.
+         || case when market = 'IN' then '{"projection":{"per_share":"18.4838098366741503607999394"}}'::jsonb else '{}'::jsonb end, 'dcf-1'
 from core.entity where slug in ('fq01-test-in','fq01-test-us');
 -- A missing CAGR default run returns only raw company/market/settings, while its independent grid still computes.
 update equity.valuation_run set inputs = inputs - 'drivers' - 'capital' - 'growth'
@@ -48,7 +51,7 @@ select id, 'implied_roe','2026-12-18','solved',100,0.15,
        '{"lender":{"beta":{"value":"1.25"},"pb":{"value":"2"}},"model":{"cost_of_equity":"0.1","terminal_growth":"0.05"}}', 'implied-roe-1'
 from core.entity where slug = 'fq01-test-lender';
 insert into equity.valuation_scenario (run_id,growth,ebit_margin,wacc,value_per_share)
-select r.id,0.10,0.20,0.09,case when e.market = 'IN' then 123.45 else 234.56 end
+select r.id,0.10,0.20,0.09,case when e.market = 'IN' then 26.98 else 26.41 end
 from equity.valuation_run r join core.entity e on r.entity_id = e.id where e.slug in ('fq01-test-in','fq01-test-us');
 update core.field_policy set status = 'labelled', label = 'model-implied' where field_key in ('equity.dcf_scenario','equity.implied_roe');
 update core.field_policy set status = 'hidden' where field_key in ('equity.beta','equity.cost_of_debt');
@@ -75,16 +78,19 @@ update equity.valuation_run set inputs=inputs || jsonb_build_object(
   'company',jsonb_set(inputs->'company','{debt,value}','"0"'),
   'drivers',inputs->'drivers' || '{"debt":"0","wacc":"0.1238"}'::jsonb,
   'capital','{"cost_of_equity":"0.1238","wacc":"0.1238","weight_equity":"1","weight_debt":"0","cost_of_debt":null,"cost_of_debt_raw":null,"cost_of_debt_label":"derived","cost_of_debt_bounded":null}'::jsonb,
-  'settings',jsonb_set(inputs->'settings','{grid_wacc_steps}','["-0.0338"]'))
+  'settings',jsonb_set(inputs->'settings','{grid_wacc_steps}','["-0.0338"]'),
+  'projection','{"per_share":"18.47585023008096840679977358"}'::jsonb)
 where entity_id=(select id from core.entity where slug='fq01-test-in');
+update equity.valuation_scenario set value_per_share=27.98 where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in');
 set local role anon;
-select case when count(*)=1 and bool_and(v.state='value' and v.result=123.45 and s.state='value' and s.value_per_share=123.45 and v.inputs #> '{capital,cost_of_debt}' is null
+select case when count(*)=1 and bool_and(v.state='value' and v.result=18.48 and s.state='value' and s.value_per_share=27.98 and v.inputs #> '{capital,cost_of_debt}' is null
  and v.inputs #> '{capital,cost_of_debt_raw}' is null and v.inputs #> '{capital,cost_of_debt_label}' is null and v.inputs #> '{capital,cost_of_debt_bounded}' is null
  and not v.inputs ? 'cost_of_debt' and not v.inputs ? 'unknown_private_section' and v.inputs #>> '{company,beta,value}'='1.23' and v.inputs #>> '{company,shares,value}'='10')
  then 'PASS ' else 'FAIL ' end || 'debt-free exception retains permitted evidence and redacts nested and legacy debt costs'
 from api.company_valuation v join api.valuation_scenarios s using(slug) where v.slug='fq01-test-in';
 reset role;
 update equity.valuation_run set inputs=:'debt_original'::jsonb where entity_id=(select id from core.entity where slug='fq01-test-in');
+update equity.valuation_scenario set value_per_share=26.98 where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in');
 update core.field_policy set status='labelled' where field_key='equity.cost_of_debt';
 update core.field_policy set status='hidden' where field_key='equity.beta';
 set local role anon;
@@ -97,18 +103,19 @@ select case when count(*) = 2 and bool_and(v.revision_key is not null and v.revi
  and s.terminal_growth_assumption->>'source' = case when s.market = 'US' then 'Synthetic US rate' else 'Synthetic India rate' end
  and s.terminal_growth_assumption->>'as_of' = '2026-12-17'
  and s.scenario_axes->>'model_version'='dcf-1' and s.scenario_axes->'growth'='[0.10]'::jsonb
- and s.value_per_share = case when s.market = 'US' then 234.56 else 123.45 end)
+ and s.value_per_share = case when s.market = 'US' then 26.41 else 26.98 end)
  then 'PASS ' else 'FAIL ' end || 'both currencies, parent revision and source, including unavailable baseline'
 from api.company_valuation v join api.valuation_scenarios s using (slug) where v.slug in ('fq01-test-in','fq01-test-us');
 select revision_key as original_revision from api.company_valuation where slug = 'fq01-test-in' \gset
 reset role;
 -- An in-place revision changes the baseline and grid without changing price date or the three coordinates.
-update equity.valuation_run set result = 155.67, inputs = jsonb_set(jsonb_set(inputs,'{company,shares,value}','"8"'),'{drivers,shares}','"8"')
+update equity.valuation_run set result = 23.10, inputs = jsonb_set(jsonb_set(jsonb_set(inputs,'{company,shares,value}','"8"'),'{drivers,shares}','"8"'),
+  '{projection,per_share}','"23.10476229584268795099992425"')
 where entity_id = (select id from core.entity where slug = 'fq01-test-in');
-update equity.valuation_scenario set value_per_share = 155.67 where run_id = (select r.id from equity.valuation_run r join core.entity e on e.id = r.entity_id where e.slug = 'fq01-test-in');
+update equity.valuation_scenario set value_per_share = 33.72 where run_id = (select r.id from equity.valuation_run r join core.entity e on e.id = r.entity_id where e.slug = 'fq01-test-in');
 set local role anon;
 select case when count(*) = 1 and bool_and(v.revision_key <> :'original_revision' and v.revision_key = s.revision_key
- and v.as_of = '2026-12-18' and s.growth = 0.10 and s.ebit_margin = 0.20 and s.wacc = 0.09 and v.result = 155.67 and s.value_per_share = 155.67)
+ and v.as_of = '2026-12-18' and s.growth = 0.10 and s.ebit_margin = 0.20 and s.wacc = 0.09 and v.result = 23.10 and s.value_per_share = 33.72)
  then 'PASS ' else 'FAIL ' end || 'same-date revision changes token and preserves stored precision'
 from api.company_valuation v join api.valuation_scenarios s using (slug) where v.slug = 'fq01-test-in';
 reset role;
@@ -116,11 +123,59 @@ reset role;
 set local role anon;
 select revision_key as before_grid_change from api.company_valuation where slug = 'fq01-test-in' \gset
 reset role;
-update equity.valuation_scenario set value_per_share = 155.68 where run_id = (select r.id from equity.valuation_run r join core.entity e on e.id = r.entity_id where e.slug = 'fq01-test-in');
+-- A tuple revision of the grid alone (same value: a changed value is no longer publishable, since it must replay).
+update equity.valuation_scenario set value_per_share = value_per_share where run_id = (select r.id from equity.valuation_run r join core.entity e on e.id = r.entity_id where e.slug = 'fq01-test-in');
 set local role anon;
-select case when count(*) = 1 and bool_and(v.revision_key <> :'before_grid_change' and v.revision_key = s.revision_key and v.result = 155.67 and s.value_per_share = 155.68)
+select case when count(*) = 1 and bool_and(v.revision_key <> :'before_grid_change' and v.revision_key = s.revision_key and v.result = 23.10 and s.value_per_share = 33.72)
  then 'PASS ' else 'FAIL ' end || 'grid-only correction invalidates independently read prior token'
 from api.company_valuation v join api.valuation_scenarios s using (slug) where v.slug = 'fq01-test-in';
+reset role;
+-- FQ-01 P1 (25 Dec 2026): a published value must be dcf-1's own output for its operands and coordinates. Each forged
+-- value below sits beside the original, complete evidence. The genuine values are restored after each case.
+update equity.valuation_run set result=12345.67 where entity_id=(select id from core.entity where slug='fq01-test-in') and kind='dcf_default';
+set local role anon;
+select case when (select count(*) from api.company_valuation where slug='fq01-test-in' and kind='dcf_default' and result is null and state<>'value')=1
+ and (select count(*) from api.valuation_scenarios where slug='fq01-test-in' and value_per_share=33.72)=1
+ then 'PASS ' else 'FAIL ' end || 'a baseline replaced alone is held and its grid still publishes';
+reset role;
+update equity.valuation_run set result=12345.67, inputs=jsonb_set(inputs,'{projection,per_share}','"12345.67"')
+where entity_id=(select id from core.entity where slug='fq01-test-in') and kind='dcf_default';
+set local role anon;
+select case when (select count(*) from api.company_valuation where slug='fq01-test-in' and kind='dcf_default' and result is null)=1
+ then 'PASS ' else 'FAIL ' end || 'a baseline replaced with its projection copy is held';
+reset role;
+update equity.valuation_run set result=23.10, inputs=jsonb_set(inputs,'{projection,per_share}','"23.10476229584268795099992425"')
+where entity_id=(select id from core.entity where slug='fq01-test-in') and kind='dcf_default';
+update equity.valuation_run set inputs=inputs - 'projection' where entity_id=(select id from core.entity where slug='fq01-test-in') and kind='dcf_default';
+set local role anon;
+select case when (select count(*) from api.company_valuation where slug='fq01-test-in' and kind='dcf_default' and result is null)=1
+ then 'PASS ' else 'FAIL ' end || 'a solved baseline without its stored projection is held';
+reset role;
+update equity.valuation_run set inputs=inputs || '{"projection":{"per_share":"23.10476229584268795099992425"}}'::jsonb
+where entity_id=(select id from core.entity where slug='fq01-test-in') and kind='dcf_default';
+update equity.valuation_scenario set value_per_share=54321.09 where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in');
+update equity.valuation_scenario set value_per_share=99.99 where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-us');
+set local role anon;
+select case when (select count(*) from api.valuation_scenarios where slug in ('fq01-test-in','fq01-test-us') and state='not_applicable' and value_per_share is null)=2
+ and (select count(*) from api.company_valuation where slug='fq01-test-in' and kind='dcf_default' and result=23.10)=1
+ then 'PASS ' else 'FAIL ' end || 'a cell replaced alone is held, under a solved parent and a missing-CAGR parent alike';
+reset role;
+update equity.valuation_scenario set value_per_share=33.72 where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in');
+update equity.valuation_scenario set value_per_share=26.41 where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-us');
+-- Stale evidence on a rerun: the operands move (shares 8 to 10) and the old result, projection and cell stay.
+select inputs as replay_current from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in' and r.kind='dcf_default' \gset
+update equity.valuation_run set inputs=jsonb_set(jsonb_set(inputs,'{company,shares,value}','"10"'),'{drivers,shares}','"10"')
+where entity_id=(select id from core.entity where slug='fq01-test-in') and kind='dcf_default';
+set local role anon;
+select case when (select count(*) from api.company_valuation where slug='fq01-test-in' and kind='dcf_default' and result is null)=1
+ and (select count(*) from api.valuation_scenarios where slug='fq01-test-in' and value_per_share is null)=1
+ then 'PASS ' else 'FAIL ' end || 'stale baseline and cell beside a rerun''s new evidence are held';
+reset role;
+update equity.valuation_run set inputs=:'replay_current'::jsonb where entity_id=(select id from core.entity where slug='fq01-test-in') and kind='dcf_default';
+set local role anon;
+select case when (select count(*) from api.company_valuation where slug='fq01-test-in' and kind='dcf_default' and result=23.10)=1
+ and (select count(*) from api.valuation_scenarios where slug='fq01-test-in' and value_per_share=33.72)=1
+ then 'PASS ' else 'FAIL ' end || 'the genuine baseline and cell publish again (control)';
 reset role;
 -- Invalid economics, malformed dates and nonfinite numbers never publish a cell.
 insert into equity.valuation_scenario (run_id,growth,ebit_margin,wacc,value_per_share)
@@ -189,7 +244,7 @@ select 'company','fq01-bad-'||x.key,'FQ01 malformed evidence','IN','INR',true fr
 insert into equity.company(entity_id,valuation_family,price_exchange)
 select id,'operating','NSE' from core.entity where slug like 'fq01-bad-%';
 insert into equity.valuation_run(entity_id,kind,as_of,status,result,inputs,model_version)
-select e.id,'dcf_default','2026-12-18','solved',case when e.slug='fq01-bad-result' then 'NaN'::numeric else 80 end,
+select e.id,'dcf_default','2026-12-18','solved',case when e.slug='fq01-bad-result' then 'NaN'::numeric else 23.10 end,
   case e.slug
     when 'fq01-bad-rate' then jsonb_set(r.inputs,'{market,risk_free,value}','"Infinity"')
     when 'fq01-bad-unit' then jsonb_set(r.inputs,'{market,risk_free,unit}','"money"')
@@ -207,13 +262,13 @@ where e.slug like 'fq01-bad-%' and parent.slug='fq01-test-in';
 update equity.valuation_run r set inputs=jsonb_set(inputs,'{company,key}',to_jsonb(e.slug))
 from core.entity e where e.id=r.entity_id and e.slug like 'fq01-bad-%' and inputs ? 'company';
 insert into equity.valuation_scenario(run_id,growth,ebit_margin,wacc,value_per_share)
-select r.id,0.10,0.20,0.09,80 from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug like 'fq01-bad-%';
+select r.id,0.10,0.20,0.09,33.72 from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug like 'fq01-bad-%';
 set local role authenticated;
 select case when count(*)=11 and bool_and(result is null and state='not_applicable') then 'PASS ' else 'FAIL ' end || 'malformed solved baselines cannot publish a result'
 from api.company_valuation where slug like 'fq01-bad-%';
 select case when count(*)=10 and bool_and(value_per_share is null and terminal_growth_assumption is null) then 'PASS ' else 'FAIL ' end || 'malformed independent grid terminal evidence cannot publish a result'
 from api.valuation_scenarios where slug like 'fq01-bad-%' and slug<>'fq01-bad-result';
-select case when count(*)=1 and bool_and(state='value' and value_per_share=80) then 'PASS ' else 'FAIL ' end || 'independent valid grid survives a nonfinite baseline result'
+select case when count(*)=1 and bool_and(state='value' and value_per_share=33.72) then 'PASS ' else 'FAIL ' end || 'independent valid grid survives a nonfinite baseline result'
 from api.valuation_scenarios where slug='fq01-bad-result';
 reset role;
 -- The current DCF expression divides by WACC, even if risk-free growth is negative.
@@ -291,7 +346,7 @@ select e.id,'dcf_default',r.as_of,'solved',r.result,jsonb_set(r.inputs,'{company
 from core.entity e cross join equity.valuation_run r join core.entity source on source.id=r.entity_id
 where e.slug='fq01-bse' and source.slug='fq01-test-in' and r.kind='dcf_default';
 insert into equity.valuation_scenario(run_id,growth,ebit_margin,wacc,value_per_share)
-select r.id,0.10,0.20,0.09,80 from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-bse';
+select r.id,0.10,0.20,0.09,33.72 from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-bse';
 update core.source set is_suppressed=true where key='sec';
 set local role anon;
 select case when (select count(*) from api.company_valuation where slug='fq01-test-us')=0

@@ -83,7 +83,7 @@ const usRun = (kind: "reverse_dcf" | "dcf_default") => run(kind, {
     result: 234.56,
     revision_key: "fixture-us-revision-a",
     result_label: "Model-implied value under selected assumptions",
-    inputs: { ...US_INPUTS, settings: { ...OPERATING_INPUTS.settings, growth_clamp: ["-0.05", "0.25"] }, growth: { revenue_cagr_3y: "0.0812", used: "0.0812", clamped: false }, drivers: { ...US_INPUTS.drivers, terminal_growth: "0.0412", tax_marginal: "0.25" } },
+    inputs: { ...US_INPUTS, settings: { ...OPERATING_INPUTS.settings, growth_clamp: ["-0.05", "0.25"] }, growth: { revenue_cagr_3y: "0.0812", used: "0.0812", clamped: false }, drivers: { ...US_INPUTS.drivers, terminal_growth: "0.0412", tax_marginal: "0.25" }, projection: { per_share: "234.5612" } },
   } : { inputs: US_INPUTS }),
 });
 const VALUATION = {

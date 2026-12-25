@@ -124,7 +124,7 @@ describe("the Valuation tab", () => {
     });
     it("identifies starting steps that exactly match the baseline inputs", () => {
       const def = baselineRun();
-      const t = text(html(valuation({ runs: [run("reverse_dcf"), baselineRun({ result: 1111, inputs: { ...def.inputs, growth: { used: "0.075", revenue_cagr_3y: "0.0812", clamped: true }, settings: { ...OPERATING_INPUTS.settings, growth_clamp: ["-0.05", "0.075"] } } })] })));
+      const t = text(html(valuation({ runs: [run("reverse_dcf"), baselineRun({ result: 1111, inputs: { ...def.inputs, growth: { used: "0.075", revenue_cagr_3y: "0.0812", clamped: true }, settings: { ...OPERATING_INPUTS.settings, growth_clamp: ["-0.05", "0.075"] }, projection: { per_share: "1111.0012" } } })] })));
       expect(t).toContain("The initial steps match the baseline inputs.");
       expect(t).not.toContain("One or more initial steps differ from the baseline.");
     });
@@ -395,7 +395,7 @@ describe("FQ-01 revision-linked grid evidence", () => {
   });
   it("does not claim an exact baseline match when its cell is absent, null, or duplicated", () => {
     const def = baselineRun();
-    const exact = baselineRun({ result: 1111, inputs: { ...def.inputs, growth: { used: "0.075", revenue_cagr_3y: "0.0812", clamped: true }, settings: { ...OPERATING_INPUTS.settings, growth_clamp: ["-0.05", "0.075"] } } });
+    const exact = baselineRun({ result: 1111, inputs: { ...def.inputs, growth: { used: "0.075", revenue_cagr_3y: "0.0812", clamped: true }, settings: { ...OPERATING_INPUTS.settings, growth_clamp: ["-0.05", "0.075"] }, projection: { per_share: "1111.0012" } } });
     const missing = grid().filter((r) => r.value_per_share !== 1111);
     const t = section(valuation({ runs: [exact], scenarios: missing }));
     expect(t).toContain("No verified grid value is stored at the baseline inputs.");

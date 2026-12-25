@@ -94,6 +94,54 @@ language sql immutable returns null on null input set search_path = pg_catalog a
   select abs(actual - expected) <= greatest(1e-15::numeric, abs(expected) * 1e-12::numeric)
 $$;
 
+-- FQ-01 P1 (25 Dec 2026): a published value is the model's own output, not just a finite number beside valid evidence.
+-- dcf_replay is dcf-1's value per share (dcf.py per_share and project: years 1-5 at g, years 6-10 fading linearly to
+-- terminal growth, effective tax moving to marginal, Damodaran's terminal value, end-of-year discounting), unrounded,
+-- from drivers reconstructed out of the stored operands. Intermediates keep 40 decimal places, so it agrees with the
+-- engine's 28-digit Decimal far below a cent. Null where the model has no value (WACC not above terminal growth or
+-- not positive) or a driver is missing.
+create or replace function equity.dcf_replay(drivers jsonb, g numeric, margin numeric, wacc numeric) returns numeric
+language plpgsql immutable set search_path = pg_catalog as $$
+declare
+  revenue numeric := equity.dcf_decimal(drivers->>'revenue0');
+  te numeric := equity.dcf_decimal(drivers->>'tax_effective');
+  tm numeric := equity.dcf_decimal(drivers->>'tax_marginal');
+  stc numeric := equity.dcf_decimal(drivers->>'sales_to_capital');
+  gt numeric := equity.dcf_decimal(drivers->>'terminal_growth');
+  cash numeric := equity.dcf_decimal(drivers->>'cash');
+  debt numeric := equity.dcf_decimal(drivers->>'debt');
+  nci numeric := equity.dcf_decimal(drivers->>'nci');
+  shares numeric := equity.dcf_decimal(drivers->>'shares');
+  total numeric := 0; df numeric := 1; gr numeric; tax numeric; next_revenue numeric; fcff numeric; nopat11 numeric;
+begin
+  if jsonb_typeof(drivers) is distinct from 'object' or g is null or margin is null or wacc is null
+      or revenue is null or te is null or tm is null or stc is null or gt is null or cash is null or debt is null
+      or nci is null or shares is null or stc = 0 or shares = 0 or wacc <= gt or wacc <= 0 then return null; end if;
+  for t in 1..10 loop
+    gr := case when t <= 5 then g else round(g + (gt - g) * (t - 5) / 5.0, 40) end;
+    tax := case when t <= 5 then te else round(te + (tm - te) * (t - 5) / 5.0, 40) end;
+    next_revenue := round(revenue * (1 + gr), 40);
+    fcff := round(next_revenue * margin * (1 - tax) - round((next_revenue - revenue) / stc, 40), 40);
+    df := round(df / (1 + wacc), 40);
+    total := round(total + fcff * df, 40);
+    revenue := next_revenue;
+  end loop;
+  nopat11 := round(revenue * (1 + gt) * margin * (1 - tm), 40);
+  total := round(total + round(nopat11 * (1 - round(gt / wacc, 40)) / (wacc - gt), 40) * df, 40);
+  return round((total + cash - debt - nci) / shares, 40);
+end
+$$;
+
+-- A stored value matches its replay when it is that replay rounded half-up to cents (dcf.py cents). Within 1e-9 of a
+-- half-cent the two neighbouring cents are both accepted, since the engine's Decimal and this numeric replay may round
+-- that boundary differently; any other stored value, and a value with more than two decimals, does not match.
+create or replace function equity.dcf_cents_match(stored numeric, replay numeric) returns boolean
+language sql immutable set search_path = pg_catalog as $$
+  select coalesce(stored::text not in ('NaN','Infinity','-Infinity') and replay::text not in ('NaN','Infinity','-Infinity')
+    and stored = round(stored, 2)
+    and (stored = round(replay, 2) or abs(stored - replay) <= 0.005 + 1e-9 * greatest(1, abs(replay))), false)
+$$;
+
 -- Reconstruct only the assumptions (never the published valuation) from the stored operands and settings.
 -- Missing-CAGR parents can omit both derived sections; solved runs must supply and substantiate both.
 create or replace function equity.dcf_evidence(inputs jsonb, market text, currency text, slug text,
@@ -189,7 +237,7 @@ begin
       (select jsonb_agg(value + case axis when 'grid_growth' then 0 when 'grid_margin_steps' then margin else wacc end order by ord)
        from unnest(steps) with ordinality x(value,ord)));
   end loop;
-  return axes || jsonb_build_object('model_version','dcf-1');
+  return axes || jsonb_build_object('model_version','dcf-1', 'drivers', expected_drivers);
 end
 $$;
 
@@ -205,6 +253,9 @@ language sql immutable security definer set search_path = pg_catalog as $$
 $$;
 alter function equity.dcf_debt_free(jsonb,text,text,text,text,boolean) owner to semantic_owner;
 
+revoke all on function equity.dcf_replay(jsonb,numeric,numeric,numeric), equity.dcf_cents_match(numeric,numeric) from public;
+grant execute on function equity.dcf_replay(jsonb,numeric,numeric,numeric), equity.dcf_cents_match(numeric,numeric)
+  to anon, authenticated, service_role, semantic_owner;
 revoke all on function equity.dcf_decimal(text), equity.dcf_observed_value(jsonb,text),
   equity.dcf_grid_evidence(jsonb,text,text), equity.dcf_close(numeric,numeric),
   equity.dcf_evidence(jsonb,text,text,text,boolean), equity.dcf_debt_free(jsonb,text,text,text,text,boolean) from public;
@@ -260,9 +311,19 @@ left join lateral (
 ) revision on r.kind = 'dcf_default'
 cross join g
 cross join lateral (select equity.dcf_observed_value(r.inputs #> '{market,risk_free}', 'fraction') as rate) parsed
-cross join lateral (select r.model_version = 'dcf-1' and equity.dcf_evidence(r.inputs,e.market,e.currency,e.slug,r.status = 'solved') is not null as valid) evidence
+cross join lateral (select equity.dcf_evidence(r.inputs,e.market,e.currency,e.slug,r.status = 'solved') as data offset 0) parameters
+cross join lateral (select r.model_version = 'dcf-1' and parameters.data is not null as valid) evidence
+-- The solved baseline is the replay of dcf-1 at the growth used, from the reconstructed drivers, rounded to cents, and
+-- its stored projection rounds to the same cents (FQ-01 P1, 25 Dec 2026). Replayed only for a solved default run.
+cross join lateral (select case when r.kind = 'dcf_default' and r.status = 'solved' and evidence.valid
+    then equity.dcf_replay(parameters.data->'drivers', equity.dcf_decimal(r.inputs #>> '{growth,used}'),
+      equity.dcf_decimal(parameters.data #>> '{drivers,margin}'), equity.dcf_decimal(parameters.data #>> '{drivers,wacc}')) end as value) replay
 cross join lateral (
   select coalesce(evidence.valid and r.result::text not in ('NaN','Infinity','-Infinity')
+    and equity.dcf_cents_match(r.result, replay.value)
+    and equity.dcf_decimal(r.inputs #>> '{projection,per_share}') is not null
+    and r.result = round(equity.dcf_decimal(r.inputs #>> '{projection,per_share}'), 2)
+    and equity.dcf_close(equity.dcf_decimal(r.inputs #>> '{projection,per_share}'), replay.value)
     and equity.dcf_decimal(r.inputs #>> '{drivers,terminal_growth}') = parsed.rate
     and equity.dcf_observed_value(r.inputs #> '{company,revenue_cagr_3y}','fraction') is not null
     and equity.dcf_decimal(r.inputs #>> '{growth,revenue_cagr_3y}') = equity.dcf_observed_value(r.inputs #> '{company,revenue_cagr_3y}','fraction')
@@ -354,7 +415,7 @@ select e.slug, e.name, e.market, e.currency, r.as_of,
                                     'unit', 'fraction', 'as_of', r.inputs #> '{market,risk_free,as_of}',
                                     'source', r.inputs #> '{market,risk_free,source}') end as terminal_growth_assumption,
        case when g.dcf and g.dam and dependency.shown and k.eligible and evidence.valid
-            then parameters.data end as scenario_axes
+            then parameters.data - 'drivers' end as scenario_axes
 from r
 join equity.valuation_scenario sc on sc.run_id = r.id
 join core.entity e on e.id = r.entity_id
@@ -380,7 +441,9 @@ cross join lateral (select c.valuation_family = 'operating' as eligible,
 cross join lateral (select k.valid_axes and sc.wacc > parsed.rate and sc.wacc > 0
     and exists (select 1 from jsonb_array_elements_text(parameters.data->'wacc') x(value)
       where x.value::numeric > 0 and x.value::numeric > parsed.rate and equity.dcf_close(sc.wacc,x.value::numeric))
-    and sc.value_per_share::text not in ('NaN','Infinity','-Infinity') as valid_cell) cell
+    and sc.value_per_share::text not in ('NaN','Infinity','-Infinity')
+    -- The cell's value is the replay of dcf-1 at its own stored coordinates (FQ-01 P1, 25 Dec 2026).
+    and equity.dcf_cents_match(sc.value_per_share, equity.dcf_replay(parameters.data->'drivers', sc.growth, sc.ebit_margin, sc.wacc)) as valid_cell) cell
 where not exists (select 1 from core.source s where s.is_suppressed and (
     s.key in ('damodaran','fred') or (e.market = 'US' and s.key in ('sec','yfinance'))
     or (e.market = 'IN' and (s.key = 'nse' or (c.price_exchange = 'BSE' and s.key = 'bse')))));

@@ -99,6 +99,16 @@ const exactAdd = (a: Exact, b: Exact): Exact => { const scale = Math.max(a.scale
 const exactMul = (a: Exact, b: Exact): Exact => ({ digits: a.digits * b.digits, scale: a.scale + b.scale });
 const exactCmp = (a: Exact, b: Exact): number => { const scale = Math.max(a.scale, b.scale); const d = exactAt(a, scale) - exactAt(b, scale); return d < ZERO ? -1 : d > ZERO ? 1 : 0; };
 
+/** A decimal rounded half-up (away from zero) to cents, as dcf.py's cents() does. */
+function exactCents(x: Exact): Exact {
+  if (x.scale <= 2) return x;
+  const unit = TEN ** BigInt(x.scale - 2), negative = x.digits < ZERO;
+  const magnitude = negative ? -x.digits : x.digits;
+  let q = magnitude / unit;
+  if ((magnitude % unit) * TWO >= unit) q += BigInt(1);
+  return { digits: negative ? -q : q, scale: 2 };
+}
+
 /** The engine's debt-cost label (capital.py: raw < floor, raw > floor + spread), compared exactly. raw is the finance
  *  cost over average borrowings, so raw < bound is cost × 2 < bound × (opening + closing), with no division to round. */
 function debtCostBound(cost: unknown, opening: unknown, closing: unknown, floor: unknown, spread: unknown): "floor" | "cap" | null | undefined {
@@ -190,6 +200,10 @@ export function baselineValue(run: CompanyValuationRow | null): number | null {
   if (wacc === null || wacc <= 0 || wacc <= evidence.rf || cagr === null || fraction(growth?.revenue_cagr_3y) !== cagr ||
       fraction(growth?.used) !== Math.min(Math.max(cagr, evidence.low), evidence.high) ||
       growth?.clamped !== (fraction(growth?.used) !== cagr)) return null;
+  // The published baseline is its stored projection rounded to cents (FQ-01 P1, 25 Dec 2026). The database replays
+  // the model itself before it publishes; this keeps a row whose two copies disagree off the page.
+  const projected = exactOf(rec(rec(run.inputs)?.projection)?.per_share), result = exactOf(run.result);
+  if (!projected || !result || exactCmp(exactCents(projected), result) !== 0) return null;
   return num(run.result);
 }
 

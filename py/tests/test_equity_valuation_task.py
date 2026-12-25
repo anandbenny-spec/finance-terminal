@@ -33,6 +33,7 @@ from ft.jobs.tasks.equity_valuation import (
     EquityValuation,
     Fetched,
     Stored,
+    _plain,
     from_result,
     from_run,
     round_trip,
@@ -455,6 +456,106 @@ def test_missing_cagr_run_publishes_independent_grid_with_complete_fixed_inputs(
         finally:
             conn.rollback()
 
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("mkt", ["IN", "US"])
+def test_published_dcf_values_replay_the_engine_and_forged_values_are_held(mkt):
+    """FQ-01 P1 (25 Dec 2026): the views publish a baseline or a grid cell only when it is dcf-1's own output for its
+    stored operands and coordinates, rounded to cents, and the baseline only when its stored projection rounds to it.
+    The witnesses: a result or a cell replaced alone, a result replaced with its projection copy, and stale results and
+    cells left beside a rerun's new evidence. Every genuine cell of the engine's grid still publishes."""
+    slug = f"vt-fq01-replay-{mkt.lower()}"
+    currency = {"IN": "INR", "US": "USD"}[mkt]
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company',%s,'Synthetic replay',%s,%s,true) returning id""", (slug, mkt, currency)).fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating',%s)",
+                         (eid, "NSE" if mkt == "IN" else "NASDAQ"))
+            conn.execute("update core.field_policy set status='labelled', label='model-implied' where field_key in "
+                         "('equity.dcf_scenario','equity.beta','equity.cost_of_debt')")
+            c = replace(company(key=slug), market=mkt, currency=currency)
+            m = replace(market(), market=mkt, currency=currency)
+
+            def runs(base):
+                d, _, _ = prepare(base, m, SETTINGS)
+                price = Input.of(per_share(d, Decimal("0.08")).quantize(Decimal("0.01")), "money", DAY, "test")
+                return CompanyRuns(eid, slug, "operating", DAY, [from_result(default_run(base, m, SETTINGS), price.value)],
+                                   scenario_grid(base, m, SETTINGS).cells, company=base)
+
+            co = runs(c)
+            EquityValuation().load(conn, Fetched(DAY, m, [co]), None)
+            base = co.runs[0]
+            valued = [cell for cell in co.grid if cell.value_per_share is not None]
+            first = valued[0]
+
+            def published():
+                conn.execute("set local role anon")
+                try:
+                    baseline = conn.execute("""select state,result from api.company_valuation
+                        where slug=%s and kind='dcf_default'""", (slug,)).fetchone()
+                    cells = {(g, mg, w): v for g, mg, w, v in conn.execute(
+                        """select growth,ebit_margin,wacc,value_per_share from api.valuation_scenarios where slug=%s""",
+                        (slug,)).fetchall()}
+                    return baseline, cells
+                finally:
+                    conn.execute("reset role")
+
+            def cell_value(cells, cell):
+                return next(v for (g, mg, w), v in cells.items()
+                            if g == cell.growth and abs(mg - cell.ebit_margin) < Decimal("1e-20") and abs(w - cell.wacc) < Decimal("1e-20"))
+
+            def forge(sql, *args):
+                conn.execute(sql, args)
+
+            run_sql = "update equity.valuation_run set {} where entity_id=%s and kind='dcf_default'"
+            cell_sql = """update equity.valuation_scenario set value_per_share=%s where run_id=(select id from equity.valuation_run
+                          where entity_id=%s and kind='dcf_default') and growth=%s and ebit_margin=%s and wacc=%s"""
+
+            # Control: the genuine baseline and every genuine cell publish.
+            baseline, cells = published()
+            assert baseline == ('value', base.result)
+            assert sum(v is not None for v in cells.values()) == len(valued)
+            assert all(cell_value(cells, cell) == cell.value_per_share for cell in valued)
+
+            # The baseline replaced alone is held; the grid is unaffected.
+            forge(run_sql.format("result=12345.67"), eid)
+            baseline, cells = published()
+            assert baseline[1] is None and baseline[0] != 'value'
+            assert sum(v is not None for v in cells.values()) == len(valued)
+
+            # The baseline replaced together with its projection copy is still held: the replay disagrees.
+            forge(run_sql.format("result=12345.67, inputs=jsonb_set(inputs,'{projection,per_share}','\"12345.67\"')"), eid)
+            assert published()[0][1] is None
+            forge(run_sql.format("result=%s, inputs=%s"), base.result, Jsonb(_plain(base.inputs)), eid)
+            assert published()[0] == ('value', base.result)
+
+            # A projection copy that no longer rounds to the result holds the baseline too.
+            forge(run_sql.format("inputs=jsonb_set(inputs,'{projection,per_share}','\"1.004\"')"), eid)
+            assert published()[0][1] is None
+            forge(run_sql.format("inputs=%s"), Jsonb(_plain(base.inputs)), eid)
+
+            # One cell replaced alone is held; the baseline and every other cell still publish.
+            forge(cell_sql, Decimal("54321.09"), eid, first.growth, first.ebit_margin, first.wacc)
+            baseline, cells = published()
+            assert baseline == ('value', base.result)
+            assert cell_value(cells, first) is None
+            assert sum(v is not None for v in cells.values()) == len(valued) - 1
+            forge(cell_sql, first.value_per_share, eid, first.growth, first.ebit_margin, first.wacc)
+
+            # Stale results and cells beside a rerun's new evidence (more shares) are held, baseline and grid alike.
+            fresh = runs(replace(c, shares=Input.of(c.shares.value * 2, 'shares', DAY, 'test')))
+            forge(run_sql.format("inputs=%s"), Jsonb(_plain(fresh.runs[0].inputs)), eid)
+            baseline, cells = published()
+            assert baseline[1] is None and sum(v is not None for v in cells.values()) == 0
+            # The same rerun loaded whole publishes its own values.
+            EquityValuation().load(conn, Fetched(DAY, m, [fresh]), None)
+            baseline, cells = published()
+            assert baseline == ('value', fresh.runs[0].result)
+            assert sum(v is not None for v in cells.values()) == sum(cell.value_per_share is not None for cell in fresh.grid)
+        finally:
+            conn.rollback()
 
 
 @pytest.mark.db

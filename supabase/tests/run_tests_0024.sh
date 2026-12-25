@@ -139,7 +139,7 @@ select e.id, v.k, v.d::date, v.st, v.rs, 120, v.res, v.dl, null, v.inp::jsonb, c
 from (values
   ('eq24-a','reverse_dcf','2025-12-01','solved',null,0.30,0.30,'{"delivered_years":1}'),
   ('eq24-a','reverse_dcf','2026-01-04','solved',null,0.12,0.08,'{"cost_of_debt":{"value":0.08},"beta":{"value":1.1},"wacc":{"value":0.11},"delivered_years":5}'),
-  ('eq24-a','dcf_default','2026-01-04','solved',null,150,null,'{
+  ('eq24-a','dcf_default','2026-01-04','solved',null,19.98,null,'{
       "company": {
         "revenue_ttm": {"value": "100", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
         "ebit_ttm": {"value": "20", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
@@ -196,7 +196,8 @@ from (values
       "capital": {
         "wacc": "0.1238", "cost_of_equity": "0.1238",
         "weight_equity": "1", "weight_debt": "0"
-      }
+      },
+      "projection": {"per_share": "19.9827997657726452300444149"}
     }'),
   ('eq24-b','reverse_dcf','2026-01-04','no_solution','At its return on capital, faster growth lowers the model''s value.',null,null,'{}'),
   ('eq24-c','reverse_dcf','2026-01-04','solved',null,0.07,0.06,'{"delivered_years":5}'),
@@ -206,7 +207,8 @@ from (values
 ) v(ent, k, d, st, rs, res, dl, inp) join core.entity e on e.slug = v.ent;
 insert into equity.valuation_scenario (run_id, growth, ebit_margin, wacc, value_per_share)
 select r.id, 0.10, 0.20, w.wacc, w.v from equity.valuation_run r,
-  (values (0.11::numeric, 140::numeric), (0.12::numeric, null::numeric)) w(wacc, v) where r.kind = 'dcf_default';
+  (values (0.11::numeric, 21.58::numeric), (0.12::numeric, null::numeric)) w(wacc, v) where r.kind = 'dcf_default';
+-- 19.98 and 21.58 are dcf-1's own values for these synthetic operands (ft.equity.valuation.dcf): 0060's views replay them.
 SQL
 SETUP_OK=$(as_pg "select count(*) from equity.company c join core.entity e on e.id = c.entity_id where e.slug like 'eq24%'")
 check "A00 the test rows were created (10 companies)" "$SETUP_OK" '^10$'
@@ -301,10 +303,10 @@ check "A30 …a hidden cost of debt or beta holds dependent reverse DCF evidence
   "$(flip anon "$(SHOW equity.implied_growth); $(HIDE equity.cost_of_debt)" "select string_agg(k, ',' order by k) from api.company_valuation v, jsonb_object_keys(v.inputs) k where slug = 'eq24-a' and kind = 'reverse_dcf'")/$(flip anon "$(SHOW equity.implied_growth); $(HIDE equity.beta)" "select string_agg(k, ',' order by k) from api.company_valuation v, jsonb_object_keys(v.inputs) k where slug = 'eq24-a' and kind = 'reverse_dcf'")/$(flip anon "$(SHOW equity.implied_growth)" "select string_agg(k, ',' order by k) from api.company_valuation v, jsonb_object_keys(v.inputs) k where slug = 'eq24-a' and kind = 'reverse_dcf'")" \
   '^//beta,cost_of_debt,delivered_years,wacc$'
 check "A31 …the default DCF value follows equity.dcf_scenario" \
-  "$(flip anon "$(SHOW equity.dcf_scenario)" "select state||'|'||result from api.company_valuation where slug = 'eq24-a' and kind = 'dcf_default'")" '^value\|150$'
+  "$(flip anon "$(SHOW equity.dcf_scenario)" "select state||'|'||result from api.company_valuation where slug = 'eq24-a' and kind = 'dcf_default'")" '^value\|19\.98$'
 check "A32 valuation_scenarios: the grid reads null and held while equity.dcf_scenario is hidden; shown after the flip, a grid point with no value is not_applicable" \
   "$(as_role anon "select string_agg(state||'/'||coalesce(growth::text,'null')||'/'||coalesce(value_per_share::text,'null'), ' ' order by wacc nulls last) from api.valuation_scenarios where slug = 'eq24-a'")|$(flip anon "$(SHOW equity.dcf_scenario)" "select string_agg(state||'/'||growth||'/'||coalesce(value_per_share::text,'null'), ' ' order by wacc) from api.valuation_scenarios where slug = 'eq24-a'")" \
-  '^held/null/null held/null/null\|value/0\.10*/140(\.0+)? not_applicable/0\.10*/null$'
+  '^held/null/null held/null/null\|value/0\.10*/21\.58 not_applicable/0\.10*/null$'
 check "A33 priced-in tables are never mixed: no company is in both; insurers and no-solution rows sit in the operating table as held / not_applicable" \
   "$(as_pg "select count(*) from api.priced_in_operating o join api.priced_in_lenders l on l.slug = o.slug")|$(as_role anon "select string_agg(slug||'='||state, ' ' order by slug) from api.priced_in_operating")|$(as_role anon "select string_agg(slug||'='||state, ' ' order by slug) from api.priced_in_lenders")" \
   '^0\|eq24-a=held eq24-b=held eq24-c=held eq24-ins=held\|eq24-l=held eq24-m=held$'

@@ -181,3 +181,26 @@ describe("FQ-01 debt-cost bound at and beside the cap and the floor", () => {
     expect(render([run])).not.toContain(formatPrice(b.result, "INR"));
   });
 });
+
+// FQ-01 P1 (25 Dec 2026): the database replays dcf-1 before it publishes a baseline or a cell. The page keeps the
+// check it can make without computing a valuation: the baseline must be its stored projection rounded to cents.
+describe("FQ-01 baseline against its stored projection", () => {
+  it("publishes the engine's baseline, whose projection rounds to it", () => {
+    expect(engine.baseline.inputs.projection.per_share).toMatch(/^176\.904/);
+    expect(baselineValue(baseline)).toBe(176.9);
+  });
+
+  it.each([12345.67, 176.91, 176.89])("holds a baseline replaced alone (%s) beside the original projection", (forged) => {
+    const bad = baselineRun({ ...engine.baseline, result: forged });
+    expect(baselineValue(bad)).toBeNull();
+    const html = render([bad], [gridCell]);
+    expect(html).toContain("Stored baseline evidence is unavailable or inconsistent");
+    expect(html).not.toContain(formatPrice(forged, "INR"));
+  });
+
+  it("holds a solved baseline with no stored projection", () => {
+    const inputs: Record<string, unknown> = { ...engine.baseline.inputs };
+    delete inputs.projection;
+    expect(baselineValue(baselineRun({ ...engine.baseline, inputs }))).toBeNull();
+  });
+});

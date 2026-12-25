@@ -124,8 +124,9 @@ describe("stored DCF baseline", () => {
       expect(baselineValue(run)).toBeNull();
       expect(baselineChoice(run)).toBeNull();
     }
-    expect(baselineValue(baselineRun({ result: 0 }))).toBe(0);
-    expect(baselineValue(baselineRun({ result: -12.34 }))).toBe(-12.34);
+    const projected = (per_share: string) => ({ ...baselineRun().inputs, projection: { per_share } });
+    expect(baselineValue(baselineRun({ result: 0, inputs: projected("0.0049") }))).toBe(0);
+    expect(baselineValue(baselineRun({ result: -12.34, inputs: projected("-12.3449") }))).toBe(-12.34);
     expect(baselineChoice(baselineRun({ inputs: null }))).toBeNull();
   });
 });
