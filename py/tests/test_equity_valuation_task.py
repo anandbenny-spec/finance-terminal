@@ -689,7 +689,23 @@ def fq01_render_fixture():
             'cell': {'growth': float(step.growth), 'ebit_margin': float(step.ebit_margin), 'wacc': float(step.wacc), 'value_per_share': float(step.value_per_share)},
             'axes': {'model_version': MODEL_VERSION, 'growth': list(map(float, SETTINGS.grid_growth)),
                      'margin': [float(Decimal(base.inputs['drivers']['margin']) + delta) for delta in SETTINGS.grid_margin_steps],
-                     'wacc': [float(Decimal(base.inputs['drivers']['wacc']) + delta) for delta in SETTINGS.grid_wacc_steps]}}
+                     'wacc': [float(Decimal(base.inputs['drivers']['wacc']) + delta) for delta in SETTINGS.grid_wacc_steps]},
+            'bounds': fq01_bound_cases(c, m)}
+
+
+def fq01_bound_cases(c, m):
+    """FQ-01 P2 (25 Dec 2026): the engine's debt-cost label at a gross yield of 0.0303 and a 0.06 spread, where binary
+    floating point sums the cap to 0.09029999999999999. Average borrowings are 5,000,000,000, so a finance cost of
+    451,500,000 is a raw cost of exactly 0.0903 (the cap) and 151,500,000 exactly 0.0303 (the floor); one rupee either
+    side is the nearest stored neighbour."""
+    floor = replace(m, gross_yield=Input.of('0.0303', 'fraction', DAY, 'test'))
+    cases = []
+    for name, cost in [('cap_below', 451_499_999), ('cap_equal', 451_500_000), ('cap_above', 451_500_001),
+                       ('floor_below', 151_499_999), ('floor_equal', 151_500_000), ('floor_above', 151_500_001)]:
+        run = default_run(replace(c, finance_cost_fy=Input.of(cost, 'money', DAY, 'test')), floor, SETTINGS)
+        cases.append({'name': name, 'bounded': run.inputs['capital']['cost_of_debt_bounded'],
+                      'inputs': run.inputs, 'result': float(run.value_per_share)})
+    return cases
 
 
 def test_web_fq01_regression_fixture_is_generated_by_the_current_engine():

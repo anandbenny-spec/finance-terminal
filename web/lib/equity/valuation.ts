@@ -77,6 +77,39 @@ function observed(raw: unknown, unit: string): number | null {
   return input && input.unit === unit && input.asOf && !input.held ? input.value : null;
 }
 
+/** A stored finite decimal as an exact scaled integer (digits × 10^-scale), for the comparisons the engine makes in
+ *  Decimal: binary floating point can land one ulp on the wrong side of a bound (0.0303 + 0.06 = 0.09029999999999999). */
+type Exact = { digits: bigint; scale: number };
+const [ZERO, TWO, TEN] = [BigInt(0), BigInt(2), BigInt(10)];
+
+function exactOf(raw: unknown): Exact | null {
+  const text = typeof raw === "number" ? (Number.isFinite(raw) ? String(raw) : null) : typeof raw === "string" ? raw : null;
+  if (text === null || num(text) === null) return null;
+  const m = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!m) return null;
+  const [, sign, whole, frac = "", exp = "0"] = m;
+  let digits = BigInt(`${sign}${whole}${frac}` === sign ? "0" : `${sign}${whole || "0"}${frac}`);
+  let scale = frac.length - Number(exp);
+  if (scale < 0) { digits *= TEN ** BigInt(-scale); scale = 0; }
+  return { digits, scale };
+}
+
+const exactAt = (x: Exact, scale: number): bigint => x.digits * TEN ** BigInt(scale - x.scale);
+const exactAdd = (a: Exact, b: Exact): Exact => { const scale = Math.max(a.scale, b.scale); return { digits: exactAt(a, scale) + exactAt(b, scale), scale }; };
+const exactMul = (a: Exact, b: Exact): Exact => ({ digits: a.digits * b.digits, scale: a.scale + b.scale });
+const exactCmp = (a: Exact, b: Exact): number => { const scale = Math.max(a.scale, b.scale); const d = exactAt(a, scale) - exactAt(b, scale); return d < ZERO ? -1 : d > ZERO ? 1 : 0; };
+
+/** The engine's debt-cost label (capital.py: raw < floor, raw > floor + spread), compared exactly. raw is the finance
+ *  cost over average borrowings, so raw < bound is cost × 2 < bound × (opening + closing), with no division to round. */
+function debtCostBound(cost: unknown, opening: unknown, closing: unknown, floor: unknown, spread: unknown): "floor" | "cap" | null | undefined {
+  const [c, o, k, f, s] = [cost, opening, closing, floor, spread].map(exactOf);
+  if (!c || !o || !k || !f || !s) return undefined;
+  const twice = exactMul(c, { digits: TWO, scale: 0 }), debt = exactAdd(o, k);
+  if (exactCmp(twice, exactMul(f, debt)) < 0) return "floor";
+  if (exactCmp(twice, exactMul(exactAdd(f, s), debt)) > 0) return "cap";
+  return null;
+}
+
 function modelSteps(raw: unknown): number[] | null {
   if (!Array.isArray(raw) || !raw.length) return null;
   const values = raw.map(fraction);
@@ -117,7 +150,10 @@ function operatingEvidence(run: CompanyValuationRow, requireDerived: boolean) {
     if (cost === null || opening === null || closing === null || opening + closing <= 0 || floor === null) return null;
     raw = cost / ((opening + closing) / 2);
     kd = Math.min(Math.max(raw, floor), floor + spread);
-    bound = raw < floor ? "floor" : raw > floor + spread ? "cap" : null;
+    const exact = debtCostBound(rec(company.finance_cost_fy)?.value, rec(company.debt_opening_fy)?.value,
+      rec(company.debt_closing_fy)?.value, rec(market.gross_yield)?.value, settings.kd_spread);
+    if (exact === undefined) return null;
+    bound = exact;
     wacc = we * ke + wd * kd * (1 - marginal);
   }
   const margin = ebit3 / rev3, salesToCapital = rev3 / openingCapital;
