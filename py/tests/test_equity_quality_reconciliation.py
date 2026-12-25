@@ -517,3 +517,15 @@ def test_tax_only_rejects_a_negative_pretax_amount(representation):
     assert line.pretax.value == line.components[0].pretax.value == Decimal(-5)
     with pytest.raises(ValueError, match="tax_only"):
         tax_only_bridge(representation, baseline(scope=scope), (replace(line, category="tax_only"),))
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_tax_only_rejects_its_own_nonzero_pretax_without_components(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    line = adjustment("5", scope=scope, tax=disclosed("-3"))
+    with pytest.raises(ValueError, match="tax_only"):
+        tax_only_bridge(
+            representation,
+            baseline(scope=scope),
+            (replace(line, components=(), category="tax_only"),),
+        )
