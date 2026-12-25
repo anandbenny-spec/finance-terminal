@@ -96,6 +96,14 @@ describe("statistics row alignment", () => {
   });
 });
 
+describe("closed below issue price", () => {
+  it("shows the close share, not the share that opened below", () => {
+    const markup = render(ROWS);
+    expect(cellAt(markup, ">Year<", "2024", "Closed below issue price")).toBe("41.0%");
+    expect(cellAt(markup, ">Year<", "2024", "Opened below issue price")).toBe("22.0%");
+  });
+});
+
 describe("subscription IPOs", () => {
   it("shows n_gain after the bucket, not the issue count", () => {
     const markup = render(ROWS);

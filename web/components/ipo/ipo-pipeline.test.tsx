@@ -25,6 +25,34 @@ function render(rows: IpoPipelineRow[]) {
   return renderToStaticMarkup(<IpoPipeline rows={rows} footers={[null, null, null, null, null, null]} />);
 }
 
+function tableWith(markup: string, header: string): string {
+  const found = markup.split("<table").find((part) => part.includes(header));
+  if (!found) throw new Error(`table missing: ${header}`);
+  return `<table${found}`;
+}
+
+function headerIndex(table: string, header: string): number {
+  const head = table.slice(table.indexOf("<thead"), table.indexOf("</thead>"));
+  const headers = [...head.matchAll(/<th\b[\s\S]*?<\/th>/g)].map((match) => text(match[0]));
+  const index = headers.indexOf(header);
+  if (index < 0) throw new Error(headers.join(" | "));
+  return index;
+}
+
+function rowCells(table: string, needle: string): string[] {
+  const body = table.slice(table.indexOf("<tbody"), table.indexOf("</tbody>"));
+  const row = [...body.matchAll(/<tr\b[\s\S]*?<\/tr>/g)].map((match) => match[0]).find((item) => text(item).includes(needle));
+  if (!row) throw new Error(`${needle} missing`);
+  return [...row.matchAll(/<td\b[\s\S]*?<\/td>/g)].map((match) => text(match[0]));
+}
+
+function cellAt(markup: string, tableHeader: string, rowNeedle: string, column: string): string {
+  const table = tableWith(markup, tableHeader);
+  const value = rowCells(table, rowNeedle)[headerIndex(table, column)];
+  if (value === undefined) throw new Error(`${column} missing`);
+  return value;
+}
+
 function classTokens(tag: string): string[] {
   const match = /class="([^"]*)"/.exec(tag);
   return match?.[1]?.split(/\s+/).filter((token) => token !== "") ?? [];
@@ -57,6 +85,16 @@ describe("an empty pipeline list", () => {
     expect(text(markup).match(/No company is in this section\./g)).toHaveLength(5);
     expect(markup).toContain("Only One");
     expect(markup).not.toContain("No pipeline list is in the record yet.");
+  });
+});
+
+describe("lead manager", () => {
+  it("shows the lead manager, not the issue type", () => {
+    const markup = render([
+      row({ section: "under_process", position: 1, company: "Apple Foods", lead_manager: "Alpha Capital", issue_type: "Offer for sale" }),
+    ]);
+    expect(cellAt(markup, "Lead manager", "Apple Foods", "Lead manager")).toBe("Alpha Capital");
+    expect(cellAt(markup, "Lead manager", "Apple Foods", "Issue type")).toBe("Offer for sale");
   });
 });
 
