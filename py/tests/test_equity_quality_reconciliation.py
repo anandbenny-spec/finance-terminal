@@ -450,3 +450,82 @@ def test_tax_only_estimated_line_tax_preserves_evidence(representation):
     result = tax_only_bridge(representation, baseline(scope=scope), (line,), "103")
     assert result.figure.amount.value == 103 and result.figure.amount.kind == EvidenceKind.ESTIMATED
     assert result.adjustments[0].tax_effect is tax
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_incomplete_tax_only_ledger_holds_when_line_tax_misses_the_aggregate(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    reported = baseline(scope=scope)
+    line = replace(adjustment("0", scope=scope, tax=disclosed("-3")), category="tax_only")
+    aggregate = disclosed("-1")
+    kwargs = (
+        {"methodology_version": "pilot-1"}
+        if representation == TERMINAL
+        else {"reported_target": Figure(scope, MANAGEMENT, disclosed("100"))}
+    )
+    result = reconcile(
+        reported,
+        representation,
+        (line,),
+        coverage_complete=False,
+        aggregate_tax_effect=aggregate,
+        **kwargs,
+    )
+    assert result.figure.amount.value is result.pretax_effect is None
+    assert result.tax_effect is result.after_tax_effect is result.residual is None
+    assert result.gaps == (Gap.INCOMPLETE_LEDGER,)
+    assert result.aggregate_tax_effect is aggregate
+
+    with pytest.raises(ValueError, match="reconcile.*aggregate"):
+        reconcile(
+            reported,
+            representation,
+            (line,),
+            coverage_complete=True,
+            aggregate_tax_effect=aggregate,
+            **kwargs,
+        )
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_later_tax_only_line_is_not_satisfied_by_an_aggregate_tax_alone(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    reported = baseline(scope=scope)
+    ordinary = adjustment("12", scope=scope, adjustment_id="ordinary")
+    tax_line = replace(adjustment("0", scope=scope, adjustment_id="discrete-tax"), category="tax_only")
+    aggregate = disclosed("-1", "aggregate tax disclosure")
+    result = tax_only_bridge(representation, reported, (ordinary, tax_line), aggregate_tax_effect=aggregate)
+    assert result.pretax_effect == Decimal(12)
+    assert result.tax_effect is result.after_tax_effect is result.figure.amount.value is None
+    assert result.gaps == (Gap.TAX_EFFECT_UNAVAILABLE,)
+    assert result.aggregate_tax_effect is aggregate
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_tax_only_rejects_a_negative_pretax_amount(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    amount = disclosed("-5")
+    line = Adjustment(
+        "loss",
+        scope,
+        "disposal",
+        amount,
+        (Component("loss", amount),),
+        disclosed("-3"),
+        "Remove the documented disposal loss",
+    )
+    assert line.pretax.value == line.components[0].pretax.value == Decimal(-5)
+    with pytest.raises(ValueError, match="tax_only"):
+        tax_only_bridge(representation, baseline(scope=scope), (replace(line, category="tax_only"),))
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_tax_only_rejects_its_own_nonzero_pretax_without_components(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    line = adjustment("5", scope=scope, tax=disclosed("-3"))
+    with pytest.raises(ValueError, match="tax_only"):
+        tax_only_bridge(
+            representation,
+            baseline(scope=scope),
+            (replace(line, components=(), category="tax_only"),),
+        )
