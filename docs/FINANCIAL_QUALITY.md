@@ -139,7 +139,10 @@ late. Each source keeps both `accepted`, SEC's own timestamp, and `available`.
 For a repost this trusts SEC's filing date: the reader cannot prove that it
 repeats the original's figures. A periodic accession present in Company Facts
 but absent from Submissions is not used, and is listed in
-`IssuerFacts.unlisted_filings`.
+`IssuerFacts.unlisted_filings`. Facts of every taxonomy name such accessions,
+cover-page (`dei`) facts included; its latest period end comes only from facts
+dated at a period end, so an accession with cover-page facts alone is listed
+without one.
 Salesforce's year to January 2021 has both: `0001108524-22-000008` is the
 repost and `0001108524-21-000014` the unlisted original.
 

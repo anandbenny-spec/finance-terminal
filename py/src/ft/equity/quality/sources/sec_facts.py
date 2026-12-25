@@ -57,7 +57,8 @@ class UnlistedFiling:
     accession: str
     form: str
     filed: date
-    latest_period_end: date
+    # None when no fact dates a period end: cover-page (dei) facts carry the cover's date.
+    latest_period_end: date | None
 
 
 @dataclass(frozen=True)
@@ -691,6 +692,21 @@ def _submission_rows(columns: dict, cik: int) -> Iterator[_Submission]:
             yield _Submission(cik, accession, form, instant, available, date.fromisoformat(end), document, filing_date)
 
 
+def _note_unlisted(
+    unlisted: dict[str, UnlistedFiling], cik: int, entry: dict, listed: Iterable[str], floor: date, *,
+    period_end: bool,
+) -> None:
+    accession = entry.get("accn")
+    # Older directories are not read, so only judge filings inside the loaded range.
+    if (not accession or accession in listed or not edgar.report_form(entry.get("form") or "")
+            or (filed := date.fromisoformat(entry["filed"])) < floor):
+        return
+    end = date.fromisoformat(entry["end"]) if period_end else None
+    known = unlisted.get(accession)
+    ends = [d for d in (end, known.latest_period_end if known else None) if d is not None]
+    unlisted[accession] = UnlistedFiling(cik, accession, entry["form"], filed, max(ends, default=None))
+
+
 def _read_reports(
     company: UsCompany, facts_zip: ZipFile, submissions_zip: ZipFile, since: date,
     unlisted: dict[str, UnlistedFiling],
@@ -709,19 +725,15 @@ def _read_reports(
             raise ValueError(f"{name}: unexpected Company Facts CIK")
         listed = submissions.keys()
         submissions = {a: r for a, r in submissions.items() if r.report_end >= historical_floor}
+        # Every taxonomy names accessions; cover-page (dei) facts are not dated at a period end.
+        for taxonomy, concepts in source["facts"].items():
+            for body in concepts.values():
+                for entries in body["units"].values():
+                    for entry in entries:
+                        _note_unlisted(unlisted, cik, entry, listed, historical_floor, period_end=taxonomy != "dei")
         fiscal_periods: dict[str, set[str]] = {}
         for body in source["facts"].get("us-gaap", {}).values():
             for unit, entries in body["units"].items():
-                for entry in entries:
-                    accession = entry.get("accn")
-                    # Older directories are not read, so only judge filings inside the loaded range.
-                    if (accession and accession not in listed and edgar.report_form(entry.get("form") or "")
-                            and (filed := date.fromisoformat(entry["filed"])) >= historical_floor):
-                        end = date.fromisoformat(entry["end"])
-                        known = unlisted.get(accession)
-                        unlisted[accession] = UnlistedFiling(
-                            cik, accession, entry["form"], filed, max(end, known.latest_period_end) if known else end,
-                        )
                 body["units"][unit] = [
                     entry for entry in entries
                     if (meta := submissions.get(entry.get("accn"))) and entry.get("form") == meta.form
