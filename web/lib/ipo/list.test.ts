@@ -124,25 +124,69 @@ describe("filters", () => {
     expect(filtersActive({ ...NO_IPO_FILTERS, sizeTo: "300" })).toBe(true);
   });
 
+  it("keeps an issue whose size is exactly the from bound, and leaves out one rupee less", () => {
+    const exact = ipo({ slug: "exact", company: "Exact", status: "listed", listing_date: "2024-03-01", issue_rupees: 4_000_000_000 });
+    const below = ipo({ slug: "below", company: "Below", status: "listed", listing_date: "2024-02-01", issue_rupees: 3_999_999_999 });
+    expect(applyIpoFilters([exact, below], { ...NO_IPO_FILTERS, sizeFrom: "400" }).map((row) => row.slug)).toEqual(["exact"]);
+  });
+
+  it("keeps an issue whose size is exactly the to bound, and leaves out one rupee more", () => {
+    const exact = ipo({ slug: "exact", company: "Exact", status: "listed", listing_date: "2024-03-01", issue_rupees: 4_000_000_000 });
+    const above = ipo({ slug: "above", company: "Above", status: "listed", listing_date: "2024-02-01", issue_rupees: 4_000_000_001 });
+    expect(applyIpoFilters([exact, above], { ...NO_IPO_FILTERS, sizeTo: "400" }).map((row) => row.slug)).toEqual(["exact"]);
+  });
+
   it("lists the listing years newest first", () => {
     expect(listingYears(listedRows(rows))).toEqual(["2024", "2020", "2016"]);
   });
 });
 
 describe("dates and empty cells", () => {
-  it("takes the latest stored date, and a book's instant as its day in IST", () => {
+  it("dates the open panel from the newest book's day in IST, and from nothing else", () => {
     const live = ipo({
       slug: "live",
       company: "Live",
       status: "open",
-      open_date: "2026-12-15",
-      close_date: "2026-12-17",
+      open_date: "2027-06-01",
+      close_date: "2027-06-03",
+      listing_date: "2027-06-10",
       book_as_on: "2026-12-17T20:30:00Z",
     });
-    // 20:30 UTC is the next calendar day in IST. Slicing the instant would keep 17 Dec.
-    expect(openDataTo([live])).toBe("2026-12-18");
+    const earlier = ipo({
+      slug: "earlier",
+      company: "Earlier",
+      status: "upcoming",
+      open_date: "2028-01-01",
+      close_date: "2028-01-03",
+      listing_date: "2028-01-10",
+      book_as_on: "2026-12-01T10:00:00+05:30",
+    });
+    // 20:30 UTC is the next calendar day in IST. The later open, close and listing dates are not used.
+    expect(openDataTo([earlier, live])).toBe("2026-12-18");
+    const noBook = ipo({
+      slug: "soon",
+      company: "Soon",
+      status: "upcoming",
+      open_date: "2027-04-01",
+      close_date: "2027-04-03",
+      listing_date: "2027-04-10",
+      book_as_on: null,
+    });
+    expect(openDataTo([noBook])).toBeNull();
+    expect(openDataTo([])).toBeNull();
+    const listedBook = ipo({
+      slug: "old",
+      company: "Old",
+      status: "listed",
+      listing_date: "2024-01-10",
+      book_as_on: "2026-12-17T20:30:00Z",
+    });
+    expect(openDataTo([listedBook])).toBeNull();
     expect(bookTime("2026-12-17T11:30:00+05:30")).toBe("17 Dec 2026, 11:30 IST");
-    const listed = ipo({
+  });
+
+  it("dates the listed panel from the listing, the last trade and the return, and keeps the newest", () => {
+    const traded = ipo({
       slug: "listed",
       company: "Listed",
       status: "listed",
@@ -150,7 +194,16 @@ describe("dates and empty cells", () => {
       last_traded: "2025-10-27",
       return_date: "2025-01-01",
     });
-    expect(listedDataTo([listed])).toBe("2025-10-27");
+    expect(listedDataTo([traded])).toBe("2025-10-27");
+    const returned = ipo({
+      slug: "returned",
+      company: "Returned",
+      status: "listed",
+      listing_date: "2024-01-10",
+      last_traded: "2025-01-01",
+      return_date: "2025-10-27",
+    });
+    expect(listedDataTo([returned])).toBe("2025-10-27");
     expect(lastTradedLine("2025-10-27")).toBe("last traded 27 Oct 2025");
     expect(nowSymbolLine("LTM")).toBe("now LTM");
   });

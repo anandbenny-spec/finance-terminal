@@ -208,23 +208,17 @@ export const NIFTY_IPO_AFTER = "The Nifty IPO index starts in January 2017, afte
 export const RELATIVE_NOTE =
   "100 is the first day's closing price, and each index's close that day. One close a week after the first 13 months. Nifty IPO values before 19 Jul 2024 are back-calculated by NSE Indices.";
 
-/** The latest stored date on the issue: calendar dates as stored, instants as a day in IST. */
+/**
+ * The latest date of a book, a price or a return. Opening, closing, listing, allotment, refund and demat dates
+ * are left out: they can still be to come. A book's instant is its day in IST. No clock is read.
+ */
 export function issueDataTo(
   detail: Pick<IpoDetailRow, "open_date" | "close_date" | "listing_date" | "allotment_date" | "refund_date" | "demat_date" | "last_traded" | "return_date" | "book_as_on">,
   subscription: readonly Pick<IpoSubscriptionRow, "book_date" | "as_on">[],
   returns: readonly Pick<IpoReturnRow, "on_date">[],
   prices: readonly Pick<IpoPriceRow, "trade_date">[],
 ): string | null {
-  const dates: (string | null)[] = [
-    detail.open_date,
-    detail.close_date,
-    detail.listing_date,
-    detail.allotment_date,
-    detail.refund_date,
-    detail.demat_date,
-    detail.last_traded,
-    detail.return_date,
-  ];
+  const dates: (string | null)[] = [detail.last_traded, detail.return_date];
   if (detail.book_as_on) dates.push(dateInZone(detail.book_as_on, IST));
   for (const row of subscription) {
     dates.push(row.book_date);

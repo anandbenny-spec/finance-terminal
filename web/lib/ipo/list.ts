@@ -127,11 +127,13 @@ export function latestIsoDate(dates: readonly (string | null | undefined)[]): st
   return best;
 }
 
-/** The latest date in the open panel: open, close, listing, and the book's instant as a day in IST. */
+/**
+ * The newest book's day in the open panel, in IST. No book: null, and the footer shows only the checked time.
+ * Open, close and listing dates are left out: they can still be to come. No clock is read.
+ */
 export function openDataTo(rows: readonly IpoRow[]): string | null {
   const dates: (string | null)[] = [];
   for (const row of openRows(rows)) {
-    dates.push(row.open_date, row.close_date, row.listing_date);
     if (row.book_as_on) dates.push(dateInZone(row.book_as_on, IST));
   }
   return latestIsoDate(dates);

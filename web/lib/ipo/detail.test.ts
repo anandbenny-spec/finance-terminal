@@ -186,18 +186,28 @@ describe("the header's lines", () => {
     for (const status of ["upcoming", "open", "closed"] as const) expect(issueListed(status)).toBe(false);
   });
 
-  it("dates the issue from the latest stored day, and reads a book instant in IST", () => {
+  it("dates the issue from books, prices and returns, and leaves out dates that can still be to come", () => {
     const detail = {
-      open_date: "2024-01-01",
-      close_date: "2024-01-03",
-      listing_date: "2024-01-10",
-      allotment_date: null,
-      refund_date: null,
-      demat_date: null,
+      open_date: "2027-06-01",
+      close_date: "2027-06-03",
+      listing_date: "2027-06-10",
+      allotment_date: "2027-06-08",
+      refund_date: "2027-06-09",
+      demat_date: "2027-06-09",
       last_traded: null,
       return_date: null,
       book_as_on: "2026-12-17T20:30:00Z",
     };
+    // 20:30 UTC is the next calendar day in IST. The later timetable dates are not used.
     expect(issueDataTo(detail, [], [], [])).toBe("2026-12-18");
+    expect(issueDataTo({ ...detail, book_as_on: null }, [], [], [])).toBeNull();
+    expect(
+      issueDataTo(
+        { ...detail, book_as_on: null, last_traded: "2025-10-27", return_date: "2025-11-01" },
+        [{ book_date: "2025-10-03", as_on: "2025-10-03T18:30:00Z" }],
+        [{ on_date: "2025-12-01" }],
+        [{ trade_date: "2025-10-20" }],
+      ),
+    ).toBe("2025-12-01");
   });
 });

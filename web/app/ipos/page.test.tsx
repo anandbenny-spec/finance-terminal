@@ -128,12 +128,26 @@ describe("/ipos", () => {
   it("dates the open panel in IST and omits the year from a check in the same year", async () => {
     readIpoPage.mockResolvedValue(shown());
     const markup = text(renderToStaticMarkup(await page.default()));
-    // 20:30 UTC on 17 Dec is 18 Dec in IST. The check is 09:30 IST on 20 Dec 2024, the same year as readAt.
+    // 20:30 UTC on 17 Dec is 18 Dec in IST, from the book's instant. The check is 09:30 IST on 20 Dec 2024, the same year as readAt.
     expect(markup).toContain("Data to 18 Dec 2026");
     expect(markup).toContain("Data to 10 Jan 2024");
     expect(markup).toContain("checked 20 Dec, 09:30 IST");
     expect(markup).not.toContain("checked 20 Dec 2024");
     expect(markup).toContain("Source: NSE");
+  });
+
+  it("shows only the checked time when the open panel has no book", async () => {
+    readIpoPage.mockResolvedValue({
+      ok: true,
+      readAt: "2024-12-20T04:00:00Z",
+      rows: [row({ slug: "soon", company: "Soon Co", status: "upcoming", open_date: "2027-04-01", close_date: "2027-04-03", listing_date: "2027-04-10" })],
+      policies: policy("shown"),
+    });
+    const markup = text(renderToStaticMarkup(await page.default()));
+    expect(markup).toContain("Soon Co");
+    expect(markup).toContain("1 Apr 2027");
+    expect(markup).not.toContain("Data to");
+    expect(markup).toContain("checked 20 Dec, 09:30 IST");
   });
 
   it("takes no props, so it can't read the query string and stays prerendered", () => {
