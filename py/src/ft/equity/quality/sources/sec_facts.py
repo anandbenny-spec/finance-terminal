@@ -707,6 +707,10 @@ def _note_unlisted(
     unlisted[accession] = UnlistedFiling(cik, accession, entry["form"], filed, max(ends, default=None))
 
 
+def _listed_reports(columns: dict) -> set[str]:
+    return {a for a, form in zip(columns["accessionNumber"], columns["form"], strict=True) if edgar.report_form(form)}
+
+
 def _read_reports(
     company: UsCompany, facts_zip: ZipFile, submissions_zip: ZipFile, since: date,
     unlisted: dict[str, UnlistedFiling],
@@ -716,14 +720,17 @@ def _read_reports(
         name = f"CIK{cik:010d}.json"
         directory = _json_member(submissions_zip, name)["filings"]
         submissions = {r.accession: r for r in _submission_rows(directory["recent"], cik)}
+        # A listed report without a report date is not used, but it is not missing either.
+        listed = _listed_reports(directory["recent"])
         for entry in directory["files"]:
             if date.fromisoformat(entry["filingTo"]) >= historical_floor:
-                for report in _submission_rows(_json_member(submissions_zip, entry["name"]), cik):
+                columns = _json_member(submissions_zip, entry["name"])
+                listed |= _listed_reports(columns)
+                for report in _submission_rows(columns, cik):
                     submissions.setdefault(report.accession, report)
         source = _json_member(facts_zip, name)
         if int(source["cik"]) != cik:
             raise ValueError(f"{name}: unexpected Company Facts CIK")
-        listed = submissions.keys()
         submissions = {a: r for a, r in submissions.items() if r.report_end >= historical_floor}
         # Every taxonomy names accessions; cover-page (dei) facts are not dated at a period end.
         for taxonomy, concepts in source["facts"].items():

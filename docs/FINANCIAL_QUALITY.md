@@ -142,7 +142,9 @@ but absent from Submissions is not used, and is listed in
 `IssuerFacts.unlisted_filings`. Facts of every taxonomy name such accessions,
 cover-page (`dei`) facts included; its latest period end comes only from facts
 dated at a period end, so an accession with cover-page facts alone is listed
-without one.
+without one. A periodic report that Submissions lists with a blank report date
+is not missing, so `unlisted_filings` leaves it out; its facts stay unused,
+because it has no verified report end.
 Salesforce's year to January 2021 has both: `0001108524-22-000008` is the
 repost and `0001108524-21-000014` the unlisted original.
 
