@@ -928,8 +928,10 @@ def _dividend_yield(c: Calc, d: Data, p: Price) -> Decimal:
             raise Held("A dividend's amount couldn't be read.")
         if _rights_since(d, a.ex_date, t):
             raise Held(RIGHTS_DIVIDEND_HELD)
-        prod, factors = _factor_span(d, a.ex_date, t, "A corporate action since a dividend is under review, so its "
-                                                      "amount per share today isn't known.")
+        # from the dividend's own ex-date: a split, bonus or consolidation that day is counted, as the dividend is
+        # on the shares before it (Grok's audit 1, finding 2, 25 Dec 2026). The share count keeps (end, t].
+        prod, factors = _factor_span(d, a.ex_date - timedelta(days=1), t, "A corporate action since a dividend is "
+                                     "under review, so its amount per share today isn't known.")
         per_share = a.dps * prod
         total += per_share
         used.append({"event": a.slug, "ex_date": a.ex_date.isoformat(), "dps": str(a.dps),
