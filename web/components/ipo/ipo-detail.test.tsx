@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IpoDetail, type IpoFoot } from "@/components/ipo/IpoDetail";
 import { IpoPriceChart } from "@/components/ipo/IpoPriceChart";
+import { EN_DASH } from "@/lib/format";
 import { NIFTY_IPO_AFTER, ONE_DAY_BOOK, RELATIVE_NOTE, SPLIT_NOTE } from "@/lib/ipo/detail";
 import type { IpoDetailRow, IpoPriceRow, IpoReturnRow, IpoSubscriptionRow } from "@/lib/queries/api";
 import { bannedWordsIn } from "@/tests/banned-words";
@@ -178,6 +179,20 @@ describe("the issue header, dates and documents", () => {
 });
 
 describe("issue structure", () => {
+  function priceBand(markup: string): string {
+    const at = markup.indexOf(">Price band<");
+    return markup.slice(at, markup.indexOf("</dd>", at));
+  }
+
+  it("shows the price band, and a dash when the low is above the high", () => {
+    expect(priceBand(render())).toContain(`₹700.00${EN_DASH}₹742.00`);
+    const inverted = priceBand(render({ price_low: 800, price_high: 700 }));
+    expect(inverted).toContain('title="Not available"');
+    expect(inverted).not.toContain("800");
+    expect(inverted).not.toContain("700");
+    expect(inverted).not.toContain(EN_DASH);
+  });
+
   it("shows the stored issue size, not a product of the shares and the price", () => {
     const body = text(render());
     expect(body).toContain("₹500 cr");

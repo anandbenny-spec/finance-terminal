@@ -187,6 +187,16 @@ describe("open and upcoming", () => {
     expect(markup.split("17 Dec 2026, 11:30 IST")).toHaveLength(2);
   });
 
+  it("shows a dash when the low of a price band is above the high", () => {
+    const inverted = html([ipo({ slug: "bad", company: "Inverted Band", status: "open", price_low: 800, price_high: 700, issue_price: 10 })]);
+    const open = between(inverted, "Open and upcoming", "Listed since 2016");
+    expect(open).toContain("Inverted Band");
+    expect(open).toContain('title="Not available"');
+    expect(open).not.toContain("₹800.00");
+    expect(open).not.toContain("₹700.00");
+    expect(open).not.toContain(EN_DASH);
+  });
+
   it("says when nothing is open or announced", () => {
     const listedOnly = rows.filter((row) => row.status === "listed");
     expect(text(html(listedOnly))).toContain("No mainboard IPO is open or announced right now.");

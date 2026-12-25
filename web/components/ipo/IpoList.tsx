@@ -11,6 +11,7 @@ import { Panel } from "@/components/data/Panel";
 import { Qualifier } from "@/components/data/Qualifier";
 import { StateNote } from "@/components/data/StateNote";
 import { changeOf } from "@/lib/delta";
+import { priceBandText } from "@/lib/ipo/band";
 import {
   applyIpoFilters,
   bookTime,
@@ -33,7 +34,6 @@ import {
   formatFractionPoints,
   formatMultiple,
   formatPrice,
-  formatPriceRange,
   formatRupeesAsCrore,
   formatTableDate,
   NOT_APPLICABLE,
@@ -130,8 +130,9 @@ function SinceListing({ row }: { row: IpoRow }) {
 }
 
 function PriceBand({ row }: { row: IpoRow }) {
-  if (row.price_low === null || row.price_high === null) return <Dash />;
-  return formatPriceRange(row.price_low, row.price_high, "INR");
+  const band = priceBandText(row.price_low, row.price_high, "INR");
+  if (band === null) return <Dash />;
+  return band;
 }
 
 function IssuePrice({ row }: { row: IpoRow }) {

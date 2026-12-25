@@ -14,6 +14,7 @@ import { StateNote } from "@/components/data/StateNote";
 import { Foot } from "@/components/policy/PanelFoot";
 import { changeOf } from "@/lib/delta";
 import { PREVIEW_FEEDS } from "@/lib/feeds";
+import { priceBandText } from "@/lib/ipo/band";
 import {
   HELD_BOOK,
   NO_BOOK,
@@ -43,7 +44,6 @@ import {
   formatFractionPoints,
   formatMultiple,
   formatPrice,
-  formatPriceRange,
   formatRupeesAsCrore,
   formatTableDate,
 } from "@/lib/format";
@@ -243,7 +243,7 @@ function IssueStructure({ detail }: { detail: IpoDetailRow }) {
   const split = splitParts(detail);
   return (
     <dl className="grid grid-cols-2 gap-x-6 gap-y-3">
-      <Item label="Price band">{detail.price_low === null || detail.price_high === null ? <Dash /> : formatPriceRange(detail.price_low, detail.price_high, "INR")}</Item>
+      <Item label="Price band">{priceBandText(detail.price_low, detail.price_high, "INR") ?? <Dash />}</Item>
       <Item label="Lot size">{detail.lot_size === null ? <Dash /> : formatCount(detail.lot_size, "IN")}</Item>
       <Item label="Face value">{detail.face_value === null ? <Dash /> : formatPrice(detail.face_value, "INR")}</Item>
       <Item label="Issue size">
