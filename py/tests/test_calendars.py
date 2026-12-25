@@ -89,10 +89,21 @@ def test_previous_next_and_range():
         date(2024, 7, 15), date(2024, 7, 16), date(2024, 7, 18), date(2024, 7, 19)]  # 17 Jul: Moharram
 
 
+def test_nse_2027_holidays():
+    listed = [(1, 26), (3, 10), (3, 22), (3, 26), (4, 14), (4, 15), (4, 19), (5, 17), (6, 16), (10, 29)]  # NSE/CMTR/78111
+    closed = [d for d in (date(2027, 1, 1) + timedelta(days=n) for n in range(365))
+              if d.weekday() < 5 and not cal.is_session(NSE, d)]
+    assert closed == [date(2027, m, d) for m, d in listed]
+    # 29 Oct has a Muhurat session with no times yet: closed until the entry is added (docs/OPERATIONS.md 5.11)
+    assert cal.special_session(NSE, date(2027, 10, 29)) is None
+    assert cal.sessions(NSE, date(2026, 12, 30), date(2027, 1, 4)) == [
+        date(2026, 12, 30), date(2026, 12, 31), date(2027, 1, 1), date(2027, 1, 4)]
+
+
 def test_year_outside_the_file_raises():
-    assert 2027 not in cal.covered_years(NSE)  # NSE hasn't published 2027's circular
-    for fn in (lambda: cal.is_session(NSE, date(2027, 3, 1)), lambda: cal.is_session(NSE, date(2018, 12, 31)),
-               lambda: cal.sessions(NSE, date(2026, 12, 30), date(2027, 1, 4))):
+    assert 2028 not in cal.covered_years(NSE)  # NSE hasn't published 2028's circular
+    for fn in (lambda: cal.is_session(NSE, date(2028, 3, 1)), lambda: cal.is_session(NSE, date(2018, 12, 31)),
+               lambda: cal.sessions(NSE, date(2027, 12, 30), date(2028, 1, 4))):
         with pytest.raises(cal.CalendarYearError):
             fn()
     with pytest.raises(ValueError):
