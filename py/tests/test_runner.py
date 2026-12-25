@@ -1,4 +1,8 @@
 """Job runner scenario against the test database, as job_writer (Architecture 02 §5)."""
+import threading
+import time
+from typing import ClassVar
+
 import psycopg
 import pytest
 from conftest import dsn
@@ -173,3 +177,96 @@ def test_a_failed_run_raises_its_failure_alerts_and_a_good_run_resolves_them():
     assert run(JOB, "weekly", [t], force=True) == 0
     assert open_() == []
     assert Task().failure_alerts(None, "failed", "x") == []              # the default raises nothing
+
+
+class Crossing(Task):
+    """A load that takes two rows in one order while another writer holds them in the other (#620, review finding 4): a
+    real deadlock. The other writer waits far longer before it looks for one, so Postgres always ends this task's load."""
+    key = "policy.calendar"; workflows = ("weekly",)
+    others: ClassVar[list] = []    # the other writer's thread, on the class: a second attempt gets the task's state back
+
+    def __init__(self):
+        self.written, self.result = [], {}
+
+    def fetch(self, ctx):
+        self.result = {"rows": []}
+        return self.result
+
+    def load(self, tx, fetched, tr):
+        fetched["rows"].append(1)
+        self.written.append(2)
+        tx.execute("update test_crossing set n = n + 1 where id = 1")
+        if not self.others:
+            self.others.append(cross())
+        tx.execute("update test_crossing set n = n + 1 where id = 2")
+        return 2
+
+    def checks(self, tx, fetched, tr):
+        return [Check("counted_once", True, f"{len(fetched['rows'])} fetched, {len(self.written)} written", blocking=False)]
+
+
+def cross() -> threading.Thread:
+    """Another writer: takes row 2, then asks for row 1, and returns once it is waiting for it."""
+    other = psycopg.connect(ADMIN)
+    other.execute("set deadlock_timeout = '60s'")
+    other.execute("update test_crossing set n = n + 1 where id = 2")
+
+    def finish():
+        with other:
+            other.execute("update test_crossing set n = n + 1 where id = 1")
+
+    thread = threading.Thread(target=finish, daemon=True)
+    thread.start()
+    for _ in range(200):
+        if q("select wait_event_type from pg_stat_activity where pid = %s", other.info.backend_pid)[0][0] == "Lock":
+            return thread
+        time.sleep(0.02)
+    raise AssertionError("the other writer never waited")
+
+
+@pytest.fixture
+def crossing():
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("drop table if exists test_crossing")
+        c.execute("create table test_crossing (id int primary key, n int not null)")
+        c.execute("insert into test_crossing values (1, 0), (2, 0)")
+        c.execute("grant select, update on test_crossing to job_writer")
+    Crossing.others = []
+    yield
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("drop table test_crossing")
+
+
+def last_task_run():
+    return q("select status, rows_written, error, checks from ops.task_run where task_key='policy.calendar' "
+             "order by id desc limit 1")[0]
+
+
+@pytest.mark.db
+def test_a_deadlocked_load_is_run_again_and_counts_nothing_twice(crossing):
+    task = Crossing()
+    assert run(JOB, "weekly", [task], force=True) == 0
+    task.others[0].join(10)
+    status, rows, _, checks = last_task_run()
+    assert (status, rows) == ("success", 2)
+    assert checks[0]["detail"] == "1 fetched, 1 written"                 # the first attempt's counting was thrown away
+    assert task.result == {"rows": [1]}                                  # and the task holds what the second one filled
+    assert [n for (n,) in q("select n from test_crossing order by id")] == [2, 2]      # both writers' changes landed
+
+
+class AlwaysDeadlocks(Task):
+    key = "policy.calendar"; workflows = ("weekly",)
+    loads = 0
+
+    def load(self, tx, fetched, tr):
+        type(self).loads += 1
+        raise psycopg.errors.DeadlockDetected("deadlock detected")
+
+
+@pytest.mark.db
+def test_a_load_that_deadlocks_twice_fails_the_task():
+    AlwaysDeadlocks.loads = 0
+    assert run(JOB, "weekly", [AlwaysDeadlocks()], force=True) == 1
+    status, rows, error, _ = last_task_run()
+    assert (status, rows, AlwaysDeadlocks.loads) == ("failed", 0, 2)
+    assert "deadlock detected" in error

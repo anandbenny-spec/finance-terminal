@@ -47,7 +47,7 @@ export function EarningsTable({ rows }: { rows: EarningsListRow[] }) {
       columns={columns}
       rows={rows}
       rowKey={(r) => r.company_slug}
-      caption="Nifty 50 companies: the latest earnings call of each"
+      caption="The latest earnings call of each Indian company covered here"
       initialSort={{ id: "date", desc: true }}
       scroll
       focusable

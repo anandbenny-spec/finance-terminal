@@ -1,0 +1,105 @@
+# Prepares the Calls pages whose data or clock moved, then exits (#620; ops/calls-delivery/README.md).
+#
+# Manual start only. The Cloudflare timer (web/ops/calls-timer) uses the same start, and is off. A production run also needs
+# the repository variable CALLS_PRODUCTION_WORKER to be 'on', so nothing here reaches production before Anand sets it.
+# Each target has its own GitHub environment holding the same names, so neither can receive the other's credentials.
+name: calls-worker
+run-name: calls-worker (${{ inputs.target }})
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Project whose prepared Calls pages are rebuilt
+        type: choice
+        options: [dev, production]
+        default: dev
+permissions:
+  contents: read
+jobs:
+  drain:
+    if: >-
+      inputs.target == 'dev' ||
+      (inputs.target == 'production' && vars.CALLS_PRODUCTION_WORKER == 'on' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    # A full rebuild took about 30 minutes in the December drills. The drain stops itself at 45, before this does.
+    timeout-minutes: 60
+    environment: ${{ inputs.target == 'production' && 'calls-production' || 'calls-preview' }}
+    concurrency:
+      # A start that arrives during a run waits; a later one replaces it. The queue is in the database, so none is lost.
+      group: calls-worker-${{ inputs.target }}
+      cancel-in-progress: false
+    env:
+      CALLS_TARGET: ${{ inputs.target }}
+      CALLS_DEPLOYMENT_ID: ${{ vars.CALLS_DEPLOYMENT_ID }}
+      CALLS_VERCEL_PROJECT_ID: ${{ vars.CALLS_VERCEL_PROJECT_ID }}
+      CALLS_SOURCE_SHA: ${{ vars.CALLS_SOURCE_SHA }}
+      CALLS_ARCHIVE_SHA256: ${{ vars.CALLS_ARCHIVE_SHA256 }}
+    steps:
+      - name: Check the candidate's settings
+        run: |
+          [[ "$CALLS_DEPLOYMENT_ID" =~ ^dpl_[a-zA-Z0-9]+$ ]]
+          [[ "$CALLS_VERCEL_PROJECT_ID" =~ ^prj_[a-zA-Z0-9]+$ ]]
+          [[ "$CALLS_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CALLS_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1, pinned by SHA
+        with:
+          persist-credentials: false
+      - name: Check out the deployed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1, pinned by SHA
+        with:
+          ref: ${{ env.CALLS_SOURCE_SHA }}
+          path: deployed
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0, pinned by SHA
+        with:
+          node-version: '24.22.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Download the deployed build from private storage
+        env:
+          GH_TOKEN: ${{ secrets.CALLS_ASSET_TOKEN }}
+          ASSET_REPO: ${{ vars.CALLS_ASSET_REPO }}
+        run: |
+          [[ "$GITHUB_SERVER_URL" == https://github.com && -n "$GH_TOKEN" ]]
+          [[ "$ASSET_REPO" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]]
+          [[ "$(gh api "repos/$ASSET_REPO" --jq .visibility)" == private ]]
+          name="$CALLS_DEPLOYMENT_ID.tar.gz"
+          asset="$(gh api "repos/$ASSET_REPO/releases/tags/$CALLS_DEPLOYMENT_ID" |
+            jq -er --arg name "$name" --arg digest "sha256:$CALLS_ARCHIVE_SHA256" '
+              select(.draft == false) |
+              [.assets[] | select(.name == $name and .digest == $digest and
+                                  .state == "uploaded" and .size > 0 and .size <= 536870912)] |
+              if length == 1 then .[0].id else error("missing reviewed asset") end')"
+          [[ "$asset" =~ ^[0-9]+$ ]]
+          gh api "repos/$ASSET_REPO/releases/assets/$asset" -H 'Accept: application/octet-stream' > "$RUNNER_TEMP/$name"
+      - name: Install the deployed commit's locked dependencies
+        working-directory: deployed/web
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$CALLS_SOURCE_SHA" && "$(node -v)" == v24.22.0 ]]
+          npm ci --ignore-scripts --include=optional --os=linux --cpu=x64 --libc=glibc --no-audit --no-fund
+          node -e 'require("next"); require("@next/swc-linux-x64-gnu"); require("pg")'
+      - name: Verify and restore the deployed build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.CALLS_ANON_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.CALLS_ANON_KEY }}
+        run: |
+          build="$(python3 ops/calls-delivery/bundle.py restore deployed "$RUNNER_TEMP/$CALLS_DEPLOYMENT_ID.tar.gz")"
+          printf 'CALLS_BUILD_ID=%s\n' "$build" >> "$GITHUB_ENV"
+      - name: Prepare the waiting pages
+        working-directory: deployed/web
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.CALLS_ANON_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.CALLS_ANON_KEY }}
+          CALLS_WORKER_DATABASE_URL: ${{ secrets.CALLS_WORKER_DATABASE_URL }}
+          CALLS_WORKER_DB_CA: ${{ secrets.CALLS_WORKER_DB_CA }}
+          CALLS_DRAIN_TIMEOUT_MS: '2700000'
+        run: node ops/calls-delivery/worker.mjs --drain
+      # The alert for pages waiting too long. Only a run that emptied the queue pings, so the monitor emails Anand when the
+      # timer, this workflow or the queue has been stuck for longer than its period, whichever it was.
+      - name: Ping the dead-man check
+        if: success() && inputs.target == 'production'
+        run: |
+          if [ -z "$CALLS_PING_URL" ]; then echo "::error title=calls-worker::CALLS_PING_URL is not set, so nobody is told when pages wait"; exit 1; fi
+          curl -fsS -m 10 --retry 3 "$CALLS_PING_URL" > /dev/null
+        env:
+          CALLS_PING_URL: ${{ secrets.CALLS_PING_URL }}

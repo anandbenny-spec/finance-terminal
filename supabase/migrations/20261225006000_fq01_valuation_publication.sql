@@ -1,4 +1,4 @@
--- 0058 (provisional local number; confirm tracker #30 before release): FQ-01 publication and provenance.
+-- 0060 (claimed on tracker #30, 25 Dec 2026; renumbered from FQ-01's draft 0058, which is #620's): FQ-01 publication and provenance.
 -- Initial view-only FQ-01 migration; remediation expands publication gates and source RLS with Anand's approval.
 -- The valuation loader updates a same-price-date row in place and replaces its grid in the same transaction.
 -- A hash of the parent and ordered grid PostgreSQL tuple versions distinguishes snapshots, including grid-only revisions,

@@ -48,7 +48,8 @@ describe("/methodology", () => {
   });
 
   it("carries module 2's shipped limits and the link to /accuracy", () => {
-    expect(text).toContain("Nifty 50 only");
+    expect(text).toContain("the Nifty 50, plus any company that has since left it");
+    expect(text).not.toMatch(/Nifty 50 only|each Nifty 50 company/);
     expect(text).toContain("excluding lease liabilities");
     expect(text).toContain("derived from the filed lines");
     expect(text).toContain("leaves out dividends");
@@ -113,9 +114,9 @@ describe("/methodology: the US slice (US-09, #408)", () => {
   });
 
   it("scopes the India-only limits to India now that the Dow 30 is shown", () => {
-    expect(text).toContain("For India the screener and company pages cover the Nifty 50 only, and for the US the Dow 30 only.");
+    expect(text).toContain("For India the screener and company pages cover the Nifty 50, plus any company that has since left it, and for the US the Dow 30 only.");
     expect(text).toContain("For Indian companies, debt is borrowings only");
-    expect(text).not.toContain("The screener and company pages cover the Nifty 50 only.");
+    expect(text).not.toContain("The screener and company pages cover the Nifty 50");
   });
 });
 

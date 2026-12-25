@@ -115,6 +115,8 @@ export const YAHOO = SOURCE_LINE.yfinance;
 
 /** The index a market's companies are screened in, as the page names it. */
 export const UNIVERSE: Record<Market, string> = { IN: "Nifty 50", US: "Dow 30" };
+/** "Which … companies fit my filters": India's rows include any company that has since left the Nifty 50 (#620). */
+export const SCREENED: Record<Market, string> = { IN: "Indian", US: "Dow 30" };
 
 /** The tabs a US company's page shows: no earnings calls (no free transcript source) and no rate decisions (rate sensitivity
  * for US stocks comes after 18 Nov). Their reasons, for a deep link to one (Spec 02A.1 §7). */

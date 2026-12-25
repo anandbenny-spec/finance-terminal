@@ -92,3 +92,10 @@ describe("ScreenerView", () => {
     expect(bannedWordsIn("An overvalued stock with upside: buy")).toEqual(["overvalued", "upside", "buy"]);
   });
 });
+
+// #620: the screener keeps a company that has left the Nifty 50, so its question doesn't call every row a member.
+describe("the screener's question", () => {
+  it("asks about Indian companies", () => {
+    expect(text(html(SHOWN))).toContain("Which Indian companies fit my filters");
+  });
+});

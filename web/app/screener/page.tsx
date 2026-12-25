@@ -23,7 +23,7 @@ import { PricedInView } from "@/components/screener/PricedInView";
 import { ScreenerView } from "@/components/screener/ScreenerView";
 import { fieldPolicy } from "@/components/data/Gated";
 import { pricedInVisible, viewOf } from "@/lib/equity/priced-in";
-import { SEC_EDGAR, UNIVERSE, YAHOO } from "@/lib/equity/company";
+import { SCREENED, SEC_EDGAR, UNIVERSE, YAHOO } from "@/lib/equity/company";
 import { FEEDS, PREVIEW_FEEDS } from "@/lib/feeds";
 import { indexesIn } from "@/lib/equity/screener";
 import { readPricedInPage, readScreenerPage } from "@/lib/queries/equity";
@@ -32,7 +32,7 @@ import { panelFreshness } from "@/lib/shell/freshness";
 
 export const metadata: Metadata = {
   title: "Screener · Finance Terminal",
-  description: "Filter the Nifty 50 by size, valuation multiples, returns, growth, leverage and promoter holding. Informational only, not investment advice.",
+  description: "Filter Indian companies by size, valuation multiples, returns, growth, leverage and promoter holding. Informational only, not investment advice.",
 };
 
 const NSE = "Source: NSE";
@@ -72,7 +72,7 @@ async function Screener({ searchParams }: { searchParams: Promise<{ view?: strin
       <PageHeader
         crumbs={["Company research", "Screener"]}
         title="Screener"
-        description={`Which ${universe} companies fit my filters, and what does today's price imply?`}
+        description={`Which ${SCREENED[market]} companies fit my filters, and what does today's price imply?`}
         meta={
           <>
             <SourceLine lines={own} />

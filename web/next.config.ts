@@ -1,7 +1,21 @@
 import type { NextConfig } from "next";
+import path from "node:path";
+
+// Prepared Calls pages (#620) are on only for a build made for them: one given a CALLS_BUILD_ID that names its commit.
+// Vercel's own Git builds know their commit, so an ID left behind as a project variable can't switch a later merge on
+// and answer 503 for pages nobody prepared. Such a build is an ordinary one (lib/calls-delivery/mode.ts).
+const commit = process.env.VERCEL_GIT_COMMIT_SHA;
+const preparedBuild = process.env.CALLS_BUILD_ID && (!commit || process.env.CALLS_BUILD_ID.includes(commit)) ? process.env.CALLS_BUILD_ID : null;
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  env: { CALLS_PREPARED: preparedBuild ? "1" : "" },
+  // Flight headers and .rsc/segment paths must reach the prepared response reader.
+  skipProxyUrlNormalize: preparedBuild !== null,
+  generateBuildId: async () => preparedBuild,
+  ...(process.env.CALLS_PRIVATE_RENDERER === "1" ? {
+    cacheHandler: path.resolve("ops/calls-delivery/capture.cjs"),
+    cacheHandlers: { default: path.resolve("ops/calls-delivery/fresh-cache.cjs") },
+  } : {}),
   cacheComponents: true,
   partialPrefetching: true,
   // Cache profiles for every `'use cache'` read (#263, 3 Nov 2026). They refresh like the built-in `minutes` and `hours`

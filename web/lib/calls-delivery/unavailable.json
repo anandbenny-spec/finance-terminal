@@ -1,0 +1,5 @@
+{
+  "navigation": "Prepared page temporarily unavailable",
+  "page": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"dark\"><title>Finance Terminal</title></head><body style=\"margin:0 auto;max-width:32rem;padding:3rem 1.25rem;font-family:system-ui,sans-serif;line-height:1.5\"><h1>Finance Terminal</h1><p>This page is being updated. Please try again in a few minutes.</p><p><a href=\"/\">Home</a></p>{company}<p><small>Informational only, not investment advice.</small></p></body></html>",
+  "company": "<p><a href=\"/companies/{slug}\">Company overview</a></p>"
+}

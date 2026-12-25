@@ -54,7 +54,7 @@ export const TOUR_STOPS: readonly TourStop[] = [
     id: "screener-table",
     route: "/screener",
     title: "The Nifty 50 screener",
-    text: "Nifty 50 companies side by side with their valuation measures, each in its own reporting currency. Informational only, not investment advice.",
+    text: "Indian companies side by side with their valuation measures, each in its own reporting currency. Informational only, not investment advice.",
   },
   {
     id: "company-calls",

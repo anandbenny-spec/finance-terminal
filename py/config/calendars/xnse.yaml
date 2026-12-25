@@ -3,14 +3,17 @@
 # Sundays are closed by rule; amendments and ad-hoc closures are included, with their own circular in `source`),
 # `special_sessions` (kind muhurat | budget | special | dr, with the open and close times in IST). A special session on a
 # date makes it a trading session even on a weekend or on a day the holiday list also names (Diwali Laxmi Pujan).
-# A year absent here is not covered, and asking about it raises: 2027 is absent because NSE had not published its 2027
-# circular by 27 Oct 2026 (add it with the circular, in December). Anand reviews each December.
+# A year absent here is not covered, and asking about it raises (add each year with NSE's circular, in December). Anand
+# reviews each December.
 # Notes: 13 Feb 2019 (Wednesday) is a normal session in every NSE circular read; nothing explains why Yahoo's ^NSEI lacks
 # it (a Yahoo gap is likely). Muhurat 2020 and 2022, the Budget-day 2020 session and the 2024 Saturday sessions are cited
 # from F&O, commodity, clearing or Member Service Department circulars because no Capital Market circular was found; the
 # 2026 list is cited from NSE/FAOP/71777 (the F&O copy of the same list; NSE/CMTR/71775 was unreadable). 2024-01-20,
 # 2024-03-02 and 2024-05-18 ran 09:15-10:00 on the primary site and 11:30-12:30 on the DR site: `close` is the DR end.
 # 2019-12-02/03 and 2024-09-30/10-01 (live trading from the DR site, normal hours) are ordinary sessions, not listed.
+# 2027: the same ten weekday holidays are in the F&O copy (NSE/FAOP/78112, read 25 Dec 2026). The Muhurat session of
+# 29 Oct 2027 has no times yet, so it is not listed and the day reads as closed: add it before that date
+# (docs/OPERATIONS.md 5.11).
 2019:
   source: NSE/CMTR/39612 (No. 115/2018), 2018-12-07, https://nsearchives.nseindia.com/content/circulars/CMTR39612.pdf
   holidays:
@@ -388,3 +391,27 @@
     source: NSE/CMTR/76941 (149/2026), 2026-10-19, https://nsearchives.nseindia.com/content/circulars/CMTR76941.pdf
     note: afternoon session. pre-open 14:05-14:20; normal market open 14:20; close 15:30 for non-CAS securities (CAS securities
       15:15, then CAS auction to 15:50); post-close 15:50-16:00; trade mod cut-off 16:15
+2027:
+  source: NSE/CMTR/78111 (173/2026), 2026-12-22, https://nsearchives.nseindia.com/content/circulars/CMTR78111.pdf
+  holidays:
+  - date: 2027-01-26
+    name: Republic Day
+  - date: 2027-03-10
+    name: Id-Ul-Fitr (Ramzan ID)
+  - date: 2027-03-22
+    name: Holi
+  - date: 2027-03-26
+    name: Good Friday
+  - date: 2027-04-14
+    name: Dr. Baba Saheb Ambedkar Jayanti
+  - date: 2027-04-15
+    name: Shri Ram Navami
+  - date: 2027-04-19
+    name: Shri Mahavir Jayanti
+  - date: 2027-05-17
+    name: Bakri Id
+  - date: 2027-06-16
+    name: Muharram
+  - date: 2027-10-29
+    name: Diwali Laxmi Pujan
+    note: regular session closed; Muhurat session announced, times to be notified (header)

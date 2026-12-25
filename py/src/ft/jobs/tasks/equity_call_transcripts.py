@@ -54,7 +54,8 @@ Checks, B blocking, W warning:
   date; `general_meetings`: every filing set aside as an annual or extraordinary general meeting; `stored_revised`: a late
   filing that revises a call already in the database (named, not re-registered); `other_meetings`: each later filing that is
   another meeting, with the reason (no quarter, quarter conflict, a different call, the quarter already has a call, a
-  general meeting).
+  general meeting, a subsidiary's call); `subsidiary_calls` (#490): every filing set aside as a curated subsidiary's own call
+  (Hindalco filing Novelis's, say), and `subsidiary_calls_unpublished` when a stored call built on one was set aside.
 
 **A call is chosen by fiscal quarter** (#285; `ft/equity/calls/pipeline.py`): a general meeting is never a call; a filing
 held `no_quarter` or `quarter_conflict` never takes a slot; a late call becomes its quarter's call if the company has none.
@@ -99,6 +100,7 @@ NO_TRANSCRIPT_AFTER = timedelta(days=45)         # §5.1: results filed and at l
 NSE_HEADERS = {"Referer": dc.NSE_REFERER, "Accept": "application/json, text/plain, */*"}
 BSE_HEADERS = {"Origin": "https://www.bseindia.com", "Referer": "https://www.bseindia.com/",
                "Accept": "application/json, text/plain, */*"}
+SET_ASIDE = ("general_meeting", "subsidiary_call")    # set aside before any quarter is decided (#285, #490)
 ALLOWED_FAILURES = 2                             # of the 50 (§5.1: at least 48 answered)
 
 
@@ -141,6 +143,7 @@ class EquityCallTranscripts(DocumentJob):
         self.cfg: dc.CallsConfig | None = None
         self.conflicts: list[str] = []
         self.demoted: list[int] = []                          # events unpublished as general meetings by this run (#285)
+        self.demoted_subsidiary: list[int] = []               # events unpublished as a subsidiary's call by this run (#490)
         self.differs: list[str] = []                          # stored calls the rules would now build on another filing (left as stored)
 
     def due(self, db, workflow: str, now=None) -> Due:
@@ -441,22 +444,25 @@ class EquityCallTranscripts(DocumentJob):
     def _demote_general_meetings(self, tx) -> int:
         """A stored call built on a filing this run set aside as a general meeting is unpublished, not deleted (#285): its
         event and its documents `is_published = false`, `status_reason = 'general_meeting'`, and the quarter it was given
-        removed (as for a held call: it was never a quarter's call). Done before the plans are written, so a slug it held
-        is seen as held by this row. Returns the rows changed."""
+        removed (as for a held call: it was never a quarter's call). A filing set aside as a subsidiary's call is treated the
+        same way, with `status_reason = 'subsidiary_call'` (#490). Done before the plans are written, so a slug it held is
+        seen as held by this row. Returns the rows changed."""
         n = 0
-        for entity_id, exchange, filing_key in self.report.gm_filings:
-            for event_id, transcript_id, cover_id in tx.execute(
-                    """update equity.earnings_call set status_reason = 'general_meeting', fiscal_label = null, period_end = null,
-                              quarter_source = null, results_event_id = null
-                        where entity_id = %s and exchange = %s and filing_key = %s
-                          and status_reason is distinct from 'general_meeting'
-                        returning event_id, transcript_document_id, cover_letter_document_id""",
-                    (entity_id, exchange, filing_key)).fetchall():
-                tx.execute("update core.event set is_published = false, updated_at = now() where id = %s", (event_id,))
-                tx.execute("update core.document set is_published = false where id = any(%s)",
-                           ([i for i in (transcript_id, cover_id) if i is not None],))
-                n += 1
-                self.demoted.append(event_id)
+        for reason, filings, demoted in (("general_meeting", self.report.gm_filings, self.demoted),
+                                         ("subsidiary_call", self.report.sub_filings, self.demoted_subsidiary)):
+            for entity_id, exchange, filing_key in filings:
+                for event_id, transcript_id, cover_id in tx.execute(
+                        """update equity.earnings_call set status_reason = %s, fiscal_label = null, period_end = null,
+                                  quarter_source = null, results_event_id = null
+                            where entity_id = %s and exchange = %s and filing_key = %s
+                              and status_reason is distinct from %s
+                            returning event_id, transcript_document_id, cover_letter_document_id""",
+                        (reason, entity_id, exchange, filing_key, reason)).fetchall():
+                    tx.execute("update core.event set is_published = false, updated_at = now() where id = %s", (event_id,))
+                    tx.execute("update core.document set is_published = false where id = any(%s)",
+                               ([i for i in (transcript_id, cover_id) if i is not None],))
+                    n += 1
+                    demoted.append(event_id)
         return n
 
     def _doc(self, tx, d: pl.Doc, plan: pl.CallPlan, sources: dict, event_id: int | None, *, previous: Stored | None = None,
@@ -487,7 +493,7 @@ class EquityCallTranscripts(DocumentJob):
             """select e.id, e.status, c.status_reason, c.transcript_document_id, c.cover_letter_document_id, c.filing_key
                  from core.event e left join equity.earnings_call c on c.event_id = e.id
                 where e.event_type = 'earnings_call' and e.slug = %s""", (slug,)).fetchone()
-        if existing and existing[2] == "general_meeting" and not (label and plan.status_reason is None):
+        if existing and existing[2] in SET_ASIDE and not (label and plan.status_reason is None):
             self.outcome["skipped"] += 1                       # a set-aside row stays unless a decided call takes it (below)
             return 0
         # A call is replaced by a better outcome for its slug: a stored transcript for one that had none (as before), or a
@@ -495,7 +501,7 @@ class EquityCallTranscripts(DocumentJob):
         # which only squat on the slug (#285; Anand, 5 Nov 2026: the real call takes the row, nothing is deleted or renamed).
         # The row's own filing decided again (a rule change set it aside by mistake) is restored the same way.
         replaces = existing and ((existing[1] != "stored" and plan.status == "stored")
-                                 or (existing[2] in ("no_quarter", "quarter_conflict", "general_meeting")
+                                 or (existing[2] in ("no_quarter", "quarter_conflict", *SET_ASIDE)
                                      and plan.status_reason is None))
         if existing and not replaces:
             if existing[2] is None and plan.status_reason is None and existing[5] not in (None, a.filing_key):
@@ -589,6 +595,7 @@ class EquityCallTranscripts(DocumentJob):
                 ("other_meetings", rep.other_meetings, "later filings that are not the call, with the reason (registered, not analysed)"),
                 ("late_calls", rep.late_calls, "calls filed in a season other than their quarter's (company, quarter, season, filed date)"),
                 ("general_meetings", rep.general_meetings, "filings set aside as an annual or extraordinary general meeting (never calls)"),
+                ("subsidiary_calls", rep.subsidiary_calls, "filings set aside as a subsidiary's own call (never the company's call)"),
                 ("stored_revised", rep.stored_revised, "late filings that revise a call already stored (named, not re-registered)"),
                 ("stored_calls_differ", self.differs, "stored calls the rules would now build on another filing (left as stored, never rewritten)")):
             out.append(Check(name, not items, f"{what}: {_names(items)}" if items else f"none of the {what}", blocking=False))
@@ -604,6 +611,10 @@ class EquityCallTranscripts(DocumentJob):
         if self.demoted:
             out.append(Check("general_meeting_calls_unpublished", True,
                              f"{len(self.demoted)} stored calls built on a general meeting were unpublished (not deleted)",
+                             blocking=False))
+        if self.demoted_subsidiary:
+            out.append(Check("subsidiary_calls_unpublished", True,
+                             f"{len(self.demoted_subsidiary)} stored calls built on a subsidiary's call were unpublished (not deleted)",
                              blocking=False))
         stored = sum(p.status == "stored" for p in self.plans)
         by_status = Counter(p.status for p in self.plans)
