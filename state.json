@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-25 22:24 IST",
+ "updated": "2026-12-25 22:53 IST",
  "jobs": {
   "L1": {
    "title": "Light theme, last round",
@@ -114,13 +114,13 @@
   "P4": {
    "title": "IPO returns and statistics",
    "branch": "grok/ipo-py",
-   "status": "todo",
+   "status": "built",
    "round": 1,
-   "attempts": 0,
-   "from": null,
-   "head": null,
+   "attempts": 1,
+   "from": "178cfef839917d9394c4c643cdf0e5f40cd667ec",
+   "head": "bd6ec78e2cd724bbbda6bf6c007316c5d8cc7833",
    "note": null,
-   "at": null
+   "at": "2026-12-25 22:53 IST"
   }
  }
 }
