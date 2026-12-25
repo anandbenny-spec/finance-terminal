@@ -43,7 +43,7 @@ export function listedRows(rows: readonly IpoRow[]): IpoRow[] {
 }
 
 /** The listing year, taken from the stored date. Null when the row has no listing date. */
-export function listingYear(row: IpoRow): string | null {
+export function listingYear(row: { listing_date: string | null }): string | null {
   return row.listing_date !== null && /^\d{4}-\d{2}-\d{2}$/.test(row.listing_date) ? row.listing_date.slice(0, 4) : null;
 }
 
@@ -95,7 +95,7 @@ export function applyIpoFilters(rows: readonly IpoRow[], filters: IpoFilters): I
 }
 
 /** Listing years present in the rows, newest first. */
-export function listingYears(rows: readonly IpoRow[]): string[] {
+export function listingYears(rows: readonly { listing_date: string | null }[]): string[] {
   const years = new Set<string>();
   for (const row of rows) {
     const year = listingYear(row);
@@ -105,7 +105,7 @@ export function listingYears(rows: readonly IpoRow[]): string[] {
 }
 
 /** NSE industries present in the rows, A to Z, with "Unclassified" last when any row has none. */
-export function industryOptions(rows: readonly IpoRow[]): string[] {
+export function industryOptions(rows: readonly { industry: string | null }[]): string[] {
   const names = new Set<string>();
   let missing = false;
   for (const row of rows) {
