@@ -32,7 +32,7 @@ import { panelFreshness } from "@/lib/shell/freshness";
 
 export const metadata: Metadata = {
   title: "Screener · Finance Terminal",
-  description: "Filter the Nifty 50 by size, valuation multiples, returns, growth, leverage and promoter holding. Informational only, not investment advice.",
+  description: "Filter Indian companies by size, valuation multiples, returns, growth, leverage and promoter holding. Informational only, not investment advice.",
 };
 
 const NSE = "Source: NSE";

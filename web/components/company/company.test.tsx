@@ -118,7 +118,9 @@ describe("the Overview", () => {
     expect(t).toContain("23.1×");
     expect(t).toContain("Not available");
     const few = [peer("infy"), { ...peer("x"), row_kind: "median" as const, peer_slug: null, pe_ttm: null, peer_count: 1, median_note: "Too few peers in the Nifty 50 for a median" }];
-    expect(text(html(page({ overview: { prices: [], metrics: [], peers: few } })))).toContain("Too few peers in the Nifty 50 for a median.");
+    const fewText = text(html(page({ overview: { prices: [], metrics: [], peers: few } })));
+    expect(fewText).toContain("Too few peers covered here for a median.");
+    expect(fewText).not.toContain("in the Nifty 50 for a median");
     expect(html(page({ overview: { prices: [], metrics: [], peers } }))).toContain('href="/companies/infy"');
   });
   it("says so when the company has no peer group", () => {
