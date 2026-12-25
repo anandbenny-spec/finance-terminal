@@ -362,7 +362,6 @@ export function IpoYears({
       align: "right" as const,
       alignTop: true,
       wrapHeader: true,
-      missingLast: true,
       sortValue: (row: IpoYearsRow) => yearSortValue(row, year, measure),
       cell: (row: IpoYearsRow) => <YearFigure cell={yearCell(row, year, measure)} />,
     }));

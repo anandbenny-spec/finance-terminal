@@ -3,7 +3,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IpoList } from "@/components/ipo/IpoList";
-import { EN_DASH } from "@/lib/format";
+import { EN_DASH, NOT_AVAILABLE } from "@/lib/format";
 import { NO_IPO_FILTERS } from "@/lib/ipo/list";
 import type { IpoRow } from "@/lib/queries/api";
 import { bannedWordsIn } from "@/tests/banned-words";
@@ -312,21 +312,45 @@ describe("listed since 2016", () => {
 
   it("sorts a held book as an empty subscription, not by its hidden multiple", () => {
     const sorted = [
-      ipo({ slug: "high", company: "Shown High", status: "listed", listing_date: "2024-01-01", book_state: "final", total_times: 100 }),
-      ipo({ slug: "held", company: "Held High", status: "listed", listing_date: "2024-01-02", book_state: "held", total_times: 100 }),
-      ipo({ slug: "low", company: "Shown Low", status: "listed", listing_date: "2024-01-03", book_state: "final", total_times: 1 }),
+      ipo({ slug: "one", company: "Shown One", status: "listed", listing_date: "2024-01-01", book_state: "final", total_times: 1 }),
+      ipo({ slug: "held", company: "Held Middle", status: "listed", listing_date: "2024-01-02", book_state: "held", total_times: 50 }),
+      ipo({ slug: "hundred", company: "Shown Hundred", status: "listed", listing_date: "2024-01-03", book_state: "final", total_times: 100 }),
     ];
-    const names = ["Held High", "Shown Low", "Shown High"] as const;
     const ascMarkup = html(sorted, NO_IPO_FILTERS, { id: "times", desc: false });
-    expect(between(ascMarkup, "Held High", "Shown Low")).toContain(">Held<");
-    expect(between(ascMarkup, "Held High", "Shown Low")).not.toContain("100");
-    const asc = at(ascMarkup, names);
+    const ascTable = listedTable(ascMarkup);
+    const held = rowCells(ascTable, "Held Middle")[headerIndex(ascTable, "Subscribed")] ?? "";
+    expect(held).toContain("Held");
+    expect(held).not.toContain("50");
+    const asc = at(ascMarkup, ["Shown One", "Shown Hundred", "Held Middle"]);
     expect(asc.every((index) => index > -1)).toBe(true);
     expect(asc[0]).toBeLessThan(asc[1]);
     expect(asc[1]).toBeLessThan(asc[2]);
-    const desc = at(html(sorted, NO_IPO_FILTERS, { id: "times", desc: true }), names);
-    expect(desc[2]).toBeLessThan(desc[1]);
-    expect(desc[1]).toBeLessThan(desc[0]);
+    const desc = at(html(sorted, NO_IPO_FILTERS, { id: "times", desc: true }), ["Shown Hundred", "Shown One", "Held Middle"]);
+    expect(desc.every((index) => index > -1)).toBe(true);
+    expect(desc[0]).toBeLessThan(desc[1]);
+    expect(desc[1]).toBeLessThan(desc[2]);
+  });
+
+  it("sorts a missing since-listing figure last in both directions", () => {
+    const listed = [
+      ipo({ slug: "up", company: "Up Ten", status: "listed", listing_date: "2024-03-01", return_listing: 0.1 }),
+      ipo({ slug: "none", company: "No Figure", status: "listed", listing_date: "2024-02-01", return_listing: null }),
+      ipo({ slug: "down", company: "Down Ten", status: "listed", listing_date: "2024-01-01", return_listing: -0.1 }),
+    ];
+    const ascMarkup = html(listed, NO_IPO_FILTERS, { id: "since", desc: false });
+    const ascTable = listedTable(ascMarkup);
+    const since = (company: string) => rowCells(ascTable, company)[headerIndex(ascTable, "Since listing")] ?? "";
+    expect(since("Up Ten")).toContain("+10.0%");
+    expect(since("Down Ten")).toContain("−10.0%");
+    expect(since("No Figure")).toContain(NOT_AVAILABLE);
+    const asc = at(ascMarkup, ["Down Ten", "Up Ten", "No Figure"]);
+    expect(asc.every((index) => index > -1)).toBe(true);
+    expect(asc[0]).toBeLessThan(asc[1]);
+    expect(asc[1]).toBeLessThan(asc[2]);
+    const desc = at(html(listed, NO_IPO_FILTERS, { id: "since", desc: true }), ["Up Ten", "Down Ten", "No Figure"]);
+    expect(desc.every((index) => index > -1)).toBe(true);
+    expect(desc[0]).toBeLessThan(desc[1]);
+    expect(desc[1]).toBeLessThan(desc[2]);
   });
 
   it("shows Against Nifty IPO from excess_nifty_ipo, and Against Nifty 50 from excess_nifty_50", () => {

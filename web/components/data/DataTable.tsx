@@ -36,13 +36,8 @@ export type Column<Row> = {
   cell: (row: Row) => ReactNode;
   /** Numbers right-aligned (Design 01 §4.4). */
   align?: "left" | "right";
-  /** A value to sort by; columns without one don't sort. */
+  /** A value to sort by; columns without one don't sort. A null, undefined or missing value sorts last. */
   sortValue?: (row: Row) => string | number | null;
-  /**
-   * A null sort value goes last whether the column is ascending or descending. Without this, a null sorts as a
-   * value (first when ascending). Year cells with no figure use it. Other tables are unchanged.
-   */
-  missingLast?: boolean;
   /** Let the header text run over two lines (a long header must not push the table past its panel; #303). */
   wrapHeader?: boolean;
   /** Let this column's cells wrap (long text such as a peer group's members; numbers never wrap). */
@@ -86,9 +81,11 @@ export function DataTable<Row>({
         id: c.id,
         header: c.header,
         accessorFn: (row: Row) => {
-          const value = c.sortValue?.(row) ?? null;
-          // sortUndefined: "last" only sees undefined, and it runs before a descending sort flips the order.
-          return c.missingLast && value === null ? undefined : value;
+          const value = c.sortValue?.(row);
+          // sortUndefined: "last" only sees undefined, and that check runs before a descending sort flips the order.
+          // A null has to come back as undefined, or the empty cell sorts among the numbers in either direction.
+          if (value === null || value === undefined) return undefined;
+          return value;
         },
         enableSorting: Boolean(c.sortValue),
         sortUndefined: "last",

@@ -98,52 +98,31 @@ describe("DataTable's sticky first column on a phone", () => {
 });
 
 describe("DataTable sort of a missing value", () => {
-  type ValueRow = { id: string; name: string; value: number | null };
-  const values: ValueRow[] = [
-    { id: "empty", name: "Empty", value: null },
-    { id: "low", name: "Low", value: 1 },
-    { id: "high", name: "High", value: 3 },
+  type ValueRow = { id: string; value: number | null };
+  // Stored order is 3, null, 0, -2. The cell shows the number, or nothing when the value is missing.
+  const rows: ValueRow[] = [
+    { id: "three", value: 3 },
+    { id: "empty", value: null },
+    { id: "zero", value: 0 },
+    { id: "minus", value: -2 },
   ];
-  const columns = (missingLast: boolean): Column<ValueRow>[] => [
-    { id: "value", header: "Value", sortValue: (row) => row.value, missingLast, cell: (row) => row.name },
+  const columns: Column<ValueRow>[] = [
+    { id: "value", header: "Value", sortValue: (row) => row.value, cell: (row) => (row.value === null ? "" : row.value) },
   ];
-  const order = (missingLast: boolean, desc: boolean) => {
+  const sorted = (desc: boolean) => {
     const markup = renderToStaticMarkup(
-      <DataTable columns={columns(missingLast)} rows={values} rowKey={(row) => row.id} caption="Values" initialSort={{ id: "value", desc }} empty="None" />,
+      <DataTable columns={columns} rows={rows} rowKey={(row) => row.id} caption="Values" initialSort={{ id: "value", desc }} empty="None" />,
     );
-    return ["Empty", "Low", "High"].map((name) => markup.indexOf(`>${name}<`));
+    const body = markup.slice(markup.indexOf("<tbody"), markup.indexOf("</tbody>"));
+    return [...body.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
   };
 
-  it("keeps a null with the numbers unless the column asks for it to sort last", () => {
-    const at = order(false, false);
-    expect(at[0]).toBeGreaterThan(-1);
-    expect(at[0]).toBeLessThan(at[1]);
+  it("sorts 3, null, 0, -2 as -2, 0, 3, empty when ascending", () => {
+    expect(sorted(false)).toEqual(["-2", "0", "3", ""]);
   });
 
-  it("sorts a null last in either direction when the column asks, and keeps zero as a value", () => {
-    const asc = order(true, false);
-    const desc = order(true, true);
-    expect(asc[1]).toBeLessThan(asc[2]);
-    expect(asc[2]).toBeLessThan(asc[0]);
-    expect(desc[2]).toBeLessThan(desc[1]);
-    expect(desc[1]).toBeLessThan(desc[0]);
-    const zero: ValueRow[] = [
-      { id: "empty", name: "Empty", value: null },
-      { id: "zero", name: "Zero", value: 0 },
-      { id: "high", name: "High", value: 3 },
-    ];
-    const markup = renderToStaticMarkup(
-      <DataTable
-        columns={[{ id: "value", header: "Value", sortValue: (row: ValueRow) => row.value, missingLast: true, cell: (row) => row.name }]}
-        rows={zero}
-        rowKey={(row) => row.id}
-        caption="Values"
-        initialSort={{ id: "value", desc: false }}
-        empty="None"
-      />,
-    );
-    expect(markup.indexOf(">Zero<")).toBeLessThan(markup.indexOf(">High<"));
-    expect(markup.indexOf(">High<")).toBeLessThan(markup.indexOf(">Empty<"));
+  it("sorts 3, null, 0, -2 as 3, 0, -2, empty when descending", () => {
+    expect(sorted(true)).toEqual(["3", "0", "-2", ""]);
   });
 });
 
