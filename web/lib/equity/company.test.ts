@@ -78,6 +78,14 @@ describe("dayChange", () => {
     expect(dayChange(company(), [action({ kind: "dividend", ex_date: "2026-10-30" })]).kind).toBe("value");
     expect(dayChange(company(), [action({ kind: "split", ex_date: "2026-10-29" })]).kind).toBe("value");
   });
+  it("is held when a demerger or rights issue went ex between the two sessions (Grok's audit 1, finding 3)", () => {
+    // closes of 1,000 then 700 with a demerger ex on the second day: the -30% is the demerged business leaving the price
+    const fell = company({ previous_close: 1000, last_close: 700 });
+    expect(dayChange(fell, [action({ kind: "demerger", ex_date: "2026-10-30" })]).kind).toBe("held");
+    expect(dayChange(fell, [action({ kind: "rights", ex_date: "2026-10-30" })]).kind).toBe("held");
+    expect(dayChange(fell, [action({ kind: "demerger", ex_date: "2026-10-30", status: "withdrawn" })]).kind).toBe("value");
+    expect(dayChange(fell, [action({ kind: "rights", ex_date: "2026-10-29" })]).kind).toBe("value");
+  });
   it("is absent without two closes", () => {
     expect(dayChange(company({ previous_close: null }), []).kind).toBe("none");
     expect(dayChange(company({ last_close_date: null }), []).kind).toBe("none");
