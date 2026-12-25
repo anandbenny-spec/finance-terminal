@@ -1094,7 +1094,7 @@ export type IpoRow = {
   last_traded: string | null;
 };
 
-/** api.ipo: one IPO's offer terms, dates and prospectus. Later pages read this; the list does not. */
+/** api.ipo: one IPO's offer terms, dates and prospectus. The issue page reads this; the list does not. */
 export type IpoDetailRow = IpoRow & {
   isin: string | null;
   exchanges: string[];

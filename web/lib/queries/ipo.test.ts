@@ -9,7 +9,7 @@ vi.mock("next/cache", () => ({ cacheLife: (p: unknown) => state.profiles.push(p)
 vi.mock("@/lib/supabase/public", () => ({ publicClient: () => (state.client ? fakeClient(state.store).db : null) }));
 vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-const { readIpos, readIpoPage } = await import("@/lib/queries/ipo");
+const { readIpos, readIpoPage, readIpoPrices, readIpoGate, readIpoExists, readIpoName, readIpoDetail } = await import("@/lib/queries/ipo");
 
 function row(i: number): Row {
   return {
@@ -103,5 +103,153 @@ describe("readIpoPage", () => {
     const out = await readIpoPage();
     expect(out).toMatchObject({ ok: false, policies: null });
     expect(state.profiles).not.toContain("failedRead");
+  });
+});
+
+function price(i: number): Row {
+  return {
+    slug: "orklaindia",
+    trade_date: `2020-01-${String((i % 28) + 1).padStart(2, "0")}`,
+    close: 100 + i,
+    is_weekly: i % 2 === 1,
+    rel: 100 + i / 10,
+    nifty_ipo_rel: i % 5 === 0 ? null : 100,
+    nifty_50_rel: 100,
+  };
+}
+
+const DETAIL: Row = {
+  ...row(1),
+  slug: "orklaindia",
+  company: "Orkla India",
+  isin: "INE000A00000",
+  exchanges: ["NSE", "BSE"],
+  registrar: "Link Intime",
+  lead_managers: "Acme Capital",
+  face_value: 1,
+  split_kind: "both",
+  fresh_shares: 1000,
+  fresh_rupees: null,
+  ofs_shares: null,
+  ofs_rupees: 500_000_000,
+  allotment_date: "2024-01-08",
+  refund_date: null,
+  demat_date: null,
+  prospectus_url: "https://example.test/prospectus",
+  prospectus_source: "NSE",
+  company_slug: "orkla",
+};
+
+describe("readIpoPrices", () => {
+  it("reads every close when the issue has more than one request (1,200)", async () => {
+    const { db, seen } = fakeClient({ ipo_prices: Array.from({ length: 1200 }, (_, i) => price(i)) });
+    const rows = await readIpoPrices(db, "orklaindia");
+    expect(rows).toHaveLength(1200);
+    const pages = seen.filter((s) => s.view === "ipo_prices");
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.every((s) => s.countExact)).toBe(true);
+    expect(pages.map((s) => s.params.get("order"))).toEqual(["trade_date.asc,is_weekly.asc", "trade_date.asc,is_weekly.asc"]);
+    expect(pages.map((s) => Number(s.params.get("offset")))).toEqual([0, 1000]);
+    expect(pages.every((s) => s.params.get("slug") === "eq.orklaindia")).toBe(true);
+  });
+});
+
+describe("the issue page's reads", () => {
+  beforeEach(() => {
+    state.profiles = [];
+    state.client = true;
+    state.store = {};
+  });
+
+  it("returns the policy, or null when it can't be read, and does not mark a missing client as a failed read", async () => {
+    state.store = { field_policy: SHOWN };
+    await expect(readIpoGate()).resolves.toEqual(SHOWN);
+    expect(state.profiles).toEqual(["minutesNoExpire"]);
+
+    state.profiles = [];
+    state.store = {};
+    await expect(readIpoGate()).resolves.toBeNull();
+    expect(state.profiles.at(-1)).toBe("failedRead");
+
+    state.profiles = [];
+    state.client = false;
+    await expect(readIpoGate()).resolves.toBeNull();
+    expect(state.profiles).toEqual(["minutesNoExpire"]);
+  });
+
+  it("says whether the slug exists, and null when the read fails", async () => {
+    state.store = { ipo: [DETAIL] };
+    await expect(readIpoExists("orklaindia")).resolves.toBe(true);
+    await expect(readIpoName("orklaindia")).resolves.toBe("Orkla India");
+    await expect(readIpoExists("other")).resolves.toBe(false);
+    await expect(readIpoName("other")).resolves.toBeNull();
+
+    state.profiles = [];
+    state.store = {};
+    await expect(readIpoExists("orklaindia")).resolves.toBeNull();
+    expect(state.profiles.at(-1)).toBe("failedRead");
+
+    state.profiles = [];
+    state.client = false;
+    await expect(readIpoExists("orklaindia")).resolves.toBeNull();
+    await expect(readIpoName("orklaindia")).resolves.toBeNull();
+    expect(state.profiles).not.toContain("failedRead");
+  });
+
+  it("returns the issue, its book, its returns and every price", async () => {
+    state.store = {
+      ipo: [DETAIL],
+      ipo_subscription: [
+        {
+          slug: "orklaindia",
+          book_date: "2024-01-03",
+          as_on: null,
+          is_final: true,
+          sort: 1,
+          category: "rii",
+          label: "Retail Individual Investors(RIIs)",
+          offered: 100,
+          bid: 200,
+          times: 2,
+          times_derived: false,
+        },
+      ],
+      ipo_returns: [
+        {
+          slug: "orklaindia",
+          base: "listing_close",
+          on_date: "2024-02-10",
+          horizon: "m1",
+          state: "ok",
+          value: 0.1,
+          nifty_ipo: 0.02,
+          nifty_50: 0.01,
+          excess_nifty_ipo: 0.08,
+          excess_nifty_50: 0.09,
+        },
+      ],
+      ipo_prices: Array.from({ length: 1200 }, (_, i) => price(i)),
+    };
+    const out = await readIpoDetail("orklaindia");
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.detail.company).toBe("Orkla India");
+    expect(out.subscription.map((r) => r.label)).toEqual(["Retail Individual Investors(RIIs)"]);
+    expect(out.returns).toHaveLength(1);
+    expect(out.prices).toHaveLength(1200);
+    expect(state.profiles).toEqual(["minutesNoExpire"]);
+  });
+
+  it("keeps a failed detail read as a failure, and a missing row as a miss without the failure profile", async () => {
+    state.store = { ipo: [DETAIL] };
+    const failed = await readIpoDetail("orklaindia");
+    expect(failed.ok).toBe(false);
+    expect(state.profiles.at(-1)).toBe("failedRead");
+
+    state.profiles = [];
+    state.store = { ipo: [], ipo_subscription: [], ipo_returns: [], ipo_prices: [] };
+    const missing = await readIpoDetail("orklaindia");
+    expect(missing.ok).toBe(false);
+    expect(state.profiles).toEqual(["minutesNoExpire"]);
   });
 });
