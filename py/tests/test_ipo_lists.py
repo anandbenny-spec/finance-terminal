@@ -10,6 +10,7 @@ from ft.ipo.lists import (
     BseCountList,
     BseListings,
     CurrentList,
+    Fact,
     PastList,
     Skipped,
     count_gap,
@@ -292,8 +293,9 @@ def test_the_bond_gap_is_more_than_60_days_and_the_price_has_to_be_below_the_low
     def row(price, listed):
         return past_row(issuePrice=price, priceRange="Rs 1000", ipoStartDate="01-JAN-2024", ipoEndDate="01-JAN-2024",
                         listingDate=listed)
-    # 1 January plus 60 days is 1 March 2024. That day is not more than 60 days.
-    assert one(parse_past([[row("10", "01-MAR-2024")]], SINCE, TODAY)).kind == "ipo"
+    # 1 January plus 60 days is 1 March 2024. That day is not more than 60 days, so it is not a bond.
+    # The price is below the band and the bond rule does not apply, so the kind is other.
+    assert one(parse_past([[row("10", "01-MAR-2024")]], SINCE, TODAY)).kind == "other"
     assert one(parse_past([[row("10", "02-MAR-2024")]], SINCE, TODAY)).kind == "bond"
     assert one(parse_past([[row("1000", "02-MAR-2024")]], SINCE, TODAY)).kind == "ipo"
     assert one(parse_past([[row("999", "02-MAR-2024")]], SINCE, TODAY)).kind == "bond"
@@ -746,6 +748,346 @@ def test_results_are_frozen():
     board = mainboard(parse_past([[past_row()]], SINCE, TODAY), empty_bse())[0]
     with pytest.raises(dataclasses.FrozenInstanceError):
         board.recovered = False
+
+
+def test_a_price_below_the_band_is_other_when_the_bond_gap_does_not_apply():
+    """450 against a band of 1000, listed 33 days after the close, is other. The bond gap is more than 60."""
+    row = past_row(issuePrice="450", priceRange="Rs 1000", ipoStartDate="05-JAN-2026", ipoEndDate="08-JAN-2026",
+                   listingDate="10-FEB-2026")
+    issue = one(parse_past([[row]], SINCE, TODAY))
+    assert (issue.listed - issue.closed).days == 33
+    assert issue.kind == "other"
+    assert issue.price == D("450") and issue.price_low == D("1000") and issue.price_high == D("1000")
+    bse = parse_bse_listings({"Table": [bse_row("Example Foods Limited", 450.0, "2026-02-10T00:00:00", 460.0)]})
+    assert mainboard(parse_past([[row]], SINCE, TODAY), bse) == ()
+    be = past_row(securityType="be", issuePrice="450", priceRange="Rs 1000", ipoStartDate="05-JAN-2026",
+                  ipoEndDate="08-JAN-2026", listingDate="10-FEB-2026")
+    assert one(parse_past([[be]], SINCE, TODAY)).kind == "other"
+    assert one(parse_past([[be]], SINCE, TODAY)).security_type == "BE"
+    # The same price on the closing day is still other: the price rule does not wait for a later listing.
+    on_close = past_row(issuePrice="450", priceRange="Rs 1000", ipoStartDate="05-JAN-2026",
+                        ipoEndDate="08-JAN-2026", listingDate="08-JAN-2026")
+    assert one(parse_past([[on_close]], SINCE, TODAY)).kind == "other"
+    # A price equal to the low end is an ipo, including one listed on the closing day.
+    at_low = past_row(issuePrice="1000", priceRange="Rs 1000", ipoStartDate="05-JAN-2026",
+                      ipoEndDate="08-JAN-2026", listingDate="10-FEB-2026")
+    assert one(parse_past([[at_low]], SINCE, TODAY)).kind == "ipo"
+    at_low_today = past_row(issuePrice="615", priceRange="Rs.615 to Rs.650", ipoStartDate="24-MAR-2022",
+                            ipoEndDate="28-MAR-2022", listingDate="28-MAR-2022")
+    assert one(parse_past([[at_low_today]], SINCE, TODAY)).kind == "ipo"
+    # More than 60 days below the band is still a bond, not other.
+    bond = past_row(issuePrice="10", priceRange="Rs 1000", ipoStartDate="18-DEC-2024", ipoEndDate="23-DEC-2024",
+                    listingDate="22-SEP-2025")
+    assert one(parse_past([[bond]], SINCE, TODAY)).kind == "bond"
+    assert (date(2025, 9, 22) - date(2024, 12, 23)).days == 273
+    # No listing date yet, and today is still inside the 30 days, so a price below the band is other.
+    waiting = past_row(issuePrice="34", priceRange="Rs.615 to Rs.650", ipoStartDate="01-JAN-2024",
+                       ipoEndDate="01-JAN-2024", listingDate=None)
+    assert one(parse_past([[waiting]], date(2024, 1, 1), date(2024, 1, 31))).kind == "other"
+    # The day after that 30 is withdrawn, which wins over other.
+    assert one(parse_past([[waiting]], date(2024, 1, 1), date(2024, 2, 1))).kind == "withdrawn"
+
+
+def test_a_listing_before_the_close_is_other_and_the_close_day_stays_an_ipo():
+    """Price 34, band 615 to 650, closed 28 March 2022, listed 2 January 2003, is other."""
+    both = past_row(securityType="BE", issuePrice="34", priceRange="Rs.615 to Rs.650", ipoStartDate="24-MAR-2022",
+                    ipoEndDate="28-MAR-2022", listingDate="02-JAN-2003")
+    issue = one(parse_past([[both]], SINCE, TODAY))
+    assert issue.kind == "other"
+    assert issue.security_type == "BE"
+    assert issue.price == D("34") and issue.price_low == D("615") and issue.price_high == D("650")
+    assert issue.closed == date(2022, 3, 28) and issue.listed == date(2003, 1, 2)
+    assert issue.listed < issue.closed
+    # The date rule on its own: the price is the high end of the band, and the listing is still before the close.
+    early = past_row(issuePrice="650", priceRange="Rs.615 to Rs.650", ipoStartDate="24-MAR-2022",
+                     ipoEndDate="28-MAR-2022", listingDate="02-JAN-2003")
+    assert one(parse_past([[early]], SINCE, TODAY)).kind == "other"
+    bse = parse_bse_listings({"Table": [bse_row("Example Foods Limited", 650.0, "2022-04-07T00:00:00", 660.0)]})
+    assert mainboard(parse_past([[early]], SINCE, TODAY), bse) == ()
+    assert mainboard(parse_past([[both]], SINCE, TODAY), bse) == ()
+    # A listing on the closing day, with a price inside the band, stays an ipo.
+    same_day = past_row(issuePrice="650", priceRange="Rs.615 to Rs.650", ipoStartDate="24-MAR-2022",
+                        ipoEndDate="28-MAR-2022", listingDate="28-MAR-2022")
+    assert one(parse_past([[same_day]], SINCE, TODAY)).kind == "ipo"
+    assert mainboard(parse_past([[same_day]], SINCE, TODAY), empty_bse())[0].recovered is False
+    # IV is not an EQ or BE row, so a listing before the close does not make it other.
+    trust = past_row(companyName="Example Trust Limited", symbol="EXTRUST", securityType="IV", issuePrice="650",
+                     priceRange="Rs.615 to Rs.650", ipoStartDate="24-MAR-2022", ipoEndDate="28-MAR-2022",
+                     listingDate="02-JAN-2003")
+    assert one(parse_past([[trust]], SINCE, TODAY)).kind == "ipo"
+    # A withdrawn or FPO ending wins over other. So does the bond gap.
+    numbers = {"issuePrice": "34", "priceRange": "Rs.615 to Rs.650", "ipoStartDate": "24-MAR-2022",
+               "ipoEndDate": "28-MAR-2022", "listingDate": "02-JAN-2003"}
+    withdrawn = one(parse_past([[past_row(companyName="Example Foods Limited -Issue Withdrawn", **numbers)]],
+                               SINCE, TODAY))
+    fpo = one(parse_past([[past_row(companyName="Example Foods Limited - FPO", **numbers)]], SINCE, TODAY))
+    assert withdrawn.kind == "withdrawn" and fpo.kind == "fpo"
+
+
+def _cedar(**over):
+    fields = {
+        "companyName": "Cedar Mill Limited", "symbol": "CEDAR", "ipoStartDate": "12-MAR-2020",
+        "ipoEndDate": "16-MAR-2020", "issuePrice": "######", "priceRange": "Rs.70 to Rs.80", "listingDate": None,
+    }
+    fields.update(over)
+    return past_row(**fields)
+
+
+_CEDAR_KEY = ("CEDAR", date(2020, 3, 12))
+
+
+def test_a_fact_listed_on_1_january_2021_leaves_the_march_2020_issue_withdrawn():
+    """Closed 16 March 2020. A fact listed 1 January 2021 is too late, so the issue stays withdrawn.
+
+    The key is unused. The same symbol opened again in December 2020, with its own listing date, and is not touched.
+    """
+    march = _cedar(issuePrice="80")
+    december = past_row(
+        companyName="Cedar Mill Limited", symbol="CEDAR", ipoStartDate="10-DEC-2020", ipoEndDate="14-DEC-2020",
+        issuePrice="90", priceRange="Rs.85 to Rs.90", listingDate="22-DEC-2020",
+    )
+    facts = {_CEDAR_KEY: Fact(date(2021, 1, 1), D("34"))}
+    parsed = parse_past([[december, march]], SINCE, TODAY, facts)
+    assert parsed.skipped == ()
+    assert [(issue.opened, issue.kind, issue.listed, issue.price) for issue in parsed.issues] == [
+        (date(2020, 3, 12), "withdrawn", None, D("80")),
+        (date(2020, 12, 10), "ipo", date(2020, 12, 22), D("90")),
+    ]
+    assert parsed.unused == (_CEDAR_KEY,)
+    assert (date(2021, 1, 1) - date(2020, 3, 16)).days == 291
+    # The out-of-window fact is ignored completely, so a missing price stays missing.
+    blank = parse_past([[_cedar()]], SINCE, TODAY, facts)
+    assert one(blank).kind == "withdrawn" and one(blank).listed is None and one(blank).price is None
+    assert blank.unused == (_CEDAR_KEY,)
+    for listed in (date(2020, 3, 15), date(2020, 4, 16)):
+        got = parse_past([[_cedar()]], SINCE, TODAY, {_CEDAR_KEY: Fact(listed, D("34"))})
+        assert one(got).price is None and one(got).listed is None and one(got).kind == "withdrawn"
+        assert got.unused == (_CEDAR_KEY,)
+    assert (date(2020, 4, 16) - date(2020, 3, 16)).days == 31
+    assert (date(2020, 3, 15) - date(2020, 3, 16)).days == -1
+
+
+def test_a_fact_on_the_close_day_or_the_30th_day_makes_the_issue_an_ipo():
+    row = _cedar(securityType="be")
+    spare = ("OTHER", date(2020, 1, 2))
+    on_close = {_CEDAR_KEY: Fact(date(2020, 3, 16), D("75")), spare: Fact(date(2020, 3, 16), D("1"))}
+    parsed = parse_past([[row]], SINCE, TODAY, on_close)
+    issue = one(parsed)
+    assert issue.security_type == "BE" and issue.kind == "ipo"
+    assert issue.listed == date(2020, 3, 16) and issue.price == D("75") and type(issue.price) is Decimal
+    assert parsed.unused == (spare,)
+    no_float(issue)
+    # 15 April is 30 days after the close and 34 days after the open. The close is the clock, and the 30th day counts.
+    assert (date(2020, 4, 15) - date(2020, 3, 16)).days == 30
+    assert (date(2020, 4, 15) - date(2020, 3, 12)).days == 34
+    filled = one(parse_past([[row]], SINCE, TODAY, {_CEDAR_KEY: Fact(date(2020, 4, 15), D("75"))}))
+    assert filled.kind == "ipo" and filled.listed == date(2020, 4, 15) and filled.price == D("75")
+    # A price the lists already have is kept. The fact is still used, because it supplied the listing date.
+    kept = parse_past([[_cedar(issuePrice="80")]], SINCE, TODAY, {_CEDAR_KEY: Fact(date(2020, 3, 20), D("34"))})
+    assert one(kept).price == D("80") and one(kept).listed == date(2020, 3, 20) and one(kept).kind == "ipo"
+    assert kept.unused == ()
+    # No closing date: the 0-to-30-day check cannot succeed, so the price is not taken either.
+    missed = parse_past([[_cedar(ipoEndDate=None)]], SINCE, TODAY, {_CEDAR_KEY: Fact(date(2020, 3, 20), D("75"))})
+    assert one(missed).price is None and one(missed).listed is None and missed.unused == (_CEDAR_KEY,)
+    # A fact price of None still fills the listing. The kind is decided after that fill.
+    dated = parse_past([[_cedar()]], SINCE, TODAY, {_CEDAR_KEY: Fact(date(2020, 3, 16), None)})
+    assert one(dated).kind == "ipo" and one(dated).listed == date(2020, 3, 16) and one(dated).price is None
+    assert dated.unused == ()
+    # Price 10 against a band of 1000, filled from the fact 10 days after the close, is other, not withdrawn.
+    below = parse_past([[_cedar(priceRange="Rs 1000")]], SINCE, TODAY, {_CEDAR_KEY: Fact(date(2020, 3, 26), D("10"))})
+    assert (date(2020, 3, 26) - date(2020, 3, 16)).days == 10
+    assert one(below).kind == "other" and one(below).price == D("10") and one(below).listed == date(2020, 3, 26)
+    assert below.unused == ()
+
+
+def test_a_fact_does_not_override_a_listing_date_the_lists_already_have():
+    # 20 March is inside the window and earlier than the lists' 10 April. The lists' own date wins.
+    facts = {_CEDAR_KEY: Fact(date(2020, 3, 20), D("34"))}
+    parsed = parse_past([[_cedar(issuePrice="80", listingDate="10-APR-2020")]], SINCE, TODAY, facts)
+    issue = one(parsed)
+    assert issue.listed == date(2020, 4, 10) and issue.price == D("80") and issue.kind == "ipo"
+    assert parsed.unused == (_CEDAR_KEY,)
+    # One copy has the listing date and the other has the price. The fact fills neither, in either order.
+    listed = _cedar(issuePrice="######", priceRange="-", listingDate="10-APR-2020")
+    priced = _cedar(issuePrice="80", ipoEndDate=None, listingDate=None)
+    forward = parse_past([[priced], [listed]], SINCE, TODAY, facts)
+    backward = parse_past([[listed], [priced]], SINCE, TODAY, facts)
+    assert forward == backward
+    assert one(forward).listed == date(2020, 4, 10) and one(forward).price == D("80")
+    assert forward.unused == (_CEDAR_KEY,)
+    # A missing price stays missing: the fact is not consulted once any copy has a listing date.
+    blank = parse_past([[_cedar(priceRange="-", listingDate="10-APR-2020")]], SINCE, TODAY, facts)
+    assert one(blank).listed == date(2020, 4, 10) and one(blank).price is None and blank.unused == (_CEDAR_KEY,)
+    trust = past_row(
+        companyName="Example Trust Limited", symbol="EXTRUST", securityType="IV", ipoStartDate="12-MAR-2020",
+        ipoEndDate="16-MAR-2020", issuePrice="######", priceRange="Rs.70 to Rs.80", listingDate=None,
+    )
+    trust_key = ("EXTRUST", date(2020, 3, 12))
+    got = parse_past([[trust]], SINCE, TODAY, {trust_key: Fact(date(2020, 3, 20), D("75"))})
+    assert one(got).kind == "withdrawn" and one(got).listed is None and one(got).price is None
+    assert got.unused == (trust_key,)
+
+
+def test_a_withdrawn_or_fpo_ending_still_wins_after_a_fact_fills_the_listing():
+    facts = {_CEDAR_KEY: Fact(date(2020, 3, 20), D("75"))}
+    withdrawn = parse_past([[_cedar(companyName="Cedar Mill Limited -Issue Withdrawn")]], SINCE, TODAY, facts)
+    fpo = parse_past([[_cedar(companyName="Cedar Mill Limited - FPO")]], SINCE, TODAY, facts)
+    assert one(withdrawn).kind == "withdrawn" and one(fpo).kind == "fpo"
+    assert one(withdrawn).listed == date(2020, 3, 20) and one(withdrawn).price == D("75")
+    assert one(fpo).name == "Cedar Mill Limited" and one(fpo).listed == date(2020, 3, 20)
+    assert withdrawn.unused == () and fpo.unused == ()
+    plain = parse_past([[_cedar(companyName="Cedar Mill Limited")]], SINCE, TODAY, facts)
+    assert one(plain).kind == "ipo"
+    alone = one(parse_past([[_cedar(companyName="Cedar Mill Limited")]], SINCE, TODAY))
+    assert alone.kind == "withdrawn" and alone.listed is None
+
+
+def test_a_fact_fills_every_unlisted_eq_or_be_issue_with_that_symbol_and_open_date():
+    key = ("EXFOODS", date(2019, 10, 14))
+    facts = {key: Fact(date(2019, 10, 16), D("50"))}
+    eq = past_row(securityType="EQ", issuePrice="114", listingDate="24-OCT-2019")
+    be = past_row(securityType="BE", issuePrice="######", priceRange="-", listingDate=None)
+    parsed = parse_past([[be, eq]], SINCE, TODAY, facts)
+    assert parsed.unused == ()
+    by_type = {issue.security_type: issue for issue in parsed.issues}
+    assert by_type["EQ"].listed == date(2019, 10, 24) and by_type["EQ"].price == D("114")
+    assert by_type["BE"].listed == date(2019, 10, 16) and by_type["BE"].price == D("50") and by_type["BE"].kind == "ipo"
+    both_blank = [
+        past_row(securityType="EQ", issuePrice="######", priceRange="-", listingDate=None),
+        past_row(securityType="BE", issuePrice="######", priceRange="-", listingDate=None),
+    ]
+    filled = parse_past([both_blank], SINCE, TODAY, facts)
+    assert filled.unused == ()
+    assert [(issue.security_type, issue.kind, issue.listed, issue.price) for issue in filled.issues] == [
+        ("BE", "ipo", date(2019, 10, 16), D("50")),
+        ("EQ", "ipo", date(2019, 10, 16), D("50")),
+    ]
+
+
+def test_facts_have_to_be_a_dict_of_symbol_open_date_and_fact():
+    assert parse_past([[past_row()]], SINCE, TODAY).unused == ()
+    assert parse_past([], SINCE, TODAY, {}).unused == ()
+    opened = date(2019, 10, 14)
+    good = Fact(date(2019, 10, 24), None)
+    with pytest.raises(ValueError, match="^facts is not a dict$"):
+        parse_past([], SINCE, TODAY, [good])
+    with pytest.raises(ValueError, match="^fact key is not a symbol and an open date$"):
+        parse_past([], SINCE, TODAY, {"EXFOODS": good})
+    with pytest.raises(ValueError, match="^fact key is not a symbol and an open date$"):
+        parse_past([], SINCE, TODAY, {("EXFOODS", datetime(2019, 10, 14)): good})
+    with pytest.raises(ValueError, match="^fact is not a Fact$"):
+        parse_past([], SINCE, TODAY, {("EXFOODS", opened): (date(2019, 10, 24), D("114"))})
+    with pytest.raises(ValueError, match="^fact listed is not a date$"):
+        parse_past([], SINCE, TODAY, {("EXFOODS", opened): Fact(datetime(2019, 10, 24), D("114"))})
+    with pytest.raises(ValueError, match="^fact price is not a decimal$"):
+        parse_past([], SINCE, TODAY, {("EXFOODS", opened): Fact(date(2019, 10, 24), 114.0)})
+    with pytest.raises(ValueError, match="^fact price is not a decimal$"):
+        parse_past([], SINCE, TODAY, {("EXFOODS", opened): Fact(date(2019, 10, 24), 114)})
+    with pytest.raises(ValueError, match="^fact price is not a decimal$"):
+        parse_past([], SINCE, TODAY, {("EXFOODS", opened): Fact(date(2019, 10, 24), True)})
+    with pytest.raises(ValueError, match="^fact price is not a decimal$"):
+        parse_past([], SINCE, TODAY, {("EXFOODS", opened): Fact(date(2019, 10, 24), D("NaN"))})
+    unused = parse_past([], SINCE, TODAY, {
+        ("ZZZ", date(2020, 5, 1)): Fact(date(2020, 5, 2), D("1")),
+        ("AAA", date(2020, 5, 1)): Fact(date(2020, 5, 2), None),
+        ("AAA", date(2019, 1, 1)): Fact(date(2019, 1, 2), D("2")),
+    })
+    assert unused.issues == () and unused.skipped == ()
+    assert unused.unused == (
+        ("AAA", date(2019, 1, 1)),
+        ("AAA", date(2020, 5, 1)),
+        ("ZZZ", date(2020, 5, 1)),
+    )
+    # A readable row outside the period is dropped, and its fact is unused rather than applied in silence.
+    early = past_row(symbol="EARLY", ipoStartDate="31-DEC-2018", ipoEndDate="02-JAN-2019", listingDate=None)
+    early_key = ("EARLY", date(2018, 12, 31))
+    dropped = parse_past([[early]], SINCE, TODAY, {early_key: Fact(date(2019, 1, 10), D("10"))})
+    assert dropped.issues == () and dropped.skipped == () and dropped.unused == (early_key,)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        good.listed = date(2019, 10, 25)
+
+
+def test_an_equity_row_joins_the_eq_or_be_issue_and_the_two_fill_each_others_gaps():
+    eq = past_row(securityType="EQ", issuePrice="######", priceRange="-", ipoEndDate=None, listingDate="24-OCT-2019")
+    equity = past_row(securityType="EQUITY", issuePrice="114", priceRange="Rs.108 to Rs.114\r",
+                      ipoEndDate="16-OCT-2019", listingDate=None)
+    forward = parse_past([[eq, equity]], SINCE, TODAY)
+    backward = parse_past([[equity, eq]], SINCE, TODAY)
+    assert forward == backward and forward.skipped == ()
+    issue = one(forward)
+    assert issue.security_type == "EQ" and issue.kind == "ipo"
+    assert issue.price == D("114") and issue.price_low == D("108") and issue.price_high == D("114")
+    assert issue.closed == date(2019, 10, 16) and issue.listed == date(2019, 10, 24)
+    # The EQUITY row is first, the partner is BE, and the stored type is BE.
+    be = past_row(securityType="BE", issuePrice="######", priceRange="-", ipoEndDate=None, listingDate=None)
+    alias = past_row(securityType="equity", issuePrice="114", priceRange="Rs.108 to Rs.114",
+                     ipoEndDate="16-OCT-2019", listingDate="24-OCT-2019")
+    joined = one(parse_past([[alias, be]], SINCE, TODAY))
+    assert joined.security_type == "BE" and joined.kind == "ipo"
+    assert joined.price == D("114") and joined.closed == date(2019, 10, 16) and joined.listed == date(2019, 10, 24)
+    # When both an EQ and a BE issue exist, the EQUITY row joins the EQ issue.
+    eq_gap = past_row(securityType="EQ", issuePrice="######", priceRange="-", listingDate=None)
+    be_full = past_row(securityType="BE", issuePrice="50", priceRange="Rs.40 to Rs.50", listingDate="24-OCT-2019")
+    both = parse_past([[
+        past_row(securityType="Equity", issuePrice="114", listingDate="24-OCT-2019"), be_full, eq_gap,
+    ]], SINCE, TODAY)
+    by_type = {item.security_type: item for item in both.issues}
+    assert set(by_type) == {"EQ", "BE"}
+    assert by_type["EQ"].price == D("114") and by_type["EQ"].listed == date(2019, 10, 24)
+    assert by_type["EQ"].kind == "ipo"
+    assert by_type["EQ"].price_low == D("108") and by_type["BE"].price == D("50") and by_type["BE"].price_low == D("40")
+    # A withdrawn ending on the EQUITY copy still wins, and the stored type is the partner's.
+    named = parse_past([[
+        past_row(securityType="EQ"),
+        past_row(securityType="EQUITY", companyName="Example Foods Limited -Issue Withdrawn"),
+    ]], SINCE, TODAY)
+    assert one(named).kind == "withdrawn" and one(named).security_type == "EQ"
+    assert one(named).name == "Example Foods Limited"
+    # The EQ copy's listing date wins over a fact. The EQUITY copy does not open a second issue for that fact.
+    listed = past_row(securityType="EQ", listingDate="24-OCT-2019", issuePrice="114")
+    unlisted = past_row(securityType="EQUITY", listingDate=None, issuePrice="######", priceRange="-")
+    key = ("EXFOODS", date(2019, 10, 14))
+    kept = parse_past([[unlisted, listed]], SINCE, TODAY, {key: Fact(date(2019, 10, 20), D("50"))})
+    assert one(kept).security_type == "EQ" and one(kept).listed == date(2019, 10, 24) and one(kept).price == D("114")
+    assert kept.unused == (key,)
+
+
+def test_an_equity_row_with_no_partner_is_stored_as_eq_and_is_not_recovered():
+    issue = one(parse_past([[past_row(securityType="Equity")]], SINCE, TODAY))
+    assert issue.security_type == "EQ" and issue.kind == "ipo" and issue.symbol == "EXFOODS"
+    spaced = one(parse_past([[past_row(securityType=" equity ")]], SINCE, TODAY))
+    assert spaced.security_type == "EQ"
+    bare = past_row(securityType="EQUITY", issuePrice="######", priceRange="-", listingDate=None)
+    full = past_row(securityType="equity", issuePrice="114", priceRange="Rs.108 to Rs.114", listingDate="24-OCT-2019")
+    joined = one(parse_past([[bare, full]], SINCE, TODAY))
+    assert joined.security_type == "EQ" and joined.price == D("114") and joined.listed == date(2019, 10, 24)
+    # A later opening of the same symbol stays a second issue, stored as EQ.
+    later = past_row(securityType="EQUITY", ipoStartDate="08-JAN-2020", ipoEndDate="10-JAN-2020",
+                     listingDate="20-JAN-2020", issuePrice="80", priceRange="Rs.70 to Rs.80")
+    separate = parse_past([[past_row(), later]], SINCE, TODAY)
+    assert [(item.opened, item.security_type, item.price) for item in separate.issues] == [
+        (date(2019, 10, 14), "EQ", D("114")),
+        (date(2020, 1, 8), "EQ", D("80")),
+    ]
+    # No listing date of its own: once it is stored as EQ, a fact in the window can fill it.
+    unlisted = past_row(securityType="EQUITY", issuePrice="######", priceRange="Rs.108 to Rs.114", listingDate=None)
+    key = ("EXFOODS", date(2019, 10, 14))
+    filled = parse_past([[unlisted]], SINCE, TODAY, {key: Fact(date(2019, 10, 24), D("114"))})
+    assert one(filled).security_type == "EQ" and one(filled).kind == "ipo"
+    assert one(filled).listed == date(2019, 10, 24) and one(filled).price == D("114")
+    assert filled.unused == ()
+    # The row can look like a bond misfile. It is still an EQ issue, so a BSE listing does not recover it.
+    misfiled = past_row(
+        companyName="Bright Loom Limited", symbol="BRLOOM", securityType="EQUITY", ipoStartDate="20-MAY-2020",
+        ipoEndDate="01-JUN-2020", issuePrice="1000", priceRange="Rs.140 to Rs.150", listingDate="15-JAN-2021",
+    )
+    parsed = parse_past([[misfiled]], SINCE, TODAY)
+    assert one(parsed).security_type == "EQ" and one(parsed).kind == "ipo" and one(parsed).price == D("1000")
+    bse = parse_bse_listings({"Table": [bse_row("Bright Loom Ltd", 148.00, "2020-06-05T00:00:00", 155.0)]})
+    board = mainboard(parsed, bse)
+    assert len(board) == 1
+    assert board[0].recovered is False and board[0].symbol == "BRLOOM" and board[0].security_type == "EQ"
+    assert board[0].price == D("1000") and board[0].listed == date(2021, 1, 15)
 
 
 def test_mainboard_order_follows_the_open_date_and_not_the_input_order():

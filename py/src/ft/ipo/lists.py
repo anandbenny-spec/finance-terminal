@@ -14,7 +14,11 @@ pvt, co, company, corporation and corp. Before that it drops a trailing ending, 
 name has that ending removed and its spaces collapsed. It still carries Limited and the other words. Security type
 and series are stored in upper case. Status is stored as Active, Closed or Forthcoming.
 
-parse_past unions several JSON lists. One issue per symbol, open date and security type. A missing close, price,
+parse_past unions several JSON lists. One issue per symbol, open date and security type. The type EQUITY, in
+either case, is an older spelling of EQ or BE: that row joins the EQ or BE issue with the same symbol and opening
+date, in either order, and the two fill each other's gaps. The stored type is the partner's. When both an EQ and a
+BE issue exist, the EQUITY row joins the EQ one. With no such partner it is stored as EQ. An EQUITY row is never
+recovered. A missing close, price,
 price band or listing date is filled from another copy, and the kind is decided on the filled issue. Copies that
 disagree keep the lower value. A price band is one pair: the lower pair wins, and a low is never taken from a
 different copy than its high. A withdrawn ending on any copy wins over an FPO ending. A row is kept when it opened
@@ -22,13 +26,26 @@ on or after since and on or before today. today is also the clock for the unlist
 that window is left out and is not a skipped row. An unreadable row is skipped even when its open date is outside
 the window, or when the open date itself cannot be read.
 
-kind is fpo, withdrawn, bond or ipo. "FPO - Issue Withdrawn" and "-Issue Withdrawn" are withdrawn. "- FPO" is fpo.
-Those win over the day-count rules. "Special Withdrawal Option" and "Withdrawal Window" are ordinary IPOs: investors
-could withdraw bids. A row that still has no listing date more than 30 days after it closed is withdrawn. The 30th
-day is not enough. An EQ or BE row whose issue price is below the low end of its price band, and whose listing date
-is more than 60 days after it closed, is bond. The 60th day is not enough. A band with one number, such as
-"Rs 1000", has that number as both ends. IV and RR are trusts. Their band can look like a share's, and the bond
-rule does not apply to them. Anything else is ipo.
+facts, the fourth argument, defaults to None. It is a dict of (symbol, opened) to Fact(listed, price), filled by
+the caller from other sources. Fact is frozen: listed is a date and price is Decimal or None. A fact is used only
+for an EQ or BE issue that no copy of the lists gives a listing date. The lists' own values always win. listed is
+used only when it is 0 to 30 days after the closing date, both ends included. Any other listing date drops the
+fact completely, and its price is not used either. price fills the issue price only when no copy has one. The kind
+is decided after that, so an issue whose only gap was the listing date is an ipo, not withdrawn. A name ending
+that says withdrawn or FPO still wins. Facts that were not used are returned on PastList.unused, a tuple of their
+keys in sorted order. A facts value that is not a dict of this form raises ValueError. None means no facts.
+
+kind is fpo, withdrawn, bond, other or ipo, decided in that order. "FPO - Issue Withdrawn" and "-Issue Withdrawn"
+are withdrawn. "- FPO" is fpo. Those win over the day-count rules. "Special Withdrawal Option" and "Withdrawal
+Window" are ordinary IPOs: investors could withdraw bids. A row that still has no listing date more than 30 days
+after it closed is withdrawn. The 30th day is not enough. An EQ or BE row whose issue price is below the low end
+of its price band, and whose listing date is more than 60 days after it closed, is bond. The 60th day is not
+enough. An EQ or BE row that is not already withdrawn, fpo or bond is other when its issue price is below the low
+end of its band, or when its listing date is before its closing date. A listing on the closing day is not before
+the close. With a price at or above the low end, that row stays ipo. mainboard leaves other out, and a row of
+kind other is never recovered. A band with one number, such as "Rs 1000", has that number as both ends. IV and RR
+are trusts. Their band can look like a share's, and the bond and other rules do not apply to them. Anything else
+is ipo.
 
 parse_current unions the current and upcoming lists. One issue per symbol and start date. Closed issues also sit in
 the upcoming list. Where the status disagrees, Closed wins over Active and Active wins over Forthcoming.
@@ -38,9 +55,10 @@ parse_bse_listings reads {"Table": [...]}. A year with none is {"Table": []}. pa
 count row. A reply that is not a list, or a count or listing reply with no Table, raises ValueError. One unreadable
 row is returned in skipped with its reason. The other rows are still read.
 
-mainboard keeps the kind ipo rows of type EQ or BE, and adds recovered rows. NSE files some IPOs under a bond the
-company issued later: the row carries the bond's symbol, type and listing date, and the IPO's own dates and price
-band. A row is recovered when its type is not EQ, BE, SME, IV or RR, it has a close date, and a BSE listing has the
+mainboard keeps the kind ipo rows of type EQ or BE, and adds recovered rows. A row of kind other is left out and
+is never recovered. NSE files some IPOs under a bond the company issued later: the row carries the bond's symbol,
+type and listing date, and the IPO's own dates and price band. A row is recovered when its type is not EQ, BE,
+EQUITY, SME, IV or RR, it has a close date, its kind is not other, and a BSE listing has the
 same name_key and a ListedOn 0 to 30 days after the close, both ends included. The recovered issue has symbol None,
 the BSE price, the BSE listing date, kind ipo and recovered True. The name, the open, the close, the band and the
 security type stay with the NSE row. The same company and opening date is recovered once, from the first row by
@@ -67,9 +85,11 @@ _LISTING_WAIT = timedelta(days=30)
 _BOND_GAP = timedelta(days=60)
 # ListedOn on the close day through the 30th day after it. The 31st day is a different listing.
 _RECOVERY_DAYS = 30
+# A fact's listing date counts on the close day through the 30th day. The 31st day drops the fact, price included.
+_FACT_DAYS = 30
 
 _EQUITY = frozenset({"EQ", "BE"})
-_NO_RECOVERY = frozenset({"EQ", "BE", "SME", "IV", "RR"})
+_NO_RECOVERY = frozenset({"EQ", "BE", "EQUITY", "SME", "IV", "RR"})
 _STOP = frozenset({
     "limited", "ltd", "the", "and", "india", "private", "pvt", "co", "company", "corporation", "corp",
 })
@@ -116,8 +136,15 @@ class Skipped:
 
 
 @dataclass(frozen=True)
+class Fact:
+    """A listing date and an issue price from another source, for one symbol and the day it opened."""
+    listed: date
+    price: Decimal | None
+
+
+@dataclass(frozen=True)
 class PastIssue:
-    """One past issue. kind is fpo, withdrawn, bond or ipo. price is the issue price, not the band."""
+    """One past issue. kind is fpo, withdrawn, bond, other or ipo. price is the issue price, not the band."""
     name: str
     symbol: str
     security_type: str
@@ -132,8 +159,10 @@ class PastIssue:
 
 @dataclass(frozen=True)
 class PastList:
+    """The issues that were read, the rows that could not be read, and the fact keys that were not used."""
     issues: tuple[PastIssue, ...]
     skipped: tuple[Skipped, ...]
+    unused: tuple[tuple[str, date], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -237,8 +266,12 @@ def name_key(name: str) -> str:
     return " ".join(word for word in words if word not in _STOP)
 
 
-def parse_past(replies, since, today) -> PastList:
-    """The past-issue lists in `replies`, opened from `since` through `today`, one row per identity."""
+def parse_past(replies, since, today, facts=None) -> PastList:
+    """The past-issue lists in `replies`, opened from `since` through `today`, one row per identity.
+
+    `facts` is an optional dict of (symbol, opened) to Fact. None means the caller has none.
+    """
+    known = _read_facts(facts)
     lists = _reply_lists(replies)
     since_date = _require_day(since, "since")
     today_date = _require_day(today, "today")
@@ -254,15 +287,21 @@ def parse_past(replies, since, today) -> PastList:
             if parsed.opened < since_date or parsed.opened > today_date:
                 continue
             raws.append(parsed)
-    grouped: dict[tuple, list[_Past]] = {}
-    for row in raws:
-        grouped.setdefault((row.symbol, row.opened, row.security_type), []).append(row)
-    issues = [PastIssue(
-        merged.name, merged.symbol, merged.security_type, merged.opened, merged.closed, merged.price,
-        merged.price_low, merged.price_high, merged.listed, _kind(merged, today_date),
-    ) for merged in (_merge_past(grouped[key]) for key in grouped)]
+    grouped = _group_past(raws)
+    used: set[tuple[str, date]] = set()
+    issues = []
+    for key in grouped:
+        merged = _merge_past(grouped[key])
+        filled, consumed = _apply_fact(merged, known)
+        if consumed is not None:
+            used.add(consumed)
+        issues.append(PastIssue(
+            filled.name, filled.symbol, filled.security_type, filled.opened, filled.closed, filled.price,
+            filled.price_low, filled.price_high, filled.listed, _kind(filled, today_date),
+        ))
     issues.sort(key=lambda issue: (issue.opened, issue.symbol, issue.security_type))
-    return PastList(tuple(issues), tuple(skipped))
+    unused = tuple(sorted(key for key in known if key not in used))
+    return PastList(tuple(issues), tuple(skipped), unused)
 
 
 def parse_current(replies) -> CurrentList:
@@ -313,7 +352,10 @@ def parse_bse_count(reply) -> BseCountList:
 
 
 def mainboard(past, bse_listings) -> tuple[MainboardIssue, ...]:
-    """Kind ipo of type EQ or BE, plus IPOs recovered from a later bond row when BSE listed the share."""
+    """Kind ipo of type EQ or BE, plus IPOs recovered from a later bond row when BSE listed the share.
+
+    Kind other is left out of this list and is never recovered.
+    """
     issues = tuple(_part(past, "issues"))
     listings = tuple(_part(bse_listings, "listings"))
     by_name: dict[str, list[BseListing]] = {}
@@ -331,7 +373,7 @@ def mainboard(past, bse_listings) -> tuple[MainboardIssue, ...]:
     seen: set[tuple] = set()
     ordered = sorted(issues, key=lambda issue: (issue.opened, issue.symbol, issue.security_type))
     for issue in ordered:
-        if issue.security_type.upper() in _NO_RECOVERY or issue.closed is None:
+        if issue.kind == "other" or issue.security_type.upper() in _NO_RECOVERY or issue.closed is None:
             continue
         opening = (name_key(issue.name), issue.opened)
         if opening in seen or (opening[0], issue.opened, issue.closed) in equity:
@@ -389,17 +431,42 @@ def _strip_ending(name: str) -> tuple[str, str | None]:
 
 
 def _kind(row: _Past, today: date) -> str:
+    """withdrawn by name, fpo by name, unlisted past 30 days, bond, other, then ipo."""
     if row.name_kind == "withdrawn":
         return "withdrawn"
     if row.name_kind == "fpo":
         return "fpo"
     if row.listed is None and row.closed is not None and today > row.closed + _LISTING_WAIT:
         return "withdrawn"
-    if (row.security_type in _EQUITY and row.price is not None and row.price_low is not None
-            and row.price < row.price_low and row.listed is not None and row.closed is not None
-            and row.listed > row.closed + _BOND_GAP):
+    if _bond(row):
         return "bond"
+    if _other(row):
+        return "other"
     return "ipo"
+
+
+def _price_below_band(row: _Past) -> bool:
+    return row.price is not None and row.price_low is not None and row.price < row.price_low
+
+
+def _listed_before_close(row: _Past) -> bool:
+    """A listing on the closing day itself is not before the close."""
+    return row.listed is not None and row.closed is not None and row.listed < row.closed
+
+
+def _bond(row: _Past) -> bool:
+    """EQ or BE, price strictly below the band, listed more than 60 days after the close."""
+    return (row.security_type in _EQUITY and _price_below_band(row) and row.listed is not None
+            and row.closed is not None and row.listed > row.closed + _BOND_GAP)
+
+
+def _other(row: _Past) -> bool:
+    """EQ or BE that cannot be an IPO: price below the band when the bond rule does not apply, or listed early."""
+    if row.security_type not in _EQUITY or _bond(row):
+        return False
+    if _price_below_band(row):
+        return True
+    return _listed_before_close(row)
 
 
 def _parse_date(text: str) -> date:
@@ -585,13 +652,82 @@ def _status(value) -> str:
     return found
 
 
+def _group_past(raws: list[_Past]) -> dict[tuple, list[_Past]]:
+    """One group per symbol, open date and type. EQUITY joins EQ, or else BE, or else a new EQ group."""
+    grouped: dict[tuple, list[_Past]] = {}
+    aliases: list[_Past] = []
+    for row in raws:
+        if row.security_type == "EQUITY":
+            aliases.append(row)
+        else:
+            grouped.setdefault((row.symbol, row.opened, row.security_type), []).append(row)
+    for row in aliases:
+        eq_key = (row.symbol, row.opened, "EQ")
+        be_key = (row.symbol, row.opened, "BE")
+        if eq_key in grouped:
+            grouped[eq_key].append(row)
+        elif be_key in grouped:
+            grouped[be_key].append(row)
+        else:
+            grouped.setdefault(eq_key, []).append(row)
+    return grouped
+
+
+def _stored_type(rows: list[_Past]) -> str:
+    """The partner's security type. A group made only of EQUITY rows is stored as EQ."""
+    for row in rows:
+        if row.security_type != "EQUITY":
+            return row.security_type
+    return "EQ"
+
+
 def _merge_past(rows: list[_Past]) -> _Past:
     low, high = _agree_pairs([(row.price_low, row.price_high) for row in rows])
     return _Past(
-        _agree([row.name for row in rows]), _merge_name_kind(rows), rows[0].symbol, rows[0].security_type,
+        _agree([row.name for row in rows]), _merge_name_kind(rows), rows[0].symbol, _stored_type(rows),
         rows[0].opened, _agree([row.closed for row in rows]), _agree([row.price for row in rows]),
         low, high, _agree([row.listed for row in rows]),
     )
+
+
+def _apply_fact(row: _Past, facts: dict[tuple[str, date], Fact]) -> tuple[_Past, tuple[str, date] | None]:
+    """Fill a missing listing from a fact when the date is 0 to 30 days after the close. Otherwise leave the row."""
+    key = (row.symbol, row.opened)
+    fact = facts.get(key)
+    if fact is None or not _fact_in_window(row, fact):
+        return row, None
+    price = row.price if row.price is not None else fact.price
+    filled = _Past(
+        row.name, row.name_kind, row.symbol, row.security_type, row.opened, row.closed,
+        price, row.price_low, row.price_high, fact.listed,
+    )
+    return filled, key
+
+
+def _fact_in_window(row: _Past, fact: Fact) -> bool:
+    """True for an EQ or BE issue with no listing date of its own, when the fact is 0 to 30 days after the close."""
+    if row.security_type not in _EQUITY or row.listed is not None or row.closed is None:
+        return False
+    return 0 <= (fact.listed - row.closed).days <= _FACT_DAYS
+
+
+def _read_facts(facts) -> dict[tuple[str, date], Fact]:
+    """None is no facts. Anything else has to be a dict of (symbol, opened) to Fact, or it raises ValueError."""
+    if facts is None:
+        return {}
+    if not isinstance(facts, dict):
+        raise ValueError("facts is not a dict")  # noqa: TRY004 — a fact table that is not a dict is rejected, not cast
+    for key, fact in facts.items():
+        if (not isinstance(key, tuple) or len(key) != 2 or not isinstance(key[0], str)
+                or type(key[1]) is not date):
+            raise ValueError("fact key is not a symbol and an open date")
+        if type(fact) is not Fact:
+            raise ValueError("fact is not a Fact")
+        if type(fact.listed) is not date:
+            raise ValueError("fact listed is not a date")
+        if fact.price is not None and (type(fact.price) is not Decimal or not fact.price.is_finite()):
+            raise ValueError("fact price is not a decimal")
+    return facts
 
 
 def _merge_name_kind(rows: list[_Past]) -> str | None:
@@ -708,7 +844,7 @@ def _blank(value: str) -> bool:
 
 
 __all__ = [
-    "BseCount", "BseCountList", "BseListing", "BseListings", "CurrentIssue", "CurrentList", "MainboardIssue",
-    "PastIssue", "PastList", "Skipped", "count_gap", "counts_by_year", "mainboard", "name_key",
+    "BseCount", "BseCountList", "BseListing", "BseListings", "CurrentIssue", "CurrentList", "Fact",
+    "MainboardIssue", "PastIssue", "PastList", "Skipped", "count_gap", "counts_by_year", "mainboard", "name_key",
     "parse_bse_count", "parse_bse_listings", "parse_current", "parse_past",
 ]
