@@ -249,12 +249,26 @@ html.light [data-slot="button"][data-variant="outline"] {
   * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 }
 
-/* Below 390 px the top bar hides the wordmark's visible text so the command bar's search button,
-   the theme switch and the admin badge fit. The name stays in the accessibility tree. From 390 px
-   up the row is unchanged. A named media query, not a bracketed utility: components take no
-   arbitrary values. */
-@media (width < 390px) {
+/* The top bar hides the wordmark's visible text where the command bar's search button would overlap
+   it: below 360 px for a visitor, and below 390 px when the admin badge is in the bar (it moves the
+   search button 36 px left). The name stays in the accessibility tree, and the link keeps its 24 px
+   minimum width. From 390 px up the row is unchanged. Named media queries, not bracketed utilities:
+   components take no arbitrary values. */
+@media (width < 360px) {
   .topbar-wordmark-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
+@media (width < 390px) {
+  header:has([data-admin-badge]) .topbar-wordmark-name {
     position: absolute;
     width: 1px;
     height: 1px;

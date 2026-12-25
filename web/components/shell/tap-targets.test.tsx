@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Footer } from "@/components/shell/Footer";
 import { TopBar } from "@/components/shell/TopBar";
+import { readWeb } from "@/tests/css";
 
 describe("tap targets (#437)", () => {
   it("gives every footer link a 24 px minimum in both directions", () => {
@@ -15,9 +16,23 @@ describe("tap targets (#437)", () => {
     }
   });
 
-  it("gives the wordmark a 24 px minimum height", () => {
+  it("gives the wordmark a 24 px minimum in both directions, so it stays 24 × 24 with only the square shown", () => {
     const markup = renderToStaticMarkup(<TopBar />);
     const wordmark = (markup.match(/<a [^>]*href="\/"[^>]*>/) ?? [""])[0];
-    expect(wordmark).toContain("min-h-6");
+    const classes = (/class="([^"]*)"/.exec(wordmark) ?? ["", ""])[1].split(/\s+/);
+    expect(classes).toContain("min-h-6");
+    expect(classes).toContain("min-w-6");
+    expect(classes).not.toContain("min-w-0");
+  });
+
+  it("hides the wordmark's text below 360 px for a visitor and below 390 px only with the admin badge", () => {
+    const css = readWeb("app/globals.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = [...css.matchAll(/@media \(width < (\d+)px\)\s*\{\s*([^{]+)\{/g)]
+      .filter(([, , selector]) => selector.includes(".topbar-wordmark-name"))
+      .map(([, width, selector]) => [width, selector.trim()]);
+    expect(rules).toEqual([
+      ["360", ".topbar-wordmark-name"],
+      ["390", "header:has([data-admin-badge]) .topbar-wordmark-name"],
+    ]);
   });
 });

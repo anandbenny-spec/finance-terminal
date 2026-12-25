@@ -33,7 +33,7 @@ describe("the flag-off test (Spec 07 §10 item 5): hidden, the top bar is unchan
   it("renders the empty slot exactly as main had it, and nothing of the box", () => {
     const out = html(<TopBar />);
     expect(out.match(/data-slot="command-bar"/g)).toHaveLength(1);
-    expect(out).toContain(`<a class="flex min-h-6 min-w-0 items-center gap-2 font-mono text-ui font-medium whitespace-nowrap text-ink-1 no-underline lg:min-w-50" href="/"><span aria-hidden="true" class="size-2 shrink-0 bg-highlight"></span><span class="topbar-wordmark-name">Finance Terminal</span></a>${MAIN_SLOT}<div class="ml-auto flex items-center justify-end gap-2 md:ml-0 lg:min-w-50">`);
+    expect(out).toContain(`<a class="flex min-h-6 min-w-6 items-center gap-2 font-mono text-ui font-medium whitespace-nowrap text-ink-1 no-underline lg:min-w-50" href="/"><span aria-hidden="true" class="size-2 shrink-0 bg-highlight"></span><span class="topbar-wordmark-name">Finance Terminal</span></a>${MAIN_SLOT}<div class="ml-auto flex items-center justify-end gap-2 md:ml-0 lg:min-w-50">`);
     expect(out).toContain('aria-label="Switch to light theme"');
     expect(text(out)).toBe("Menu Finance Terminal");
     expect(out).not.toMatch(/<input|cmdk|Ctrl K|⌘K|Search and ask/);
