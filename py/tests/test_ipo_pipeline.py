@@ -305,3 +305,75 @@ def test_parse_status_reads_a_pdf_whose_text_was_shifted_by_both_matrices():
     ]
     status = parse_status(_pdf(placed, shift=(10, 5)))
     assert status == Status(AS_ON, (row("under_process", 1),))
+
+
+def test_a_piece_stays_with_the_number_on_its_own_page_when_the_heights_almost_match():
+    # Page 2's number is one point lower. Its company sits on page 1's height, so ignoring the page
+    # would hand that company to page 1 and leave page 2 without one.
+    parts = base(
+        *cells(1, 200, 1, company="Example Foods Limited"),
+        piece(2, 56, 201, "2"),
+        piece(2, 78.6, 200, "Example Drinks Limited"),
+        piece(2, 197.5, 201, "North Bridge Capital"),
+        piece(2, 320, 201, "IPO (Fresh + OFS)"),
+        piece(2, 392, 201, "29 December 2025"),
+        piece(2, 463, 201, "8 January 2026"),
+    )
+    found = rows_from(parts).rows
+    assert [item.company for item in found] == ["Example Foods Limited", "Example Drinks Limited"]
+    assert [item.position for item in found] == [1, 2]
+
+
+def test_a_heading_low_on_page_1_owns_the_rows_at_the_top_of_page_2():
+    # Comparing height alone would leave the page 2 row in section I: 90 is below y=80 and above y=700.
+    parts = base(
+        *cells(1, 200, 1, company="Example Foods Limited"),
+        piece(1, 40, 700, HEAD_II),
+        *cells(1, 760, 1, company="Example Metals Limited"),
+        *cells(2, 90, 2, company="Example Drinks Limited"),
+    )
+    found = rows_from(parts).rows
+    assert [(item.section, item.position, item.company) for item in found] == [
+        ("under_process", 1, "Example Foods Limited"),
+        ("clarification", 1, "Example Metals Limited"),
+        ("clarification", 2, "Example Drinks Limited"),
+    ]
+
+
+def test_a_piece_the_same_distance_from_two_numbers_goes_to_the_higher_one():
+    # The lower number is stored first. "Capital" is 10 points from each, so the higher number wins.
+    parts = base(
+        piece(1, 56, 220, "2"),
+        piece(1, 78.6, 220, "Example Drinks Limited"),
+        piece(1, 197.5, 220, "South Bridge Capital"),
+        piece(1, 320, 220, "IPO (OFS Only)"),
+        piece(1, 392, 220, "29 December 2025"),
+        piece(1, 463, 220, "8 January 2026"),
+        piece(1, 56, 200, "1"),
+        piece(1, 78.6, 200, "Example Foods Limited"),
+        piece(1, 197.5, 200, "North Bridge"),
+        piece(1, 197.5, 210, "Capital"),
+        piece(1, 320, 200, "IPO (Fresh + OFS)"),
+        piece(1, 392, 200, "29 December 2025"),
+        piece(1, 463, 200, "8 January 2026"),
+    )
+    found = rows_from(parts).rows
+    assert found[0].lead_manager == "North Bridge Capital"
+    assert found[1].lead_manager == "South Bridge Capital"
+
+
+def test_a_wrapped_second_line_indented_by_more_than_6_points_is_kept():
+    # The first line starts where the row above starts. The second line is 6.5 points further right.
+    parts = base(
+        *cells(1, 200, 1, company="Example Foods Limited"),
+        piece(1, 56, 240, "2"),
+        piece(1, 78.6, 240, "Example Drinks"),
+        piece(1, 85.1, 252, "Limited"),
+        piece(1, 197.5, 240, "North Bridge Capital"),
+        piece(1, 320, 240, "IPO (Fresh + OFS)"),
+        piece(1, 392, 240, "29 December 2025"),
+        piece(1, 463, 240, "8 January 2026"),
+    )
+    found = rows_from(parts).rows
+    assert found[1].company == "Example Drinks Limited"
+    assert found[1].position == 2
