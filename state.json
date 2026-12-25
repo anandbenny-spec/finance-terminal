@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-26 03:54 IST",
+ "updated": "2026-12-26 04:15 IST",
  "jobs": {
   "L1": {
    "title": "Light theme, last round",
@@ -82,12 +82,12 @@
    "title": "IPO detail record reader",
    "branch": "grok/ipo-py",
    "status": "built",
-   "round": 1,
+   "round": 2,
    "attempts": 1,
-   "from": "ee5ec3f668ae2c7d9594d6e5f0e5cf10e97e3c23",
-   "head": "bf23d99099dd111ec87ade67043346a5199af542",
+   "from": "bd6ec78e2cd724bbbda6bf6c007316c5d8cc7833",
+   "head": "d60778f84c83e13631e3e81cf0a1b7a18942a59b",
    "note": null,
-   "at": "2026-12-25 20:50 IST"
+   "at": "2026-12-26 04:15 IST"
   },
   "P2": {
    "title": "IPO lists and recovery",
