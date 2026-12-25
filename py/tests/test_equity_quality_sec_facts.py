@@ -40,8 +40,11 @@ def one_report(accession="report", start=BEGIN, end="2025-12-31", form="10-K"):
     return sub(accession, form, end, "2026-02-01T14:00:00Z"), start
 
 
-def make_inputs(folder, ticker, entries, *, old=(), reviews=(), unlisted=()):
-    """Each entry has submission metadata, its primary start, and (tag, unit, start, end, value) facts."""
+def make_inputs(folder, ticker, entries, *, old=(), reviews=(), unlisted=(), blank=(), edit_facts=None):
+    """Each entry has submission metadata, its primary start, and (tag, unit, start, end, value) facts.
+
+    Submissions lists `blank` accessions with an empty report date; `edit_facts` may change a CIK's Company Facts.
+    """
     company = UsCompany(ticker, ticker, ticker, 101, "NYSE", 12, 1, "test", "operating",
                         predecessor_ciks=(100,) if old else ())
     with ZipFile(folder / "companyfacts.zip", "w") as facts, ZipFile(folder / "submissions.zip", "w") as submissions:
@@ -50,7 +53,7 @@ def make_inputs(folder, ticker, entries, *, old=(), reviews=(), unlisted=()):
             directory = []
             for report, start, extra in seq:
                 if report["accessionNumber"] not in unlisted:
-                    directory.append(report)
+                    directory.append(report | {"reportDate": ""} if report["accessionNumber"] in blank else report)
                 end = report["reportDate"]
                 fp = report.get("fp")
                 if fp is None and start:
@@ -79,9 +82,10 @@ def make_inputs(folder, ticker, entries, *, old=(), reviews=(), unlisted=()):
             else:
                 recent, files = columns, []
             submissions.writestr(name, json.dumps({"filings": {"recent": recent, "files": files}}))
-            facts.writestr(name, json.dumps({"cik": cik, "facts": {
-                "us-gaap": {tag: {"units": values} for tag, values in table.items()}
-            }}))
+            document = {"cik": cik, "facts": {"us-gaap": {tag: {"units": values} for tag, values in table.items()}}}
+            if edit_facts:
+                edit_facts(cik, document)
+            facts.writestr(name, json.dumps(document))
     tags_file = TAGS_FILE
     if reviews:
         config = yaml.safe_load(TAGS_FILE.read_text())
@@ -1227,3 +1231,58 @@ def test_same_day_amendment_supersedes_a_repost(tmp_path, accepted, filed):
     assert pick(data, R_AND_D, end, "year", view="as_of", as_of=FILING_DAY_END).amount.value == 72
     # Until the repost is available there is no report for the amendment to amend.
     assert not list(data.observations(view="as_of", as_of=datetime(2026, 2, 11, 4, 59, 59, tzinfo=UTC)))
+
+
+COVER = "0000000101-26-000009"
+
+
+def cover_fact(accession, end="2026-02-05"):
+    """A cover-page share count, dated on the cover rather than at a period end."""
+    def edit(cik, document):
+        document["facts"]["dei"] = {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
+            {"end": end, "val": 1000, "accn": accession, "fy": 2025, "fp": "FY", "form": "10-K", "filed": FILED},
+        ]}}}
+    return edit
+
+
+def test_accession_with_only_cover_page_facts_is_reported(tmp_path):
+    data = make_inputs(tmp_path, "CRM", [filing("listed", "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [])],
+                       edit_facts=cover_fact(COVER))
+    assert data.unlisted_filings == (UnlistedFiling(101, COVER, "10-K", date(2026, 2, 10), None),)
+
+
+def test_cover_page_date_is_not_a_period_end(tmp_path):
+    data = make_inputs(tmp_path, "CRM", [
+        filing(ORIGINAL, "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [(RD, "USD", 70)]),
+        filing("q1", "10-Q", "2026-03-31", "2026-05-01T14:00:00Z", [(RD, "USD", 20)], start="2026-01-01"),
+    ], unlisted={ORIGINAL}, edit_facts=cover_fact(ORIGINAL))
+    assert data.unlisted_filings == (UnlistedFiling(101, ORIGINAL, "10-K", date(2026, 2, 10), date(2025, 12, 31)),)
+
+
+def test_listed_filing_with_a_blank_report_date_is_not_reported_missing(tmp_path):
+    data = make_inputs(tmp_path, "CRM", [
+        filing("blank", "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [(RD, "USD", 70)]),
+        filing("q1", "10-Q", "2026-03-31", "2026-05-01T14:00:00Z", [(RD, "USD", 20)], start="2026-01-01"),
+    ], blank={"blank"})
+    assert data.unlisted_filings == ()
+    # Without a report date its facts are still not used.
+    assert not any(s.accession == "blank" for r in data.observations() for s in r.sources)
+
+
+@pytest.mark.parametrize(("key", "expected"), [
+    # Without a filing date the reader cannot tell whether the accession is in the loaded range.
+    ("filed", ()),
+    ("end", (UnlistedFiling(101, ORIGINAL, "10-K", date(2026, 2, 10), None),)),
+])
+def test_unlisted_entry_without_a_date_does_not_stop_the_reader(tmp_path, key, expected):
+    def edit(cik, document):
+        for body in document["facts"]["us-gaap"].values():
+            for entries in body["units"].values():
+                for entry in entries:
+                    if entry["accn"] == ORIGINAL:
+                        del entry[key]
+    data = make_inputs(tmp_path, "CRM", [
+        filing("listed", "10-K", "2024-12-31", "2025-02-10T14:00:00Z", [(RD, "USD", 60)], start="2024-01-01"),
+        filing(ORIGINAL, "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [(RD, "USD", 70)]),
+    ], unlisted={ORIGINAL}, edit_facts=edit)
+    assert data.unlisted_filings == expected
