@@ -1,0 +1,446 @@
+# FQ-03. Scope checks here describe the financial line, not the XBRL tag's spelling.
+from: 2019-01-01
+
+concepts:
+  cash_flow_sbc:
+    tags: [ShareBasedCompensation]
+    basis: operating_cash_flow_reconciliation
+    scope: consolidated
+    verify: true
+    additive: true
+  disclosed_sbc_expense:
+    tags: [AllocatedShareBasedCompensationExpense]
+    basis: pretax_sbc_expense
+    scope: reported_expense_scope
+    verify: true
+  operating_sbc_expense:
+    tags: [AllocatedShareBasedCompensationExpense, ShareBasedCompensation]
+    basis: operating_income_expense
+    scope: consolidated
+    reason: No verified allocation to operating income. Use a separately sourced operating reconciliation.
+  common_share_repurchases:
+    tags: [PaymentsForRepurchaseOfCommonStock]
+    basis: cash_paid_for_common_share_repurchases
+    scope: reported_financing_caption
+    verify: true
+    additive: true
+  common_stock_issuance_proceeds:
+    tags: [ProceedsFromIssuanceOfCommonStock]
+    basis: cash_proceeds_as_reported
+    scope: reported_common_stock_financing_caption
+    additive: true
+  employee_stock_plan_proceeds:
+    tags: [ProceedsFromStockPlans, ProceedsFromIssuanceOfSharesUnderIncentiveAndShareBasedCompensationPlansIncludingStockOptions]
+    basis: stock_plan_cash_proceeds_as_reported
+    scope: reported_employee_plan_caption
+  stock_option_exercise_proceeds:
+    tags: [ProceedsFromStockOptionsExercised]
+    basis: stock_option_cash_proceeds_as_reported
+    scope: reported_options_caption
+  basic_weighted_average_shares:
+    tags: [WeightedAverageNumberOfSharesOutstandingBasic]
+    unit: shares
+    basis: reported_basic_eps_denominator
+    scope: consolidated_eps_denominator
+  diluted_weighted_average_shares:
+    tags: [WeightedAverageNumberOfDilutedSharesOutstanding]
+    unit: shares
+    basis: reported_diluted_eps_denominator
+    scope: consolidated_eps_denominator
+  research_and_development:
+    tags: [ResearchAndDevelopmentExpense]
+    basis: reported_research_and_development_expense
+    scope: reported_rd_caption
+    additive: true
+  net_business_acquisition_payments:
+    tags: [PaymentsToAcquireBusinessesNetOfCashAcquired]
+    basis: acquisition_cash_payments_net_of_cash_acquired
+    scope: reported_investing_caption
+    verify: true
+    additive: true
+  gross_business_acquisition_payments:
+    tags: [PaymentsToAcquireBusinessesGross]
+    basis: gross_business_acquisition_payments_as_reported
+    scope: reported_acquisition_caption
+  prior_business_acquisition_payments:
+    tags: [PaymentsForPreviousAcquisition]
+    basis: payments_for_previous_acquisition_as_reported
+    scope: reported_prior_acquisition_caption
+
+issuers:
+  AMGN:
+    research_and_development: &rd_excluding_iprd
+      tags: [ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost]
+      alternatives: [ResearchAndDevelopmentExpense]
+      scope: excludes_acquired_in_process_rd
+  AMZN:
+    research_and_development:
+      reason: Technology and infrastructure is a broader expense line.
+    net_business_acquisition_payments:
+      reason: The audited cash-flow caption also covers non-marketable investments and other items.
+  CAT:
+    common_stock_issuance_proceeds:
+      alternatives: [ProceedsFromIssuanceOrSaleOfEquity]
+      reason: Net stock compensation transactions are included in the caption.
+    net_business_acquisition_payments:
+      reason: The audited cash-flow caption combines investments and acquisitions.
+  CVX:
+    common_share_repurchases:
+      reason: The audited cash-flow caption covers both share repurchase and deferred compensation plans.
+  DIS:
+    net_business_acquisition_payments:
+      alternatives: [PaymentsToAcquireBusinessesAndInterestInAffiliates]
+  GOOGL:
+    net_business_acquisition_payments:
+      reason: The audited caption combines acquisitions and purchases of intangible assets.
+  HON:
+    common_stock_issuance_proceeds:
+      alternatives: [ProceedsFromIssuanceOrSaleOfEquity]
+    research_and_development: &hon_derivation
+      derivation_hold: Honeywell comparability needs review across the change in discontinued-operations scope.
+    cash_flow_sbc: *hon_derivation
+    common_share_repurchases: *hon_derivation
+    net_business_acquisition_payments: *hon_derivation
+  JNJ:
+    research_and_development: *rd_excluding_iprd
+  MCD:
+    basic_weighted_average_shares:
+      alternatives: [WeightedAverageNumberOfSharesIssuedBasic]
+  BA:
+    basic_weighted_average_shares:
+      alternatives: [WeightedAverageNumberOfShareOutstandingBasicAndDiluted, WeightedAverageNumberOfSharesIssuedBasic]
+    diluted_weighted_average_shares:
+      alternatives: [WeightedAverageNumberOfShareOutstandingBasicAndDiluted]
+  MRK:
+    net_business_acquisition_payments:
+      alternatives: [PaymentsToAcquireBusinessTwoNetOfCashAcquired, PaymentsToAcquireBusinessThreeNetOfCashAcquired,
+                     PaymentsToAcquireBusinessFour, PaymentsToAcquireBusinessFiveNetOfCashAcquired,
+                     PaymentsToAcquireBusinessSixNetOfCashAcquired]
+      reason: The generic tag can be a named deal beside separately filed acquisitions. Total scope is unverified.
+  NVDA:
+    net_business_acquisition_payments:
+      alternatives: [PaymentsToAcquireBusinessTwoNetOfCashAcquired]
+  SHW:
+    common_share_repurchases:
+      alternatives: [PaymentsForRepurchaseOfEquity]
+      scope: treasury_stock_purchased
+  V:
+    basic_weighted_average_shares: &visa_shares
+      reason: The EPS denominators are class-specific and require filing detail.
+    diluted_weighted_average_shares: *visa_shares
+  WMT:
+    common_stock_issuance_proceeds:
+      alternatives: [ProceedsFromIssuanceOrSaleOfEquity]
+      reason: The audited broad equity tag is a sale of subsidiary stock.
+
+# Reviews authorize only the named tag/presentation and exact dates in the accession.
+# A prior accession and end date attest to a comparable cumulative pair, subject to
+# the extractor's comparative-conflict check. Mixed CSCO/UNH acquisitions and AXP
+# repurchase captions deliberately have no authorization.
+reviewed:
+  AAPL:
+    "0000320193-26-000020":
+      cash_flow_sbc:
+        primary:
+          start: 2025-09-28
+          end: 2026-06-27
+          locator: "Cash flows report 7 line 6"
+      common_share_repurchases:
+        primary:
+          start: 2025-09-28
+          end: 2026-06-27
+          locator: "Cash flows report 7 line 26"
+    "0000320193-26-000026":
+      cash_flow_sbc:
+        primary:
+          start: 2025-09-28
+          end: 2026-09-26
+          locator: "Consolidated cash flows, corroborated by 0000320193-26-000024 Exhibit 99.1"
+          prior_accession: "0000320193-26-000020"
+          prior_end: 2026-06-27
+      common_share_repurchases:
+        primary:
+          start: 2025-09-28
+          end: 2026-09-26
+          locator: "Consolidated cash flows, corroborated by 0000320193-26-000024 Exhibit 99.1"
+          prior_accession: "0000320193-26-000020"
+          prior_end: 2026-06-27
+      research_and_development:
+        primary:
+          start: 2025-09-28
+          end: 2026-09-26
+          locator: "Statements of Operations, Q4 independently reconciled to 0000320193-26-000024 Exhibit 99.1"
+          prior_accession: "0000320193-26-000020"
+          prior_end: 2026-06-27
+  AMGN:
+    "0000318154-26-000010":
+      cash_flow_sbc:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Cash flows report 9 line 6"
+      disclosed_sbc_expense:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Stock-based compensation report 61 line 9, total pretax expense"
+      common_share_repurchases:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Cash flows report 9 line 32, repurchases of common stock"
+      net_business_acquisition_payments:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Cash flows report 9 line 22, cash paid for acquisitions net of cash acquired"
+  AMZN:
+    "0001018724-26-000040":
+      cash_flow_sbc:
+        primary:
+          start: 2026-01-01
+          end: 2026-09-30
+          locator: "Cash flows report 2 line 6, nine-month column"
+  CAT:
+    "0000018230-26-000008":
+      disclosed_sbc_expense:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Stock-based compensation details report 62 line 24, before tax"
+  CRM:
+    "0001108524-26-000060":
+      cash_flow_sbc:
+        primary:
+          start: 2025-02-01
+          end: 2026-01-31
+          locator: "Cash flows report 9 line 6"
+      common_share_repurchases:
+        primary:
+          start: 2025-02-01
+          end: 2026-01-31
+          locator: "Cash flows report 9 line 27, repurchases of common stock"
+      net_business_acquisition_payments:
+        primary:
+          start: 2025-02-01
+          end: 2026-01-31
+          locator: "Cash flows report 9 line 17, business combinations net of cash acquired"
+  CSCO:
+    "0000858877-24-000003":
+      cash_flow_sbc:
+        primary:
+          start: 2023-07-30
+          end: 2024-01-27
+          locator: "Cash flows report 7 line 5"
+      common_share_repurchases:
+        primary:
+          start: 2023-07-30
+          end: 2024-01-27
+          locator: "Cash flows report 7 line 32, common-stock repurchase program"
+      net_business_acquisition_payments:
+        primary:
+          start: 2023-07-30
+          end: 2024-01-27
+          locator: "Cash flows report 7 line 24, acquisitions net of cash and cash equivalents acquired"
+    "0000858877-24-000007":
+      cash_flow_sbc:
+        primary:
+          start: 2023-07-30
+          end: 2024-04-27
+          locator: "Cash flows report 7 line 5"
+          prior_accession: "0000858877-24-000003"
+          prior_end: 2024-01-27
+      common_share_repurchases:
+        primary:
+          start: 2023-07-30
+          end: 2024-04-27
+          locator: "Cash flows report 7 line 32, common-stock repurchase program"
+          prior_accession: "0000858877-24-000003"
+          prior_end: 2024-01-27
+      net_business_acquisition_payments:
+        primary:
+          start: 2023-07-30
+          end: 2024-04-27
+          locator: "Cash flows report 7 line 24, acquisitions net of cash and cash equivalents acquired"
+          prior_accession: "0000858877-24-000003"
+          prior_end: 2024-01-27
+  CVX:
+    "0000093410-26-000078":
+      net_business_acquisition_payments:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Cash flows report 7 line 17, acquisition of businesses net of cash received"
+  GOOGL:
+    "0001652044-26-000018":
+      cash_flow_sbc:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Cash flows report 10 line 5"
+      disclosed_sbc_expense:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Compensation Plans report 81 line 8, total expense"
+    "0001652044-26-000084":
+      cash_flow_sbc:
+        primary:
+          start: 2026-01-01
+          end: 2026-09-30
+          locator: "Cash flows report 9 line 5"
+      disclosed_sbc_expense:
+        primary:
+          start: 2026-01-01
+          end: 2026-09-30
+          locator: "Compensation Plans report 80 line 1"
+        quarter:
+          start: 2026-07-01
+          end: 2026-09-30
+          locator: "Compensation Plans report 80 line 1"
+  HON:
+    "0000773840-26-000143":
+      cash_flow_sbc:
+        primary:
+          start: 2026-01-01
+          end: 2026-09-30
+          locator: "Cash flows report 6 line 18"
+      common_stock_issuance_proceeds:
+        primary:
+          start: 2026-01-01
+          end: 2026-09-30
+          locator: "Cash flows report 6 line 45, proceeds from issuance of common stock"
+          tag: "ProceedsFromIssuanceOrSaleOfEquity"
+  JNJ:
+    "0000200406-26-000016":
+      cash_flow_sbc:
+        primary:
+          start: 2024-12-30
+          end: 2025-12-28
+          locator: "Cash flows report 10 line 5"
+    "0000200406-26-000153":
+      common_share_repurchases:
+        primary:
+          start: 2025-12-29
+          end: 2026-06-28
+          locator: "Cash flows report 9 line 30, repurchase of common stock"
+      net_business_acquisition_payments:
+        primary:
+          start: 2025-12-29
+          end: 2026-06-28
+          locator: "Cash flows report 9 line 21, acquisitions net of cash acquired"
+    "0000200406-26-000197":
+      cash_flow_sbc:
+        primary:
+          start: 2025-12-29
+          end: 2026-09-27
+          locator: "Cash flows report 9 line 5"
+      common_share_repurchases:
+        primary:
+          start: 2025-12-29
+          end: 2026-09-27
+          locator: "Cash flows report 9 line 30, repurchase of common stock"
+      net_business_acquisition_payments:
+        primary:
+          start: 2025-12-29
+          end: 2026-09-27
+          locator: "Cash flows report 9 line 21, acquisitions net of cash acquired"
+  NVDA:
+    "0001045810-26-000021":
+      cash_flow_sbc:
+        primary:
+          start: 2025-01-27
+          end: 2026-01-25
+          locator: "Cash flows report 9 line 4"
+      disclosed_sbc_expense:
+        primary:
+          start: 2025-01-27
+          end: 2026-01-25
+          locator: "Stock-based compensation report 46 line 8, total expense"
+      net_business_acquisition_payments:
+        primary:
+          start: 2025-01-27
+          end: 2026-01-25
+          locator: "Cash flows report 9 line 25, separate from the Groq licensing payment"
+      common_share_repurchases:
+        primary:
+          start: 2025-01-27
+          end: 2026-01-25
+          locator: "Cash flows report 9 line 30, payments related to repurchases of common stock"
+  SHW:
+    "0000089800-26-000008":
+      cash_flow_sbc:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Cash flows report 7 line 13"
+      disclosed_sbc_expense:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Stock-based compensation report 94 line 3"
+      common_share_repurchases:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Cash flows report 7 line 44, treasury stock purchased"
+          tag: "PaymentsForRepurchaseOfEquity"
+      net_business_acquisition_payments:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Cash flows report 7 line 32, acquisitions net of cash acquired"
+    "0000089800-26-000056":
+      cash_flow_sbc:
+        primary:
+          start: 2026-01-01
+          end: 2026-09-30
+          locator: "Cash flows report 7 line 9"
+      common_share_repurchases:
+        primary:
+          start: 2026-01-01
+          end: 2026-09-30
+          locator: "Cash flows report 7 line 31, treasury stock purchased"
+          tag: "PaymentsForRepurchaseOfEquity"
+      net_business_acquisition_payments:
+        primary:
+          start: 2026-01-01
+          end: 2026-09-30
+          locator: "Cash flows report 7 line 20, acquisitions net of cash acquired"
+  TRV:
+    "0000086312-26-000065":
+      disclosed_sbc_expense:
+        primary:
+          start: 2025-01-01
+          end: 2025-12-31
+          locator: "Share-Based Incentive Compensation report 109 line 12, recognized in earnings"
+  UNH:
+    "0000731766-25-000236":
+      common_share_repurchases:
+        primary:
+          start: 2025-01-01
+          end: 2025-06-30
+          locator: "Cash flows report 6 line 27, common share repurchases"
+    "0000731766-26-000197":
+      common_share_repurchases:
+        primary:
+          start: 2026-01-01
+          end: 2026-06-30
+          locator: "Cash flows report 6 line 29, common share repurchases"
+  WMT:
+    "0000104169-26-000055":
+      disclosed_sbc_expense:
+        primary:
+          start: 2025-02-01
+          end: 2026-01-31
+          locator: "Shareholders' Equity report 41 line 49, share-based compensation expense"
+      common_share_repurchases:
+        primary:
+          start: 2025-02-01
+          end: 2026-01-31
+          locator: "Cash flows report 8 line 27, purchase of company stock"
+      net_business_acquisition_payments:
+        primary:
+          start: 2025-02-01
+          end: 2026-01-31
+          locator: "Cash flows report 8 line 19, payments for business acquisitions net of cash acquired"

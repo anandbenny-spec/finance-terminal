@@ -94,3 +94,89 @@ component with its own source trace. Substituting the full 3,509 SBC amount
 while retaining the 658 line repeats the 29 component and the framework
 rejects that bridge. The filing's aggregate tax adjustment relates to net
 income and the operating-income regression uses pretax amounts.
+
+## Supplemental SEC fiscal periods and evidence (FQ-03)
+
+The filing's Company Facts `fp` (filing fiscal period) is not a duration
+label for individual facts: quarterly filings may include trailing six,
+nine or twelve months. For regular quarterly reports, an unambiguous `fp`
+identifies the expected fiscal duration, unless a preceding, already
+accepted report establishes a fiscal boundary rooted in an observed annual
+period or transition end. Only that verified calendar can correct a
+mislabeled filing; a filing-period label alone is provisional. Within the known fiscal year,
+a gap of one or more quarters can be bridged when the report end is within
+the corresponding 80–100 days per quarter and the form matches the expected
+ordinal. The selected cumulative start must still be observed exactly.
+An intervening report with incompatible durations or later acceptance
+does not erase previously available verified evidence. A missing annual
+boundary cannot establish the next fiscal start. A conflict between the
+known calendar and filing form, or a quarterly filing beyond the known
+fiscal year, suppresses the cumulative classification. A uniquely supported
+standalone quarter remains available without advancing that contradicted
+calendar or providing a subtraction input. A transition establishes
+the next fiscal start at its report end plus one day, only for filings
+accepted strictly after it. Prior calendar evidence cannot cross that
+transition, and the original periods of earlier-accepted filings remain
+stable. A cumulative fact still needs an exact observed start. When an
+adjacent boundary is unavailable, only an observed standalone quarter or an
+eligible preceding cumulative period
+can identify the quarter start. Competing starts without a fiscal anchor, and unknown quarterly
+ordinals without an anchor, produce no selected primary period. A verified
+quarter-only presentation preserves the fiscal boundary for subsequent filings
+but does not establish a cumulative value or provide a subtraction input.
+
+A filing is normally treated as available from its SEC acceptance time.
+SEC sometimes reposts a filing under a new accession, with the original filing
+date but a much later acceptance time. The end of the filing date (New York
+time) becomes the availability time for ordering, fiscal boundaries and
+historical cutoffs only when both signs of a repost are present: the
+accession's own year is later than the filing-date year, and the New York
+acceptance date is more than 30 days after the filing date. A late acceptance
+alone keeps acceptance, because SEC can also move a filing date back after
+technical trouble, and such a filing was not public before it was accepted. A
+repost numbered in the same year as its filing date is therefore treated as
+late. Each source keeps both `accepted`, SEC's own timestamp, and `available`.
+For a repost this trusts SEC's filing date: the reader cannot prove that it
+repeats the original's figures. A periodic accession present in Company Facts
+but absent from Submissions is not used, and is listed in
+`IssuerFacts.unlisted_filings`.
+Salesforce's year to January 2021 has both: `0001108524-22-000008` is the
+repost and `0001108524-21-000014` the unlisted original.
+
+A share denominator with conflicting or incompatible-unit same-period EPS
+or earnings numerator candidates is held even if the count is large, in
+both original and amendment-aware views. A unique specific EPS
+numerator still takes precedence over consolidated net income, which can
+measure different earnings. Neither a bulk tag nor a scale tie proves
+statement scope; the existing accession-specific scope checks remain.
+Zero and near-zero EPS must still satisfy the earnings reconciliation
+when an exact-period numerator is available, but cannot establish the
+scale of a suspiciously small share count.
+
+The original view does not use amendments. In the as-of view, a changed
+exact-period EPS or relevant earnings numerator without a replacement
+denominator holds the stale count; identical repeated evidence does not.
+A replacement denominator is checked using the latest exact-period EPS
+and relevant numerator available at that denominator's acceptance, including
+facts inherited from earlier partial amendments and the original filing.
+Conflicting or incompatible-unit inherited dependencies hold the replacement.
+The existing scale and rounding safeguards still apply. An amendment with
+only the consolidated net income does not invalidate a
+denominator supported by a specific EPS numerator. A direct
+quarter and cumulative fact from different filing vintages are not treated
+as a compatible quarter; retain the sources and hold the quarter. An
+additive quarter derived by subtraction also holds if the selected
+preceding cumulative fact has since been superseded. The historical
+as-of cutoff can still establish the original reviewed source pair. These
+are conservative holds, not an assertion that the underlying figures
+are necessarily wrong.
+
+Distinct submission accessions for the same CIK, report end and base form
+accepted at the same timestamp cannot establish a filing order, including
+submissions without usable Company Facts. A selected observation
+view raises an explicit error identifying both accessions before emitting
+rows, even when their reported values agree, because accession-specific
+scope review and provenance may differ. The original view excludes amendments
+and historical cutoffs exclude filings accepted after the cutoff. Candidate
+facts remain accessible independently. Simultaneous reports for different
+periods retain their separate identities.
