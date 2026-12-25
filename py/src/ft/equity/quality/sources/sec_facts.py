@@ -178,9 +178,11 @@ def _unordered(a: _Submission, b: _Submission) -> bool:
 
 def _follows(amendment: _Submission, base: _Submission) -> bool:
     """Whether an amendment counts as filed after the report it amends."""
-    if amendment.repost and base.repost and amendment.filed == base.filed:
+    if amendment.available > base.available:
         return True
-    return amendment.available > base.available
+    # A repost counts from the end of its filing date. An amendment filed that
+    # day still follows the report it amends, unless the dates show otherwise.
+    return (amendment.repost or base.repost) and not _after(base, amendment)
 
 
 @dataclass(frozen=True)

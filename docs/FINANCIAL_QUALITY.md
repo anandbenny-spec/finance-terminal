@@ -185,10 +185,15 @@ A repost shares its availability time, the end of its filing date, with
 every other repost from that date, but its original was filed at an unknown
 time on that date (SEC dates an after-hours filing to the next business day).
 So when a repost is involved, the filing order comes from the filing dates and
-the form, not from acceptance. Within one filing date an amendment follows the
+the form, not from the repost's acceptance. Within one filing date an amendment follows the
 report it amends: a reposted 10-K/A supersedes a reposted 10-K from the same
-filing date in the as-of view, whichever repost SEC accepted first. A listed
-report and a repost of the same form and filing date are taken as the
+filing date in the as-of view, whichever repost SEC accepted first. An
+amendment filed on a reposted report's filing date, or later, supersedes the
+repost too, even when SEC accepted it before the end of that date (during the
+day, or after hours the evening before); before the repost is available there
+is no report for it to amend, so the period has no row. An amendment with an
+earlier filing date supersedes the repost only if SEC accepted it after the
+repost became available. A listed report and a repost of the same form and filing date are taken as the
 original and its copy, and the listed one stays selected. Any other pair of
 the same base form and kind (two reports or two amendments) from one filing
 date, with at least one repost, has no verified order, and neither has a pair
