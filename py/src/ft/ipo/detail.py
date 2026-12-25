@@ -26,6 +26,10 @@ number makes it rupees, even when "equity shares" follows its unit. A number wit
 followed by "shares", is shares, unless it comes to 1000000000 or more, when it is no amount. A rupee amount with no
 unit and below 10000000 is not the size of an issue: it is skipped and the next amount in the part is read. A unit
 after a figure, with no currency sign and not followed by "shares", is rupees.
+
+A price written "<price> to <price>" uses the number directly before "to" and the one after it, whatever stands in
+front of them. If either end cannot be read, both are absent, never one end alone. A single price is both ends. A
+band whose low is above its high is absent.
 """
 from __future__ import annotations
 
@@ -95,7 +99,10 @@ _CUT = re.compile(
 )
 _MARK = re.compile(r"fresh issue|offer for sale|offer of sale|\bofs\b")
 _CUR_AMT = re.compile(rf"{_CURRENCY}(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
-_TO_BARE = re.compile(r"\bto\s+(\d[\d,]*(?:\.\d+)?)\b")
+_PRICE_BAND = re.compile(
+    r"(?P<low>\d[\d,]*(?:\.\d+)?)[^\d]*\bto\b[^\d]*(?P<high>\d[\d,]*(?:\.\d+)?)",
+    re.IGNORECASE,
+)
 _DATE_TOKEN = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}-[A-Za-z]+-\d{4}")
 _LOT = re.compile(r"(?<![\d,.])(\d[\d,]*)(?![\d,.])")
 
@@ -517,23 +524,25 @@ def _dates(value) -> list[date | None]:
 
 
 def _prices(value) -> tuple[Decimal | None, Decimal | None]:
-    """(low, high). One figure leaves high None. A band whose low is above its high is (None, None)."""
+    """(low, high). "<price> to <price>" uses the number directly before "to" and the one after it. If either end
+    cannot be read, both are None. One price is both ends. Low above high is (None, None)."""
     text = _plain(value)
     if text is None:
         return None, None
-    prefixed = list(_CUR_AMT.finditer(text))
-    values = [Decimal(match.group(1).replace(",", "")) for match in prefixed]
-    if len(values) >= 2:
-        low, high = values[0], values[1]
-    elif len(values) == 1:
-        spans = [(match.start(1), match.end(1)) for match in prefixed]
-        bare = next((Decimal(match.group(1).replace(",", "")) for match in _TO_BARE.finditer(text)
-                     if not any(match.start(1) >= start and match.end(1) <= end for start, end in spans)), None)
-        if bare is None:
-            return _exact(values[0]), None
-        low, high = values[0], bare
+    if re.search(r"\bto\b", text, re.IGNORECASE):
+        match = _PRICE_BAND.search(text)
+        if match is None:
+            return None, None
+        low = Decimal(match.group("low").replace(",", ""))
+        high = Decimal(match.group("high").replace(",", ""))
     else:
-        return None, None
+        found = [Decimal(match.group(1).replace(",", "")) for match in _CUR_AMT.finditer(text)]
+        if len(found) >= 2:
+            low, high = found[0], found[1]
+        elif len(found) == 1:
+            low = high = found[0]
+        else:
+            return None, None
     if low > high:
         return None, None
     return _exact(low), _exact(high)

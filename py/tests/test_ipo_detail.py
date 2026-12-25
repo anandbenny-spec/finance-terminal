@@ -546,7 +546,9 @@ def test_the_sample_reply_reads_every_field_and_ignores_bid_details():
     ("Rs. 102/- to Rs. 108/-", "102", "108"),
     ("Rs. 144 to 152 per Equity Shares", "144", "152"),
     ("Rs.99 Rs.100", "99", "100"),
-    ("Rs.50", "50", None),
+    ("Rs.50", "50", "50"),
+    ("Rs 108", "108", "108"),
+    ("R.933 to Rs.954", "933", "954"),
     ("Rs. 695 to Rs. 730 per Equity Share", "695", "730"),
     ("Rs.50 to Rs.50", "50", "50"),
     ("Rs. 1,234.50 to Rs. 1,500", "1234.50", "1500"),
@@ -556,6 +558,17 @@ def test_price_forms(text, low, high):
     assert got.price_low == D(low)
     assert got.price_high == (None if high is None else D(high))
     assert got.symbol == "EXFOODS"          # the price field does not blank the rest
+
+
+def test_a_price_band_reads_both_ends_or_neither():
+    """The number before "to" and the one after it. A missing end blanks both, and one price is both ends."""
+    band = _with(price="R.933 to Rs.954")
+    assert (band.price_low, band.price_high) == (D("933"), D("954"))
+    single = _with(price="Rs 108")
+    assert (single.price_low, single.price_high) == (D("108"), D("108"))
+    for text in ("Rs.933 to Rs.", "to Rs.954", "R. to Rs.100"):
+        got = _with(price=text)
+        assert got.price_low is None and got.price_high is None, text
 
 
 def test_a_band_whose_low_is_above_its_high_is_absent():
