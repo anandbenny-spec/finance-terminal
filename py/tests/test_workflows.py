@@ -22,6 +22,9 @@ SCHEDULED = ("daily", "watch", "weekly")
 KEEP_ALIVE = ("keep-alive", "keepalive-db")      # scheduled too, but not job workflows: they run no task (#142; #196 added the database backup)
 PER_TARGET = ("JOB_DATABASE_URL", "STORAGE_ENDPOINT", "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY")
 SHARED = ("STORAGE_BUCKET", "STORAGE_REGION", "FRED_API_KEY", "SEC_USER_AGENT", "ANTHROPIC_API_KEY", "VOYAGE_API_KEY")
+# GitHub's limit on workflow_dispatch inputs: 25 since 4 Dec 2025, 10 before (github.blog/changelog, "Actions workflow dispatch
+# workflows now support 25 inputs"). Raised from 10 for #621's `reask_rejected` on Anand's yes, 25 Dec 2026.
+MAX_DISPATCH_INPUTS = 25
 
 _TOKEN = re.compile(r"\s*(?:(\|\||&&|==|!=|!|\(|\))|'((?:[^']|'')*)'|([A-Za-z_][A-Za-z0-9_.\-]*))")
 
@@ -291,7 +294,7 @@ def test_the_backfill_can_rerun_the_extraction_through_env_and_no_other_workflow
     defaults = interpolate(expr, {**base, "inputs": manual_inputs("backfill")})
     assert eca.guidance_rerun("backfill", "production", None, {eca.GUIDANCE_RERUN_ENV: defaults}) is None   # defaults: nothing
     assert eca.guidance_rerun("backfill", "dev", ge.TASK, {eca.GUIDANCE_RERUN_ENV: "all"}) == "all"
-    assert len(wf["on"]["workflow_dispatch"]["inputs"]) <= 10                    # GitHub's limit on dispatch inputs
+    assert len(wf["on"]["workflow_dispatch"]["inputs"]) <= MAX_DISPATCH_INPUTS
     for name in ("daily", "watch", "weekly", "refresh"):
         assert eca.GUIDANCE_RERUN_ENV not in json.dumps(load(name))
 
@@ -311,9 +314,29 @@ def test_the_backfill_can_rerun_the_calls_whose_turns_changed_through_env_and_no
                 for k in (eca.TURNS_RERUN_ENV, eca.GUIDANCE_RERUN_ENV, eca.TONE_SET_ENV)}
     assert eca.turns_rerun("backfill", None, defaults) is None                  # a dispatch left at its defaults re-runs nothing
     assert eca.turns_rerun("backfill", ge.TASK, {**defaults, eca.TURNS_RERUN_ENV: "all"}) == "all"   # the other defaults don't refuse
-    assert len(wf["on"]["workflow_dispatch"]["inputs"]) <= 10                    # GitHub's limit on dispatch inputs
+    assert len(wf["on"]["workflow_dispatch"]["inputs"]) <= MAX_DISPATCH_INPUTS
     for name in ("daily", "watch", "weekly", "refresh"):
         assert eca.TURNS_RERUN_ENV not in json.dumps(load(name))
+
+
+def test_the_backfill_can_reask_the_summaries_rejected_by_hand_through_env_and_no_other_workflow_sets_it():
+    # #621: the re-ask of the summaries rejected by hand is a backfill's input only; none is the default.
+    from ft.ai import call_summary as cs
+    from ft.jobs.tasks import equity_calls_ai as eca
+    wf = load("backfill")
+    option = wf["on"]["workflow_dispatch"]["inputs"]["reask_rejected"]
+    assert option["default"] == "none" and option["options"] == ["none", "price", "all"] and option["type"] == "choice"
+    run = next(s for s in wf["jobs"]["run"]["steps"] if s.get("name") == "Run")
+    expr = run["env"][eca.REASK_ENV]
+    base = {"secrets": {}, "env": {}, "github": {"event_name": "workflow_dispatch"}}
+    assert interpolate(expr, {**base, "inputs": {"reask_rejected": "price"}}) == "price"
+    defaults = {k: interpolate(run["env"][k], {**base, "inputs": manual_inputs("backfill")})
+                for k in (eca.REASK_ENV, eca.TURNS_RERUN_ENV, eca.GUIDANCE_RERUN_ENV, eca.TONE_SET_ENV)}
+    assert eca.reask_rejected("backfill", None, defaults) is None               # a dispatch left at its defaults re-asks nothing
+    assert eca.reask_rejected("backfill", cs.TASK, {**defaults, eca.REASK_ENV: "all"}) == "all"      # the other defaults don't refuse
+    assert len(wf["on"]["workflow_dispatch"]["inputs"]) <= MAX_DISPATCH_INPUTS
+    for name in ("daily", "watch", "weekly", "refresh"):
+        assert eca.REASK_ENV not in json.dumps(load(name))
 
 
 def test_the_evaluator_follows_githubs_rules():
