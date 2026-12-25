@@ -589,6 +589,16 @@ def test_date_forms(period, listing, opened, closed, listed):
     assert got.price_low == D("695")
 
 
+def test_a_written_month_period_and_a_single_date_has_no_close():
+    both = _with(period="September 29, 2020 to October 1, 2020")
+    assert (both.opened, both.closed) == (date(2020, 9, 29), date(2020, 10, 1))
+    one = _with(period="September 29, 2020")
+    assert one.opened == date(2020, 9, 29) and one.closed is None
+    # An impossible day stays put, so October does not slide into the open.
+    slid = _with(period="February 31, 2020 to October 1, 2020")
+    assert slid.opened is None and slid.closed == date(2020, 10, 1)
+
+
 def test_one_bad_field_does_not_blank_the_others():
     bad_price = _with(price="see the prospectus")
     assert bad_price.price_low is None and bad_price.price_high is None

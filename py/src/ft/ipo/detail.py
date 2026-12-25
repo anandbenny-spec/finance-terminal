@@ -29,7 +29,8 @@ after a figure, with no currency sign and not followed by "shares", is rupees.
 
 A price written "<price> to <price>" uses the number directly before "to" and the one after it, whatever stands in
 front of them. If either end cannot be read, both are absent, never one end alone. A single price is both ends. A
-band whose low is above its high is absent.
+band whose low is above its high is absent. An offer period also accepts "September 29, 2020 to October 1, 2020".
+A period with one date leaves the close empty.
 """
 from __future__ import annotations
 
@@ -103,7 +104,11 @@ _PRICE_BAND = re.compile(
     r"(?P<low>\d[\d,]*(?:\.\d+)?)[^\d]*\bto\b[^\d]*(?P<high>\d[\d,]*(?:\.\d+)?)",
     re.IGNORECASE,
 )
-_DATE_TOKEN = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}-[A-Za-z]+-\d{4}")
+_DATE_TOKEN = re.compile(
+    r"\d{4}-\d{2}-\d{2}"
+    r"|\d{1,2}-[A-Za-z]+-\d{4}"
+    r"|[A-Za-z]+\s+\d{1,2},\s*\d{4}"
+)
 _LOT = re.compile(r"(?<![\d,.])(\d[\d,]*)(?![\d,.])")
 
 _TITLES = {
@@ -499,16 +504,22 @@ def parse_issue_size(text: str | None) -> IssueSize:
 
 def _one_date(token: str) -> date | None:
     iso = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", token)
+    written = re.fullmatch(r"(\d{1,2})-([A-Za-z]+)-(\d{4})", token)
+    prose = re.fullmatch(r"([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})", token)
     if iso:
         year, month, day = (int(part) for part in iso.groups())
-    else:
-        written = re.fullmatch(r"(\d{1,2})-([A-Za-z]+)-(\d{4})", token)
-        if written is None:
-            return None
+    elif written:
         month = _MONTHS.get(written.group(2).casefold())
         if month is None:
             return None
         day, year = int(written.group(1)), int(written.group(3))
+    elif prose:
+        month = _MONTHS.get(prose.group(1).casefold())
+        if month is None:
+            return None
+        day, year = int(prose.group(2)), int(prose.group(3))
+    else:
+        return None
     try:
         return date(year, month, day)
     except ValueError:
@@ -516,7 +527,8 @@ def _one_date(token: str) -> date | None:
 
 
 def _dates(value) -> list[date | None]:
-    """Every date token in order. A token that isn't a real day stays None, so the next date doesn't slide over."""
+    """Every date token in order: 2025-11-06, 31-Oct-2025, or September 29, 2020. A token that isn't a real day
+    stays None, so the next date doesn't slide over."""
     text = _plain(value)
     if text is None:
         return []
@@ -593,7 +605,8 @@ def _call(fn, default):
 
 def parse_detail(reply) -> Detail:
     """Every field of one detail reply. A field that isn't there, or that can't be read, is None; the rest are still
-    filled. The book is read on its own, so a broken book does not blank the issue."""
+    filled. One offer date leaves the close empty. The book is read on its own, so a broken book does not blank the
+    issue."""
     if not isinstance(reply, dict):
         reply = {}
     meta = reply.get("metaInfo")
