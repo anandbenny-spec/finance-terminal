@@ -47,7 +47,7 @@ export function listingYear(row: IpoRow): string | null {
   return row.listing_date !== null && /^\d{4}-\d{2}-\d{2}$/.test(row.listing_date) ? row.listing_date.slice(0, 4) : null;
 }
 
-/** What a missing NSE industry reads as, in the filter and nowhere else. */
+/** What a missing NSE industry reads as: the list's filter, and the issue page's header. */
 export const UNCLASSIFIED = "Unclassified";
 
 export type IpoFilters = {
