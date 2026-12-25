@@ -16,13 +16,21 @@ The number in the number column is the row's height. A company or a lead manager
 two or three lines, above and below that height. Each other piece on that page goes to the
 nearest number, and only when it is at most 16 points away. Exactly 16 is kept. When two
 numbers are the same distance away, the one higher on the page wins, and an equal height then
-the one further left. A header word or a paragraph further away belongs to no row.
+the one further left. A paragraph further away belongs to no row.
+
+A piece in the number column that reads "S.No", with or without dots, spaces or capitals
+("S. No.", "SNo", "Sr. No."), marks a table header. It takes part in that search like a row
+number, with the same 16 points and the same tie. The pieces nearest to it belong to no row.
+A company name that starts 10 points above its number, and 6 points below the "S.No" of a
+header 16 points above the number, goes to the header, because that is nearer. A header
+repeated at the top of a new page works the same way.
 
 Sections are headings, and a heading is told by how it is written, not by where it sits in the
 PDF's own order. A heading can be drawn above its table and still be stored after the table's
-text. The y position decides. `I.` then "under process" is under_process. `II.` then a
-clarification is clarification. `III)` then an exchange or an in-principle approval is
-exchange_approval. `IV)` then a regulator is other_regulators. `V)` then abeyance is abeyance.
+text. The page, then the height, decides. A heading low on one page still owns the rows at the
+top of the next. `I.` then "under process" is under_process. `II.` then a clarification is
+clarification. `III)` then an exchange or an in-principle approval is exchange_approval.
+`IV)` then a regulator is other_regulators. `V)` then abeyance is abeyance.
 `VI)` then an observation is observations. A longer numeral is tried before a shorter one.
 A section keeps going across a page break. Numbers start again at 1 in each section. A section
 can have no rows. A line that merely mentions one of these phrases is not a heading: the marker
@@ -61,7 +69,7 @@ _LEAD_AT = 318
 _TYPE_AT = 385
 _RECEIVED_AT = 455
 
-_NEAR = 16          # a piece further than this from every number on its page is not in a row
+_NEAR = 16          # a piece further than this from every number and header mark on its page is not in a row
 _SLACK = 6          # a company or lead manager may start up to 6 points from the row above
 _LINE = 2           # two pieces this close in y are the same baseline
 _CHAR = 4.5         # points per character, for joining pieces of one line
@@ -76,6 +84,8 @@ _MONTHS["sept"] = 9
 _AS_ON = re.compile(r"As on\s+([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})", re.IGNORECASE)
 _LONG_DATE = re.compile(r"(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\Z")
 _NUMBER = re.compile(r"(\d+)\.?\Z")
+# "S.No", "S. No.", "SNo", "Sr. No.", in any mix of dots, spaces and capitals.
+_HEADER_NO = re.compile(r"S\.?\s*r?\.?\s*No\.?", re.IGNORECASE)
 _VI_LAST = re.compile(r".*\bon\s+(\d{1,2})-(\d{1,2})-(\d{4})\.?\Z", re.IGNORECASE | re.DOTALL)
 
 # Longer numerals first, so VI) is not read as V) and III) is not read as I.
@@ -276,6 +286,10 @@ def _column(x: float) -> str:
     return "last"
 
 
+def _header_mark(frag: _Frag) -> bool:
+    return frag.x < _NUMBER_AT and _HEADER_NO.fullmatch(frag.text) is not None
+
+
 def _nearest(frag: _Frag, anchors: list[_Frag]) -> _Frag | None:
     best: _Frag | None = None
     best_key: tuple[float, float, float] | None = None
@@ -416,14 +430,17 @@ def rows_from(parts: Iterable[tuple[object, object, object, object]]) -> Status:
     as_on = _as_on(lines)
     headings = _headings(lines)
     anchors = [frag for frag in frags if not frag.used and frag.x < _NUMBER_AT and _NUMBER.fullmatch(frag.text)]
-    for anchor in anchors:
-        anchor.used = True
+    headers = [frag for frag in frags if not frag.used and _header_mark(frag)]
+    for mark in (*anchors, *headers):
+        mark.used = True
+    sought = [*anchors, *headers]
+    header_ids = {id(mark) for mark in headers}
     buckets: dict[int, list[_Frag]] = {id(anchor): [] for anchor in anchors}
     for frag in frags:
         if frag.used:
             continue
-        anchor = _nearest(frag, anchors)
-        if anchor is None:
+        anchor = _nearest(frag, sought)
+        if anchor is None or id(anchor) in header_ids:
             continue
         buckets[id(anchor)].append(frag)
     built = [_build(anchor, buckets[id(anchor)], headings) for anchor in anchors]

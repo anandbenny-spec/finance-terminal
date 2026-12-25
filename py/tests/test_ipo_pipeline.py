@@ -377,3 +377,64 @@ def test_a_wrapped_second_line_indented_by_more_than_6_points_is_kept():
     found = rows_from(parts).rows
     assert found[1].company == "Example Drinks Limited"
     assert found[1].position == 2
+
+
+def test_header_words_within_16_points_of_the_first_number_stay_out_of_the_row():
+    # "withdrawn / returned" is 15.3 points above the number and 5.3 points below "S.No".
+    parts = [
+        piece(1, 300, 40, "As on October 16, 2026"),
+        piece(1, 40, 80, HEAD_VI),
+        piece(1, 56.4, 658.3, "S.No"),
+        piece(1, 465.7, 653.1, "Observation letter issued /"),
+        piece(1, 473.7, 663.6, "withdrawn / returned"),
+        piece(1, 61.8, 678.9, "1"),
+        piece(1, 78.6, 678.9, "Example Foods Limited"),
+        piece(1, 197.5, 678.9, "North Bridge Capital"),
+        piece(1, 320, 678.9, "IPO (Fresh + OFS)"),
+        piece(1, 392, 678.9, "29 December 2025"),
+        piece(1, 466.1, 674.1, "Observations issued during"),
+        piece(1, 469.9, 683.0, "the Week on 13-10-2026"),
+    ]
+    found = rows_from(parts).rows[0]
+    assert found.last_text == "Observations issued during the Week on 13-10-2026"
+    assert found.last_on == date(2026, 10, 13)
+    assert found.section == "observations"
+
+
+def test_a_company_nearer_the_header_than_its_number_goes_to_the_header():
+    # The header is 16 points above the number. The name is 10 points above the number,
+    # which is 6 points below the header, so the header is nearer.
+    parts = base(
+        piece(1, 56, 184, "S.No"),
+        piece(1, 78.6, 190, "Header Mills Limited"),
+        *cells(1, 200, 1, company="Example Foods Limited"),
+    )
+    assert rows_from(parts).rows[0].company == "Example Foods Limited"
+
+
+@pytest.mark.parametrize("mark", ("S. No.", "SNo", "Sr. No."))
+def test_a_number_column_header_of_either_spelling_keeps_its_line(mark):
+    # The extra words are 6 points below the header and 10 points above the number.
+    parts = base(
+        piece(1, 56, 184, mark),
+        piece(1, 463, 190, "withdrawn / returned"),
+        *cells(1, 200, 1),
+    )
+    found = rows_from(parts).rows[0]
+    assert found.last_text is None
+    assert found.last_on == LAST
+
+
+def test_a_header_repeated_at_the_top_of_a_new_page_stays_out_of_that_row():
+    parts = base(
+        piece(1, 56, 184, "S.No"),
+        piece(1, 463, 190, "withdrawn / returned"),
+        *cells(1, 200, 1),
+        piece(2, 56, 104, "S. No."),
+        piece(2, 463, 110, "withdrawn / returned"),
+        *cells(2, 120, 2, company="Example Drinks Limited"),
+    )
+    found = rows_from(parts).rows
+    assert [item.company for item in found] == ["Example Foods Limited", "Example Drinks Limited"]
+    assert [item.last_text for item in found] == [None, None]
+    assert [item.last_on for item in found] == [LAST, LAST]
