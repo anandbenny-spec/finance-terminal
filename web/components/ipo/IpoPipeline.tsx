@@ -34,7 +34,7 @@ function columns(section: PipelineSectionId): Column<IpoPipelineRow>[] {
     },
     { id: "lead", header: "Lead manager", alignTop: true, wrapCell: true, cell: (row) => row.lead_manager },
     { id: "type", header: "Issue type", alignTop: true, wrapCell: true, cell: (row) => row.issue_type },
-    { id: "received", header: "Received", cell: (row) => formatTableDate(row.received_on) },
+    { id: "received", header: "Received", alignTop: true, cell: (row) => formatTableDate(row.received_on) },
     {
       id: "last",
       header: "Last communication",

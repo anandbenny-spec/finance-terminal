@@ -118,13 +118,13 @@ export function IpoStats({
   const buckets = bucketRows(rows);
   const gaps = noSubscriptionSentences(rows);
   const yearColumns: Column<IpoStatRow>[] = [
-    { id: "year", header: "Year", sortValue: (row) => yearNumber(row.key), cell: (row) => row.key },
-    { id: "ipos", header: "IPOs", align: "right", sortValue: (row) => row.issues, cell: (row) => formatCount(row.issues) },
+    { id: "year", header: "Year", alignTop: true, sortValue: (row) => yearNumber(row.key), cell: (row) => row.key },
+    { id: "ipos", header: "IPOs", align: "right", alignTop: true, sortValue: (row) => row.issues, cell: (row) => formatCount(row.issues) },
     { id: "money", header: "Money raised", align: "right", alignTop: true, sortValue: (row) => row.money, cell: (row) => <Money row={row} /> },
     ...gainColumns(),
   ];
   const bucketColumns: Column<IpoStatRow>[] = [
-    { id: "bucket", header: "Total subscription", sortValue: (row) => row.sort, cell: (row) => bucketLabel(row.key) },
+    { id: "bucket", header: "Total subscription", alignTop: true, sortValue: (row) => row.sort, cell: (row) => bucketLabel(row.key) },
     ...gainColumns(),
   ];
 
