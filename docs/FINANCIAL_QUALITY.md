@@ -121,13 +121,19 @@ but does not establish a cumulative value or provide a subtraction input.
 
 A filing is normally treated as available from its SEC acceptance time.
 SEC sometimes reposts a filing under a new accession, with the original filing
-date but a much later acceptance time. When acceptance is more than one day
-after the end of the filing date (New York time), the end of that date is the
-availability time for ordering, fiscal boundaries and historical cutoffs. Each
-source keeps both `accepted`, SEC's own timestamp, and `available`. This
-trusts SEC's filing date: the reader cannot prove that a repost repeats the
-original's figures. A periodic accession present in Company Facts but absent
-from Submissions is not used, and is listed in `IssuerFacts.unlisted_filings`.
+date but a much later acceptance time. The end of the filing date (New York
+time) becomes the availability time for ordering, fiscal boundaries and
+historical cutoffs only when both signs of a repost are present: the
+accession's own year is later than the filing-date year, and the New York
+acceptance date is more than 30 days after the filing date. A late acceptance
+alone keeps acceptance, because SEC can also move a filing date back after
+technical trouble, and such a filing was not public before it was accepted. A
+repost numbered in the same year as its filing date is therefore treated as
+late. Each source keeps both `accepted`, SEC's own timestamp, and `available`.
+For a repost this trusts SEC's filing date: the reader cannot prove that it
+repeats the original's figures. A periodic accession present in Company Facts
+but absent from Submissions is not used, and is listed in
+`IssuerFacts.unlisted_filings`.
 Salesforce's year to January 2021 has both: `0001108524-22-000008` is the
 repost and `0001108524-21-000014` the unlisted original.
 

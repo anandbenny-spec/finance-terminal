@@ -8,6 +8,7 @@ locations or supply the class dimensions needed for some EPS denominators.
 """
 
 import json
+import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
@@ -27,6 +28,7 @@ from ft.equity.us_universe import UsCompany, load_us_config
 
 TAGS_FILE = edgar.TAGS_FILE.with_name("quality_us_tags.yaml")
 ONE_DAY = timedelta(days=1)
+REPOST_GAP = timedelta(days=30)
 NEW_YORK = ZoneInfo("America/New_York")
 QUARTERS = {"Q": 1, "6M": 2, "9M": 3, "FY": 4}
 QUARTER_DURATIONS = {"Q1": "Q", "Q2": "6M", "Q3": "9M"}
@@ -620,14 +622,20 @@ def _json_member(archive: ZipFile, member: str) -> dict:
         return json.load(stream, parse_float=Decimal)
 
 
-def _available_at(accepted: datetime, filed: date) -> datetime:
-    """When a filing was public: its acceptance, unless SEC reposted it well after the filing date.
+def _available_at(accession: str, accepted: datetime, filed: date) -> datetime:
+    """When a filing was public: its acceptance, unless its accession shows a later repost.
 
     A repost keeps the original filing date under a new accession and acceptance
-    time. The filing's time of day is then unknown, so use the end of that day.
+    time. A late acceptance alone is not proof: SEC can also move a filing date
+    back after a failed transmission, and that filing was not public before its
+    acceptance. So the accession must also be numbered in a later year than the
+    filing date. The original's time of day is unknown, so use the end of that day.
     """
-    end_of_day = datetime.combine(filed + ONE_DAY, time(), NEW_YORK).astimezone(UTC)
-    return end_of_day if accepted - end_of_day > ONE_DAY else accepted
+    numbered = re.fullmatch(r"\d{10}-(\d{2})-\d{6}", accession)
+    if (numbered is None or datetime.strptime(numbered[1], "%y").year <= filed.year
+            or accepted.astimezone(NEW_YORK).date() - filed <= REPOST_GAP):
+        return accepted
+    return datetime.combine(filed + ONE_DAY, time(), NEW_YORK).astimezone(UTC)
 
 
 def _submission_rows(columns: dict, cik: int) -> Iterator[_Submission]:
@@ -637,8 +645,8 @@ def _submission_rows(columns: dict, cik: int) -> Iterator[_Submission]:
             instant = datetime.fromisoformat(accepted)
             if instant.utcoffset() is None:
                 raise ValueError(f"{accession}: submissions acceptance timestamp must have an offset")
-            yield _Submission(cik, accession, form, instant, _available_at(instant, date.fromisoformat(filed)),
-                              date.fromisoformat(end), document)
+            available = _available_at(accession, instant, date.fromisoformat(filed))
+            yield _Submission(cik, accession, form, instant, available, date.fromisoformat(end), document)
 
 
 def _read_reports(
