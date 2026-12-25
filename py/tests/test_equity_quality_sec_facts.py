@@ -1286,3 +1286,11 @@ def test_unlisted_entry_without_a_date_does_not_stop_the_reader(tmp_path, key, e
         filing(ORIGINAL, "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [(RD, "USD", 70)]),
     ], unlisted={ORIGINAL}, edit_facts=edit)
     assert data.unlisted_filings == expected
+
+
+def test_concept_without_units_in_another_taxonomy_is_skipped(tmp_path):
+    def edit(cik, document):
+        document["facts"]["dei"] = {"EntityPublicFloat": {"label": "Public float"}}
+    data = make_inputs(tmp_path, "CRM", [filing("listed", "10-K", "2025-12-31", "2026-02-10T14:00:00Z", [])],
+                       edit_facts=edit)
+    assert data.unlisted_filings == ()
