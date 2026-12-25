@@ -480,7 +480,7 @@ export function IpoYears({
         ) : (
           <>
             <div className="flex flex-col gap-3 border-b border-line px-3 py-3">
-              <div role="group" aria-label="Figure" className="inline-flex overflow-hidden rounded-md border border-line">
+              <div role="group" aria-label="Figure" className="inline-flex self-start overflow-hidden rounded-md border border-line">
                 {(
                   [
                     ["return", "Return"],

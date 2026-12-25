@@ -415,6 +415,14 @@ describe("Every IPO", () => {
     expect(excess[1]).toBeLessThan(excess[4]);
   });
 
+  it("keeps the figure switch as wide as its two buttons", () => {
+    const group = markup.match(/<div role="group" aria-label="Figure" class="([^"]*)"/)?.[1]?.split(" ") ?? [];
+    expect(group).toContain("self-start");
+    expect(group).toContain("inline-flex");
+    const parent = markup.match(/<div class="([^"]*)">\s*<div role="group" aria-label="Figure"/)?.[1]?.split(" ") ?? [];
+    expect(parent).toEqual(expect.arrayContaining(["flex", "flex-col"]));
+  });
+
   it("lets the company name wrap, and gives the link no fixed width", () => {
     const cell = markup.match(/<td\b[^>]*>(?:(?!<\/td>)[\s\S])*href="\/ipos\/both"[\s\S]*?<\/td>/)?.[0] ?? "";
     const tdClass = cell.match(/^<td\b[^>]*class="([^"]*)"/)?.[1]?.split(" ") ?? [];
