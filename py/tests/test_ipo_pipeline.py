@@ -412,6 +412,16 @@ def test_a_company_nearer_the_header_than_its_number_goes_to_the_header():
     assert rows_from(parts).rows[0].company == "Example Foods Limited"
 
 
+def test_a_piece_exactly_16_points_from_a_header_and_a_number_goes_to_the_header():
+    # Both are exactly 16 points away. The header is higher, so the name stays out of the row.
+    parts = base(
+        piece(1, 56, 180, "S.No"),
+        piece(1, 78.6, 196, "Header Mills Limited"),
+        *cells(1, 212, 1, company="Example Foods Limited"),
+    )
+    assert rows_from(parts).rows[0].company == "Example Foods Limited"
+
+
 @pytest.mark.parametrize("mark", ("S. No.", "SNo", "Sr. No."))
 def test_a_number_column_header_of_either_spelling_keeps_its_line(mark):
     # The extra words are 6 points below the header and 10 points above the number.
