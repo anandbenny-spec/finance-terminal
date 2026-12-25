@@ -234,12 +234,14 @@ export function isLender(family: string | null | undefined): boolean {
 // ---------------------------------------------------------------------------------------------------------------
 // The header's day change
 
-/** The unadjusted close-to-close change the header shows, or why it is held back (a split or bonus between the two sessions). */
+/** The unadjusted close-to-close change the header shows, or why it is held back (an action that moves the price between the two sessions). */
 export type DayChange = { kind: "value"; ratio: number } | { kind: "held" } | { kind: "none" };
 
-const PRICE_EVENTS = new Set(["split", "bonus", "consolidation"]);
+// A demerger or rights issue moves the price as a split does (Grok's audit 1, finding 3, 25 Dec 2026): a 1,000 then 700
+// close across a demerger is the demerged business leaving the price, not a 30% fall.
+const PRICE_EVENTS = new Set(["split", "bonus", "consolidation", "demerger", "rights"]);
 
-/** `api.companies` returns the two latest closes; the day's change is held when a share action went ex between them. */
+/** `api.companies` returns the two latest closes; the day's change is held when such an action went ex between them. */
 export function dayChange(company: CompanyRow, actions: readonly CorporateActionRow[]): DayChange {
   const { last_close: last, previous_close: prev, last_close_date: lastDate, previous_close_date: prevDate } = company;
   if (last === null || prev === null || prev === 0 || !lastDate || !prevDate) return { kind: "none" };

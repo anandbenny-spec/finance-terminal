@@ -79,7 +79,7 @@ export function CompanyHeader({ company, day, indexNames }: { company: CompanyRo
                 <Delta change={changeOf(formatFractionChange(day.ratio, 2))} /> <span className="text-ink-2">on the day</span>
               </span>
             ) : day.kind === "held" ? (
-              <StateNote kind="held">Day&apos;s change held back: a share action went ex between the two sessions.</StateNote>
+              <StateNote kind="held">Day&apos;s change held back: a split, bonus, consolidation, demerger or rights issue went ex between the two sessions.</StateNote>
             ) : undefined
           }
           asOf={company.last_close_date ? `Close on ${formatDate(company.last_close_date)}` : "No close published yet"}
