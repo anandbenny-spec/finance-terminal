@@ -370,6 +370,7 @@ export function IpoYears({
         id: "company",
         header: "Company",
         alignTop: true,
+        wrapCell: true,
         sortValue: (row) => row.company.toLowerCase(),
         cell: (row) => <CompanyName row={row} />,
       },

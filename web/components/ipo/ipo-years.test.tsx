@@ -415,6 +415,16 @@ describe("Every IPO", () => {
     expect(excess[1]).toBeLessThan(excess[4]);
   });
 
+  it("lets the company name wrap, and gives the link no fixed width", () => {
+    const cell = markup.match(/<td\b[^>]*>(?:(?!<\/td>)[\s\S])*href="\/ipos\/both"[\s\S]*?<\/td>/)?.[0] ?? "";
+    const tdClass = cell.match(/^<td\b[^>]*class="([^"]*)"/)?.[1]?.split(" ") ?? [];
+    expect(tdClass).toContain("whitespace-normal");
+    expect(tdClass).not.toContain("whitespace-nowrap");
+    const link = markup.match(/<a [^>]*href="\/ipos\/both"[^>]*>/)?.[0] ?? "";
+    const linkClass = link.match(/class="([^"]*)"/)?.[1]?.split(" ") ?? [];
+    expect(linkClass.filter((token) => token.startsWith("w-"))).toEqual([]);
+  });
+
   it("lists the newest listing first, and a missing price is a dash", () => {
     const rows = [
       ipo({ slug: "old", company: "Old Co", listing_date: "2016-01-02", issue_price: null, listing_close: null }),
