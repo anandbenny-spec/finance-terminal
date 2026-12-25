@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-25 17:12 IST",
+ "updated": "2026-12-25 18:05 IST",
  "jobs": {
   "L1": {
    "title": "Light theme, last round",
@@ -37,13 +37,13 @@
   "W1": {
    "title": "IPO list page",
    "branch": "grok/ipo-web",
-   "status": "todo",
+   "status": "built",
    "round": 1,
-   "attempts": 0,
-   "from": null,
-   "head": null,
+   "attempts": 1,
+   "from": "ee5ec3f668ae2c7d9594d6e5f0e5cf10e97e3c23",
+   "head": "161dd73dd02d56dcc58cfecfd6ae2b35fa900057",
    "note": null,
-   "at": null
+   "at": "2026-12-25 18:05 IST"
   },
   "W2": {
    "title": "One IPO's page",
