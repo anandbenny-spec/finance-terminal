@@ -120,9 +120,8 @@ isn't sent again by this path, whatever their outcome (decided by Claude under t
 alternative, "the newest output is the hand rejection", would also drop a re-ask's own retry). Off unless a run names it; refused
 before anything is sent in any other workflow, in a run not limited to the summary, and with #511's or #554's re-run or a tone set.
 `price` chooses and prices the same requests and sends nothing. A reply is published only when it passes every check, #613's
-included; otherwise the call keeps no summary. Production's run needs Anand's dated OK on its price. The backfill workflow has no
-input for it yet: its dispatch already holds GitHub's 10 inputs (`test_workflows.py`), so wiring one in is Anand's choice of which
-input to give up.
+included; otherwise the call keeps no summary. Production's run needs Anand's dated OK on its price. The backfill workflow's input
+for it is `reask_rejected`.
 
 **Limits (§5.5).** A transcript whose request is estimated above 60,000 tokens is skipped with a warning naming it
 (`calls_too_long`); the wrapper itself refuses anything over 100,000.
