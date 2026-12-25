@@ -1,9 +1,6 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import type { Metadata, Viewport } from "next";
+import type { Metadata } from "next";
 import { AppShell } from "@/components/shell/AppShell";
 import { SITE_DESCRIPTION, SITE_NAME, siteOrigin } from "@/lib/site";
-import { readOgTokens } from "@/lib/og/tokens";
 import { THEME_BOOT_SCRIPT, THEME_CHROME_SCRIPT } from "@/lib/theme";
 import { plexMono, plexSans } from "./fonts";
 import "./globals.css";
@@ -19,12 +16,9 @@ export const metadata: Metadata = {
   alternates: { types: { "application/rss+xml": [{ url: "/feed.xml", title: SITE_NAME }] } },
 };
 
-// The phone's address-bar colour: the canvas token, read from globals.css as the favicon does (no colour of its own).
-// A static export, read once at build time (a request-time viewport would block every page's prerender).
-export const viewport: Viewport = {
-  themeColor: readOgTokens(readFileSync(path.join(process.cwd(), "app/globals.css"), "utf8")).canvas,
-  colorScheme: "dark",
-};
+// The phone's address-bar colour is not a Next viewport field: THEME_CHROME_SCRIPT writes one
+// theme-color and one color-scheme tag from --canvas after the boot script, and React would add a
+// second copy if it owned those tags. Pages stay prerendered: this layout never reads cookies or headers.
 
 // Fonts: Design 01 §2.7 (fonts.ts). `dark` is the default: globals.css keeps shadcn's class-based `dark:`
 // variant so its primitives look the same whatever the viewer's OS setting (see globals.css, part 1).

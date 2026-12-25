@@ -63,17 +63,41 @@ export function themeOn(root: { classList: { contains(token: string): boolean } 
   return root.classList.contains("light") ? "light" : DEFAULT_THEME;
 }
 
+type ChromeMeta = {
+  setAttribute(name: string, value: string): void;
+  remove?: () => void;
+  parentNode?: { removeChild(node: ChromeMeta): unknown } | null;
+};
+
 type ChromeDocument = {
   documentElement: ThemeRoot;
-  querySelector(selector: string): { setAttribute(name: string, value: string): void } | null;
-  querySelectorAll?(selector: string): ArrayLike<{ setAttribute(name: string, value: string): void }>;
+  querySelector(selector: string): ChromeMeta | null;
+  querySelectorAll?(selector: string): ArrayLike<ChromeMeta>;
+  createElement?(tag: string): ChromeMeta;
+  head?: { appendChild(node: ChromeMeta): void };
   defaultView?: { getComputedStyle(elt: never): { getPropertyValue(name: string): string } } | null;
 };
 
-function metas(doc: ChromeDocument, selector: string): { setAttribute(name: string, value: string): void }[] {
+function metas(doc: ChromeDocument, selector: string): ChromeMeta[] {
   if (doc.querySelectorAll) return Array.from(doc.querySelectorAll(selector));
   const one = doc.querySelector(selector);
   return one ? [one] : [];
+}
+
+/** Leaves exactly one meta of this name, with `value`. Extra copies (React adding the server's tag) are removed. */
+function keepOneMeta(doc: ChromeDocument, name: string, value: string): void {
+  const selector = `meta[name="${name}"]`;
+  let nodes = metas(doc, selector);
+  if (nodes.length === 0 && doc.createElement && doc.head) {
+    const created = doc.createElement("meta");
+    created.setAttribute("name", name);
+    doc.head.appendChild(created);
+    nodes = [created];
+  }
+  if (nodes[0]) nodes[0].setAttribute("content", value);
+  for (const extra of nodes.slice(1)) {
+    if (extra.parentNode) extra.remove?.();
+  }
 }
 
 /** Browser theme-colour and color-scheme metas follow the canvas token of the active palette. */
@@ -83,15 +107,21 @@ export function syncThemeChrome(doc: ChromeDocument): void {
   root.style.colorScheme = theme;
   const view = doc.defaultView;
   const canvas = view?.getComputedStyle(root as never).getPropertyValue("--canvas").trim() ?? "";
-  if (canvas) for (const themeColor of metas(doc, 'meta[name="theme-color"]')) themeColor.setAttribute("content", canvas);
-  for (const colorScheme of metas(doc, 'meta[name="color-scheme"]')) colorScheme.setAttribute("content", theme);
+  if (canvas) keepOneMeta(doc, "theme-color", canvas);
+  keepOneMeta(doc, "color-scheme", theme);
 }
 
 /** Applies a choice, remembers it when storage allows, updates chrome, and tells charts to recolour. */
 export function setTheme(theme: Theme, root: ThemeRoot, store: ThemeStore | null, doc?: ChromeDocument | Document): void {
   applyTheme(theme, root);
   writeStoredTheme(store, theme);
-  if (doc) syncThemeChrome(doc as ChromeDocument);
+  if (doc) {
+    try {
+      syncThemeChrome(doc as ChromeDocument);
+    } catch {
+      // chrome tags are tidied again on the next head mutation
+    }
+  }
   if (typeof window !== "undefined") window.dispatchEvent(new Event(THEME_EVENT));
 }
 
@@ -101,5 +131,6 @@ export const THEME_BOOT_SCRIPT =
   `(function(){try{var t=localStorage.getItem("${THEME_KEY}");if(t==="light"){var r=document.documentElement;r.classList.add("light");r.classList.remove("dark");r.style.colorScheme="light";}}catch(e){}})();`;
 
 // After stylesheets: the address-bar colour follows --canvas of the palette the boot script chose.
+// One tag of each name: extras are removed if a previous copy is still in the head.
 export const THEME_CHROME_SCRIPT =
-  `(function(){try{var r=document.documentElement;var light=r.classList.contains("light");r.style.colorScheme=light?"light":"dark";var c=getComputedStyle(r).getPropertyValue("--canvas").trim();if(c)document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.setAttribute("content",c);});document.querySelectorAll('meta[name="color-scheme"]').forEach(function(s){s.setAttribute("content",light?"light":"dark");});}catch(e){}})();`;
+  `(function(){try{var r=document.documentElement;var light=r.classList.contains("light");r.style.colorScheme=light?"light":"dark";var c=getComputedStyle(r).getPropertyValue("--canvas").trim();function keep(list,n,v){var m=list[0];if(!m){m=document.createElement("meta");m.setAttribute("name",n);document.head.appendChild(m);}m.setAttribute("content",v);for(var i=1;i<list.length;i++)if(list[i].parentNode)list[i].parentNode.removeChild(list[i]);}if(c)keep(document.querySelectorAll('meta[name="theme-color"]'),"theme-color",c);keep(document.querySelectorAll('meta[name="color-scheme"]'),"color-scheme",light?"light":"dark");}catch(e){}})();`;

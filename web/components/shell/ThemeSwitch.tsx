@@ -11,10 +11,13 @@ import {
   applyTheme,
   readStoredTheme,
   setTheme,
+  syncThemeChrome,
   themeOn,
   themeStorage,
   type Theme,
 } from "@/lib/theme";
+
+const chromeDoc = () => document as unknown as Parameters<typeof syncThemeChrome>[0];
 
 function subscribe(onStoreChange: () => void): () => void {
   window.addEventListener(THEME_EVENT, onStoreChange);
@@ -34,7 +37,19 @@ export function ThemeSwitch() {
 
   useLayoutEffect(() => {
     applyTheme(readStoredTheme(themeStorage()), document.documentElement);
+    syncThemeChrome(chromeDoc());
     window.dispatchEvent(new Event(THEME_EVENT));
+    // React hydrates the viewport tags after the chrome script has already edited them, and adds a second
+    // copy. Client navigations can insert the server tags again. Keep one of each, with the active palette.
+    const observer = new MutationObserver(() => {
+      try {
+        syncThemeChrome(chromeDoc());
+      } catch {
+        // a tag React already detached: the next mutation will tidy the head
+      }
+    });
+    observer.observe(document.head, { childList: true });
+    return () => observer.disconnect();
   }, []);
 
   const light = theme === "light";
@@ -47,7 +62,7 @@ export function ThemeSwitch() {
       className="grid size-8 shrink-0 place-items-center rounded-md text-ink-1 hover:bg-raised"
       onClick={() => {
         const next: Theme = light ? "dark" : "light";
-        setTheme(next, document.documentElement, themeStorage(), document);
+        setTheme(next, document.documentElement, themeStorage(), chromeDoc());
       }}
     >
       {light ? <Moon aria-hidden className="size-4" /> : <Sun aria-hidden className="size-4" />}
