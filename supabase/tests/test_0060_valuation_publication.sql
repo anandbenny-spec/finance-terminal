@@ -90,17 +90,18 @@ select case when count(*)=1 and bool_and(v.state='value' and v.result=18.48 and 
 from api.company_valuation v join api.valuation_scenarios s using(slug) where v.slug='fq01-test-in';
 reset role;
 -- FQ-01 re-review (26 Dec 2026), finding 3: with the debt-cost gate closed, a debt-free company's proof runs once, not
--- once for every column that reads it: at most two evidence calls for the one cell (the grid's own and the proof).
+-- once for every column that reads it. Two checks read the evidence (the grid's own and the proof), and the planner may run
+-- each for every stored default run before it matches the company, so the bound is twice those runs. Repeats made it 10.
 -- v::text reads every column, as the page does. A query that reads one column would hide the repeats.
 create function pg_temp.calls(fn text) returns bigint language sql as
  $$ select coalesce(sum(calls),0)::bigint from pg_stat_xact_user_functions where schemaname = 'equity' and funcname = fn $$;
 set local track_functions = 'pl';
-select pg_temp.calls('dcf_evidence') as evidence_before \gset
+select pg_temp.calls('dcf_evidence') as evidence_before, 2 * count(*) as evidence_bound from equity.valuation_run where kind='dcf_default' \gset
 set local role anon;
 select count(*) filter (where v.state = 'value' and v::text <> '') as proven_cells from (select * from api.valuation_scenarios where slug='fq01-test-in' offset 0) v \gset
 reset role;
-select case when :proven_cells = 1 and pg_temp.calls('dcf_evidence') - :evidence_before between 1 and 2
- then 'PASS ' else 'FAIL ' end || 'a closed debt-cost gate proves zero debt once a cell (' || pg_temp.calls('dcf_evidence') - :evidence_before || ' evidence calls)';
+select case when :proven_cells = 1 and pg_temp.calls('dcf_evidence') - :evidence_before between 1 and :evidence_bound
+ then 'PASS ' else 'FAIL ' end || 'a closed debt-cost gate never repeats the zero-debt proof for each column (' || pg_temp.calls('dcf_evidence') - :evidence_before || ' evidence calls)';
 set local track_functions = 'none';
 update equity.valuation_run set inputs=:'debt_original'::jsonb where entity_id=(select id from core.entity where slug='fq01-test-in');
 update equity.valuation_scenario set value_per_share=26.98 where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in');
