@@ -329,6 +329,48 @@ select case when (select count(*) from api.valuation_scenarios where slug='fq01-
  then 'PASS ' else 'FAIL ' end || 'BSE suppression hides the BSE-priced valuation and retains unrelated NSE and US';
 reset role;
 update core.source set is_suppressed=false where key='bse';
+-- FQ-01 P1 (25 Dec): every valuation model takes its risk-free rate (and the debt-cost floor) from FRED: the US
+-- 10-year Treasury, and India's 10-year less Damodaran's spread. Suppressing FRED alone withholds every model output
+-- in both markets, the lender's included, for every reader, and keeps the rest of the screener row.
+select count(*) as fred_screener_rows from api.screener where slug in ('fq01-test-in','fq01-test-lender') and price is not distinct from price \gset
+update core.source set is_suppressed=true where key='fred';
+set local role anon;
+select case when (select count(*) from api.company_valuation where slug like 'fq01-%')=0
+ and (select count(*) from api.valuation_scenarios where slug like 'fq01-%')=0
+ and (select count(*) from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug like 'fq01-%')=0
+ and (select count(*) from api.priced_in_operating where slug like 'fq01-%' and implied is not null)=0
+ and (select count(*) from api.priced_in_lenders where slug like 'fq01-%' and implied is not null)=0
+ then 'PASS ' else 'FAIL ' end || 'FRED suppression hides every valuation model output and its base rows for anon';
+select case when (select count(*) from api.screener where slug in ('fq01-test-in','fq01-test-lender'))=:fred_screener_rows
+ and :fred_screener_rows = 2
+ and (select count(*) from api.screener where slug in ('fq01-test-in','fq01-test-lender')
+      and implied_growth is null and growth_gap is null and implied_roe is null and roe_gap is null
+      and not coalesce(notes ? 'implied_growth' or notes ? 'implied_roe', false))=2
+ then 'PASS ' else 'FAIL ' end || 'FRED suppression withholds screener model columns and keeps the rest of each row';
+reset role;
+set local role authenticated;
+select case when (select count(*) from api.company_valuation where slug like 'fq01-%')=0
+ and (select count(*) from api.valuation_scenarios where slug like 'fq01-%')=0
+ and (select count(*) from api.screener where slug='fq01-test-in' and implied_growth is null)=1
+ then 'PASS ' else 'FAIL ' end || 'FRED suppression hides valuation outputs for authenticated readers';
+reset role;
+set local role service_role;
+select case when (select count(*) from api.company_valuation where slug like 'fq01-%')=0
+ and (select count(*) from api.valuation_scenarios where slug like 'fq01-%')=0
+ then 'PASS ' else 'FAIL ' end || 'FRED suppression is respected by the service API';
+reset role;
+set local role sql_reader;
+select case when (select count(*) from semantic.company_valuations where company='FQ01 synthetic IN')=1
+ and (select count(*) from semantic.company_valuations where company in ('FQ01 synthetic IN','FQ01 synthetic Lender')
+      and (implied_growth is not null or growth_gap is not null or implied_roe is not null or roe_gap is not null))=0
+ then 'PASS ' else 'FAIL ' end || 'FRED suppression withholds the semantic model columns and keeps the row';
+reset role;
+update core.source set is_suppressed=false where key='fred';
+set local role anon;
+select case when (select count(*) from api.screener where slug='fq01-test-in' and implied_growth=0.13)=1
+ and (select count(*) from api.company_valuation where slug='fq01-test-lender' and state='value')=1
+ then 'PASS ' else 'FAIL ' end || 'lifting FRED suppression restores the same outputs (control)';
+reset role;
 update core.source set is_suppressed = true where key = 'damodaran';
 set local role anon;
 select case when (select count(*) from api.company_valuation where slug like 'fq01-test-%') = 0

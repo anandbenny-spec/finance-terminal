@@ -7,11 +7,13 @@
 -- even when default_run has no historical CAGR). No lookup of the current market rate or a separate run.
 
 -- The Indian filings task reads NSE; a BSE-priced company also depends on BSE. US inputs use SEC and Yahoo.
--- Damodaran is required by both valuation markets. Scenario visibility inherits its parent's policy.
+-- Damodaran and FRED are required by both valuation markets: every model's risk-free rate (and the debt-cost floor)
+-- is FRED's 10-year yield (the US Treasury; India's OECD series less Damodaran's spread). Scenario visibility inherits
+-- its parent's policy. Beta alone depends on Damodaran only, so the screener's beta keeps its own gate.
 alter policy read_published on equity.valuation_run using (
   exists (select 1 from core.entity e join equity.company c on c.entity_id = e.id
           where e.id = valuation_run.entity_id and not exists (select 1 from core.source s where s.is_suppressed and (
-    s.key = 'damodaran' or (e.market = 'US' and s.key in ('sec','yfinance'))
+    s.key in ('damodaran','fred') or (e.market = 'US' and s.key in ('sec','yfinance'))
     or (e.market = 'IN' and (s.key = 'nse' or (c.price_exchange = 'BSE' and s.key = 'bse')))))));
 -- Keep other screener figures available when only Damodaran is suppressed; the model columns have their own gate.
 alter policy read_published on equity.screener_snapshot using (
@@ -320,7 +322,7 @@ cross join lateral (
          end as inputs
 ) sanitized
 where not exists (select 1 from core.source s where s.is_suppressed and (
-    s.key = 'damodaran' or (e.market = 'US' and s.key in ('sec','yfinance'))
+    s.key in ('damodaran','fred') or (e.market = 'US' and s.key in ('sec','yfinance'))
     or (e.market = 'IN' and (s.key = 'nse' or (c.price_exchange = 'BSE' and s.key = 'bse')))));
 
 create or replace view api.valuation_scenarios with (security_invoker = true) as
@@ -380,7 +382,7 @@ cross join lateral (select k.valid_axes and sc.wacc > parsed.rate and sc.wacc > 
       where x.value::numeric > 0 and x.value::numeric > parsed.rate and equity.dcf_close(sc.wacc,x.value::numeric))
     and sc.value_per_share::text not in ('NaN','Infinity','-Infinity') as valid_cell) cell
 where not exists (select 1 from core.source s where s.is_suppressed and (
-    s.key = 'damodaran' or (e.market = 'US' and s.key in ('sec','yfinance'))
+    s.key in ('damodaran','fred') or (e.market = 'US' and s.key in ('sec','yfinance'))
     or (e.market = 'IN' and (s.key = 'nse' or (c.price_exchange = 'BSE' and s.key = 'bse')))));
 
 comment on column api.company_valuation.revision_key is 'Opaque snapshot comparison token for a published, eligible default DCF row; changes on a parent or grid tuple revision. Not a durable identifier.';
@@ -493,7 +495,7 @@ join equity.company c on c.entity_id = l.entity_id
 join core.entity e on e.id = l.entity_id
 cross join g
 cross join lateral (select not exists (select 1 from core.source s where s.is_suppressed and (
-    s.key = 'damodaran' or (e.market = 'US' and s.key in ('sec','yfinance'))
+    s.key in ('damodaran','fred') or (e.market = 'US' and s.key in ('sec','yfinance'))
     or (e.market = 'IN' and (s.key = 'nse' or (c.price_exchange = 'BSE' and s.key = 'bse'))))) as sources) source_check
 cross join lateral (select source_check.sources as sources,
   source_check.sources and (g.cod or exists (
@@ -553,7 +555,7 @@ join equity.company c on c.entity_id = l.entity_id
 join core.entity e on e.id = l.entity_id
 cross join g
 cross join lateral (select not exists (select 1 from core.source s where s.is_suppressed and (
-    s.key = 'damodaran' or (e.market = 'US' and s.key in ('sec','yfinance'))
+    s.key in ('damodaran','fred') or (e.market = 'US' and s.key in ('sec','yfinance'))
     or (e.market = 'IN' and (s.key = 'nse' or (c.price_exchange = 'BSE' and s.key = 'bse'))))) as sources) source_check
 cross join lateral (select source_check.sources as sources,
   source_check.sources and (g.cod or exists (
