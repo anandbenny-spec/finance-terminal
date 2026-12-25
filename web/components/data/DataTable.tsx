@@ -38,6 +38,11 @@ export type Column<Row> = {
   align?: "left" | "right";
   /** A value to sort by; columns without one don't sort. */
   sortValue?: (row: Row) => string | number | null;
+  /**
+   * A null sort value goes last whether the column is ascending or descending. Without this, a null sorts as a
+   * value (first when ascending). Year cells with no figure use it. Other tables are unchanged.
+   */
+  missingLast?: boolean;
   /** Let the header text run over two lines (a long header must not push the table past its panel; #303). */
   wrapHeader?: boolean;
   /** Let this column's cells wrap (long text such as a peer group's members; numbers never wrap). */
@@ -55,6 +60,7 @@ export function DataTable<Row>({
   dense = false,
   scroll = false,
   focusable = false,
+  expandRows = false,
   empty,
 }: {
   columns: Column<Row>[];
@@ -68,6 +74,8 @@ export function DataTable<Row>({
   scroll?: boolean;
   /** A sideways-only table wider than a phone: a named, focusable region, so a keyboard can scroll it (WCAG 2.1.1). */
   focusable?: boolean;
+  /** Let a two-line cell grow past the 32 px row. Off, the fixed height clips the second line. */
+  expandRows?: boolean;
   /** What to show when no row matches (a StateNote). */
   empty: ReactNode;
 }) {
@@ -77,7 +85,11 @@ export function DataTable<Row>({
       columns.map((c) => ({
         id: c.id,
         header: c.header,
-        accessorFn: (row: Row) => c.sortValue?.(row) ?? null,
+        accessorFn: (row: Row) => {
+          const value = c.sortValue?.(row) ?? null;
+          // sortUndefined: "last" only sees undefined, and it runs before a descending sort flips the order.
+          return c.missingLast && value === null ? undefined : value;
+        },
         enableSorting: Boolean(c.sortValue),
         sortUndefined: "last",
         cell: (ctx) => c.cell(ctx.row.original),
@@ -157,7 +169,7 @@ export function DataTable<Row>({
                   className={cn(
                     "px-3 text-ink-1",
                     wrapCell.has(cell.column.id) ? "whitespace-normal" : "whitespace-nowrap",
-                    dense ? "h-7" : "h-8",
+                    dense ? "h-7" : expandRows ? "min-h-8" : "h-8",
                     align.get(cell.column.id) === "right" ? "text-right" : "text-left",
                     alignTop.has(cell.column.id) && "align-top",
                     i === 0 && "sticky left-0 bg-panel group-hover:bg-raised max-md:max-w-44 max-md:whitespace-normal",

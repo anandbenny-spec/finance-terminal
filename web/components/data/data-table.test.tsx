@@ -97,3 +97,69 @@ describe("DataTable's sticky first column on a phone", () => {
   });
 });
 
+describe("DataTable sort of a missing value", () => {
+  type ValueRow = { id: string; name: string; value: number | null };
+  const values: ValueRow[] = [
+    { id: "empty", name: "Empty", value: null },
+    { id: "low", name: "Low", value: 1 },
+    { id: "high", name: "High", value: 3 },
+  ];
+  const columns = (missingLast: boolean): Column<ValueRow>[] => [
+    { id: "value", header: "Value", sortValue: (row) => row.value, missingLast, cell: (row) => row.name },
+  ];
+  const order = (missingLast: boolean, desc: boolean) => {
+    const markup = renderToStaticMarkup(
+      <DataTable columns={columns(missingLast)} rows={values} rowKey={(row) => row.id} caption="Values" initialSort={{ id: "value", desc }} empty="None" />,
+    );
+    return ["Empty", "Low", "High"].map((name) => markup.indexOf(`>${name}<`));
+  };
+
+  it("keeps a null with the numbers unless the column asks for it to sort last", () => {
+    const at = order(false, false);
+    expect(at[0]).toBeGreaterThan(-1);
+    expect(at[0]).toBeLessThan(at[1]);
+  });
+
+  it("sorts a null last in either direction when the column asks, and keeps zero as a value", () => {
+    const asc = order(true, false);
+    const desc = order(true, true);
+    expect(asc[1]).toBeLessThan(asc[2]);
+    expect(asc[2]).toBeLessThan(asc[0]);
+    expect(desc[2]).toBeLessThan(desc[1]);
+    expect(desc[1]).toBeLessThan(desc[0]);
+    const zero: ValueRow[] = [
+      { id: "empty", name: "Empty", value: null },
+      { id: "zero", name: "Zero", value: 0 },
+      { id: "high", name: "High", value: 3 },
+    ];
+    const markup = renderToStaticMarkup(
+      <DataTable
+        columns={[{ id: "value", header: "Value", sortValue: (row: ValueRow) => row.value, missingLast: true, cell: (row) => row.name }]}
+        rows={zero}
+        rowKey={(row) => row.id}
+        caption="Values"
+        initialSort={{ id: "value", desc: false }}
+        empty="None"
+      />,
+    );
+    expect(markup.indexOf(">Zero<")).toBeLessThan(markup.indexOf(">High<"));
+    expect(markup.indexOf(">High<")).toBeLessThan(markup.indexOf(">Empty<"));
+  });
+});
+
+describe("DataTable rows that hold two lines", () => {
+  it("uses a minimum height so the second line is not clipped, and a fixed height otherwise", () => {
+    const grown = renderToStaticMarkup(
+      <DataTable columns={COLUMNS} rows={ROWS.slice(0, 1)} rowKey={(row) => row.id} caption="Test rows" expandRows empty="None" />,
+    );
+    const fixed = renderToStaticMarkup(
+      <DataTable columns={COLUMNS} rows={ROWS.slice(0, 1)} rowKey={(row) => row.id} caption="Test rows" empty="None" />,
+    );
+    const classes = (markup: string) => markup.match(/<td class="([^"]*)"/)?.[1].split(" ") ?? [];
+    expect(classes(grown)).toContain("min-h-8");
+    expect(classes(grown)).not.toContain("h-8");
+    expect(classes(fixed)).toContain("h-8");
+    expect(classes(fixed)).not.toContain("min-h-8");
+  });
+});
+
