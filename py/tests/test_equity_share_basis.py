@@ -154,3 +154,44 @@ def test_a_us_rights_issue_after_the_filing_holds_the_market_figures():
                  for k in ("shares_today", "market_cap")}
     c = ui.company_inputs(s, t)
     assert c.shares.held == mx.RIGHTS_HELD and c.market_cap.held == mx.RIGHTS_HELD
+
+
+# ---------------------------------------------------------------------------------------------- finding 2: same day
+def test_a_bonus_on_the_dividend_s_own_ex_date_restates_it_per_today_s_share():
+    """A dividend of 10 and a 1:1 bonus with the same ex-date, a close of 50: the dividend was declared on the shares
+    before the bonus, so it is 5 per share today and the yield 0.10, not 0.20."""
+    t = D(2026, 6, 30)
+    ex = D(2026, 5, 4)
+    acts = [mx.Action("x-dividend-2026-05-04", "dividend", ex, dps=Decimal(10)),
+            mx.Action("x-bonus-2026-05-04", "bonus", ex, factor=Decimal("0.5"), status="applied")]
+    y = india([], t, "50", acts)[("dividend_yield", "market", t)]
+    assert y.value == Decimal("0.1")
+    assert y.inputs["dividends"][0]["per_share_today"] == "5.0"
+    assert [f["kind"] for f in y.inputs["dividends"][0]["factors"]] == ["bonus"]
+
+
+def test_a_same_day_split_or_consolidation_counts_too_and_one_under_review_holds_the_yield():
+    t = D(2026, 6, 30)
+    ex = D(2026, 5, 4)
+    div = mx.Action("x-dividend-2026-05-04", "dividend", ex, dps=Decimal(10))
+    split = mx.Action("x-split-2026-05-04", "split", ex, factor=Decimal("0.2"), status="applied")
+    assert india([], t, "50", [div, split])[("dividend_yield", "market", t)].value == Decimal("0.04")
+    cons = replace(split, slug="x-consolidation-2026-05-04", kind="consolidation", factor=Decimal(10))
+    assert india([], t, "500", [div, cons])[("dividend_yield", "market", t)].value == Decimal("0.2")
+    review = replace(split, factor=None, status="held")
+    assert india([], t, "50", [div, review])[("dividend_yield", "market", t)].held == \
+        "A corporate action since a dividend is under review, so its amount per share today isn't known."
+
+
+def test_a_bonus_the_day_before_the_dividend_is_already_in_its_amount():
+    t = D(2026, 6, 30)
+    acts = [mx.Action("x-bonus-2026-05-01", "bonus", D(2026, 5, 1), factor=Decimal("0.5"), status="applied"),
+            mx.Action("x-dividend-2026-05-04", "dividend", D(2026, 5, 4), dps=Decimal(10))]
+    assert india([], t, "50", acts)[("dividend_yield", "market", t)].value == Decimal("0.2")
+
+
+def test_the_share_count_still_takes_only_actions_after_the_filing_s_period_end():
+    """Finding 2's fix is the dividend's alone: a bonus on the period end is already in the filed count."""
+    t = D(2026, 4, 30)
+    bonus = mx.Action("x-bonus-2026-03-31", "bonus", QUARTERS[-1], factor=Decimal("0.5"), status="applied")
+    assert india(india_rows(), t, "80", [bonus])[("shares_today", "market", t)].value == 1000
