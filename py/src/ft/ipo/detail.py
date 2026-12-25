@@ -9,8 +9,10 @@ The book keeps a row whose srNo is digits or digits.digits, and the Total row, a
 letter (1(a), 2.1(b)) is not kept. "Individuals(Other than RIIs)" contains the letters RII and is not the retail row:
 retail is the word "retail", or a label that is only "RII" or "RIIs". Rows whose srNo is a whole number are the ones
 that must add up to Total, within 0.1% on offered and on bid. The dotted rows (2.1, 2.2) are kept but not added,
-because they sit inside the whole-number parent. A stated times more than 1% from bid / offered breaks the book. A
-missing times is bid / offered and marked derived. Only state "ok" carries rows. "missing" means none were kept.
+because they sit inside the whole-number parent. NSE rounds a stated times to two decimals, so it agrees when it is
+within 1% of bid / offered or within 0.005 of it, whichever is more: the book breaks only when
+abs(stated - ratio) > max(ratio * 0.01, 0.005). A missing times is bid / offered and marked derived. Only state "ok"
+carries rows. "missing" means none were kept.
 "empty" means Total's offered is zero or null (a missing Total is a null offered). A blank figure is not added as
 zero.
 
@@ -30,7 +32,8 @@ from zoneinfo import ZoneInfo
 IST = ZoneInfo("Asia/Kolkata")
 
 _SUM_TOL = Decimal("0.001")       # parts within 0.1% of the total; equal to 0.1% still agrees
-_TIMES_TOL = Decimal("0.01")      # a stated times within 1% of bid / offered; more than 1% breaks the book
+_TIMES_TOL = Decimal("0.01")      # 1% of bid / offered
+_TIMES_ABS = Decimal("0.005")     # NSE prints a stated times to two decimals; within 0.005 still agrees
 
 _NUMBER = re.compile(r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _MONTHS = {name: i for i, name in enumerate(
@@ -300,16 +303,17 @@ def _sum(rows: list[_Held], attr: str) -> tuple[Decimal | None, str | None]:
 
 
 def _times_far(stated: Decimal, bid: Decimal | None, offered: Decimal | None) -> bool:
-    """A stated times against bid / offered. No ratio (nothing offered) is not a disagreement."""
+    """A stated times against bid / offered. NSE rounds it to two decimals, so it agrees within 1% of the ratio or
+    within 0.005, whichever is more. No ratio (nothing offered) is not a disagreement."""
     if offered is None or offered == 0 or bid is None:
         return False
-    computed = bid / offered
-    return _far(stated, computed, _TIMES_TOL)
+    ratio = bid / offered
+    return abs(stated - ratio) > max(ratio * _TIMES_TOL, _TIMES_ABS)
 
 
 def parse_book(active_cat) -> Book:
-    """The subscription book. A bad cell, a sum outside 0.1%, or a stated times outside 1% is broken and carries
-    no rows, so a damaged offered is never shown as bid / offered."""
+    """The subscription book. A bad cell, a sum outside 0.1%, or a stated times further than max(1% of the ratio,
+    0.005) is broken and carries no rows, so a damaged offered is never shown as bid / offered."""
     if not isinstance(active_cat, dict):
         return Book("missing", None, (), "no rows")
     as_on = _as_on(active_cat.get("updateTime"))

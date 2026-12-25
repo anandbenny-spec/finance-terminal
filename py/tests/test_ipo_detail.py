@@ -289,6 +289,25 @@ def test_a_stated_times_more_than_one_percent_off_breaks_the_book():
     assert total.reason == "stated times on 'Total' differ from bid / offered by more than 1%"
 
 
+def test_a_stated_times_agrees_within_one_percent_or_half_a_hundredth():
+    """NSE rounds a stated times to two decimals. 0.30 against 0.297 is inside 0.005 and outside 1%."""
+    def one(offered, bid, stated):
+        return parse_book(book([
+            cell("1", "Employees", offered, bid, stated),
+            cell(None, "Total", offered, bid, stated),
+        ]))
+    near = one("1000000", "297000", "0.30")
+    assert near.state == "ok" and near.rows[0].times == D("0.30") and near.rows[0].times_derived is False
+    edge = one("1000000", "295000", "0.30")          # exactly 0.005 away still agrees
+    assert edge.state == "ok" and edge.rows[0].times == D("0.30")
+    under = one("1000000", "294000", "0.30")
+    assert under.state == "broken" and under.rows == ()
+    assert under.reason == "stated times on 'Employees' differ from bid / offered by more than 1%"
+    huge = one("1000000", "20000000", "20.3")
+    assert huge.state == "broken" and huge.rows == ()
+    assert huge.reason == "stated times on 'Employees' differ from bid / offered by more than 1%"
+
+
 def test_empty_when_the_total_offered_is_zero_or_null_and_missing_when_nothing_is_kept():
     zero = parse_book(book([
         cell("1", "Employees", "5", "5", "1"),
