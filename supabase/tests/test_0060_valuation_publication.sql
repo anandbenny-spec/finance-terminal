@@ -89,6 +89,19 @@ select case when count(*)=1 and bool_and(v.state='value' and v.result=18.48 and 
  then 'PASS ' else 'FAIL ' end || 'debt-free exception retains permitted evidence and redacts nested and legacy debt costs'
 from api.company_valuation v join api.valuation_scenarios s using(slug) where v.slug='fq01-test-in';
 reset role;
+-- FQ-01 re-review (26 Dec 2026), finding 3: with the debt-cost gate closed, a debt-free company's proof runs once, not
+-- once for every column that reads it: at most two evidence calls for the one cell (the grid's own and the proof).
+-- v::text reads every column, as the page does. A query that reads one column would hide the repeats.
+create function pg_temp.calls(fn text) returns bigint language sql as
+ $$ select coalesce(sum(calls),0)::bigint from pg_stat_xact_user_functions where schemaname = 'equity' and funcname = fn $$;
+set local track_functions = 'pl';
+select pg_temp.calls('dcf_evidence') as evidence_before \gset
+set local role anon;
+select count(*) filter (where v.state = 'value' and v::text <> '') as proven_cells from (select * from api.valuation_scenarios where slug='fq01-test-in' offset 0) v \gset
+reset role;
+select case when :proven_cells = 1 and pg_temp.calls('dcf_evidence') - :evidence_before between 1 and 2
+ then 'PASS ' else 'FAIL ' end || 'a closed debt-cost gate proves zero debt once a cell (' || pg_temp.calls('dcf_evidence') - :evidence_before || ' evidence calls)';
+set local track_functions = 'none';
 update equity.valuation_run set inputs=:'debt_original'::jsonb where entity_id=(select id from core.entity where slug='fq01-test-in');
 update equity.valuation_scenario set value_per_share=26.98 where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in');
 update core.field_policy set status='labelled' where field_key='equity.cost_of_debt';
@@ -177,6 +190,26 @@ select case when (select count(*) from api.company_valuation where slug='fq01-te
  and (select count(*) from api.valuation_scenarios where slug='fq01-test-in' and value_per_share=33.72)=1
  then 'PASS ' else 'FAIL ' end || 'the genuine baseline and cell publish again (control)';
 reset role;
+-- The FQ-01 re-review (26 Dec 2026), finding 4: the tolerance is a fixed 1e-9 of a half-cent, not a share of the value.
+select case when not equity.dcf_cents_match(10000000.01,10000000) and not equity.dcf_cents_match(9999999.99,10000000)
+ and not equity.dcf_cents_match(-10000000.01,-10000000) and not equity.dcf_cents_match(1.00,1.00500001)
+ then 'PASS ' else 'FAIL ' end || 'a value one cent out does not match, however large the value';
+select case when equity.dcf_cents_match(10000000,10000000) and equity.dcf_cents_match(10000000.00,10000000.005)
+ and equity.dcf_cents_match(10000000.01,10000000.005) and equity.dcf_cents_match(1.00,1.0050000005) and equity.dcf_cents_match(1.01,1.0050000005)
+ then 'PASS ' else 'FAIL ' end || 'both neighbouring cents still match at a half-cent, at any size (control)';
+-- Finding 3: a cell's model replay runs once, not once for every column that reads it.
+insert into equity.valuation_scenario (run_id,growth,ebit_margin,wacc,value_per_share)
+select r.id, 0.10, 0.20, x.wacc, 1 from equity.valuation_run r join core.entity e on e.id = r.entity_id
+cross join (values (0.08::numeric),(0.11)) x(wacc) where e.slug = 'fq01-test-in';
+set local track_functions = 'pl';
+select pg_temp.calls('dcf_replay') as replays_before \gset
+set local role anon;
+select count(*) filter (where v.state = 'value' and v::text <> '') as published_cells from (select * from api.valuation_scenarios where slug='fq01-test-in' offset 0) v \gset
+reset role;
+select case when :published_cells = 1 and pg_temp.calls('dcf_replay') - :replays_before = 3
+ then 'PASS ' else 'FAIL ' end || 'three cells replay the model three times (' || pg_temp.calls('dcf_replay') - :replays_before || ')';
+set local track_functions = 'none';
+delete from equity.valuation_scenario where run_id=(select r.id from equity.valuation_run r join core.entity e on e.id=r.entity_id where e.slug='fq01-test-in') and wacc<>0.09;
 -- Invalid economics, malformed dates and nonfinite numbers never publish a cell.
 insert into equity.valuation_scenario (run_id,growth,ebit_margin,wacc,value_per_share)
 select r.id, 0.10, 0.20, x.wacc, x.result from equity.valuation_run r join core.entity e on e.id = r.entity_id
@@ -293,6 +326,7 @@ select case when count(*)=1 and bool_and(prosecdef and provolatile='i' and pg_ge
   and has_function_privilege('sql_reader',oid,'execute') and not has_schema_privilege('sql_reader','equity','usage')
   and not has_function_privilege('job_writer',oid,'execute')) then 'PASS ' else 'FAIL ' end || 'pure debt-proof wrapper has narrow semantic-owner access'
 from pg_proc where pronamespace='equity'::regnamespace and proname='dcf_debt_free';
+select case when not has_schema_privilege('semantic_owner','equity','create') then 'PASS ' else 'FAIL ' end || 'the hand-over leaves semantic_owner no CREATE on schema equity';
 -- The same dependent model results are available through priced-in tables and stored screener snapshots.
 update core.field_policy set status='labelled',label='model-implied' where field_key='equity.implied_growth';
 insert into equity.valuation_run(entity_id,kind,as_of,status,result,delivered,inputs,model_version)

@@ -134,12 +134,13 @@ $$;
 
 -- A stored value matches its replay when it is that replay rounded half-up to cents (dcf.py cents). Within 1e-9 of a
 -- half-cent the two neighbouring cents are both accepted, since the engine's Decimal and this numeric replay may round
--- that boundary differently; any other stored value, and a value with more than two decimals, does not match.
+-- that boundary differently; any other stored value, and a value with more than two decimals, does not match. The 1e-9 is
+-- fixed, whatever the size of the value: both sides carry at least 28 digits, so they agree far more closely than that.
 create or replace function equity.dcf_cents_match(stored numeric, replay numeric) returns boolean
 language sql immutable set search_path = pg_catalog as $$
   select coalesce(stored::text not in ('NaN','Infinity','-Infinity') and replay::text not in ('NaN','Infinity','-Infinity')
     and stored = round(stored, 2)
-    and (stored = round(replay, 2) or abs(stored - replay) <= 0.005 + 1e-9 * greatest(1, abs(replay))), false)
+    and (stored = round(replay, 2) or abs(stored - replay) <= 0.005 + 1e-9), false)
 $$;
 
 -- Reconstruct only the assumptions (never the published valuation) from the stored operands and settings.
@@ -251,7 +252,11 @@ language sql immutable security definer set search_path = pg_catalog as $$
     and equity.dcf_evidence(inputs,market,currency,slug,require_derived) is not null
     and (not require_derived or equity.dcf_decimal(inputs #>> '{drivers,wacc}') > greatest(0, equity.dcf_observed_value(inputs #> '{market,risk_free}','fraction'))), false)
 $$;
+-- ALTER ... OWNER needs the new owner to hold CREATE on the schema (postgres isn't a superuser on Supabase): granted for
+-- the hand-over only, as in 0023.
+grant create on schema equity to semantic_owner;
 alter function equity.dcf_debt_free(jsonb,text,text,text,text,boolean) owner to semantic_owner;
+revoke create on schema equity from semantic_owner;
 
 revoke all on function equity.dcf_replay(jsonb,numeric,numeric,numeric), equity.dcf_cents_match(numeric,numeric) from public;
 grant execute on function equity.dcf_replay(jsonb,numeric,numeric,numeric), equity.dcf_cents_match(numeric,numeric)
@@ -430,20 +435,23 @@ cross join g
 cross join lateral (select equity.dcf_observed_value(r.inputs #> '{market,risk_free}', 'fraction') as rate) parsed
 cross join lateral (select equity.dcf_evidence(r.inputs,e.market,e.currency,e.slug,r.status = 'solved') as data offset 0) parameters
 cross join lateral (select r.model_version = 'dcf-1' and parameters.data is not null as valid) evidence
-cross join lateral (select g.beta and (g.cod or equity.dcf_debt_free(r.inputs,e.market,e.currency,e.slug,r.model_version,r.status = 'solved')) as shown) dependency
+-- offset 0 keeps the three checks below as subqueries. Flattened into the select list, each would run again for every
+-- column that reads it: a cell's check replays the whole model, and the zero-debt proof (read only while the debt-cost
+-- gate is closed) rebuilds the evidence (FQ-01 re-review, 26 Dec 2026).
+cross join lateral (select g.beta and (g.cod or equity.dcf_debt_free(r.inputs,e.market,e.currency,e.slug,r.model_version,r.status = 'solved')) as shown offset 0) dependency
 cross join lateral (select c.valuation_family = 'operating' as eligible,
     evidence.valid and sc.growth::text not in ('NaN','Infinity','-Infinity')
     and sc.ebit_margin::text not in ('NaN','Infinity','-Infinity') and sc.wacc::text not in ('NaN','Infinity','-Infinity')
     and sc.growth > -1 and sc.ebit_margin > 0
     and exists (select 1 from jsonb_array_elements_text(parameters.data->'growth') x(value) where x.value::numeric = sc.growth)
     and exists (select 1 from jsonb_array_elements_text(parameters.data->'margin') x(value) where x.value::numeric > 0 and equity.dcf_close(sc.ebit_margin,x.value::numeric))
-    and exists (select 1 from jsonb_array_elements_text(parameters.data->'wacc') x(value) where equity.dcf_close(sc.wacc,x.value::numeric)) as valid_axes) k
+    and exists (select 1 from jsonb_array_elements_text(parameters.data->'wacc') x(value) where equity.dcf_close(sc.wacc,x.value::numeric)) as valid_axes offset 0) k
 cross join lateral (select k.valid_axes and sc.wacc > parsed.rate and sc.wacc > 0
     and exists (select 1 from jsonb_array_elements_text(parameters.data->'wacc') x(value)
       where x.value::numeric > 0 and x.value::numeric > parsed.rate and equity.dcf_close(sc.wacc,x.value::numeric))
     and sc.value_per_share::text not in ('NaN','Infinity','-Infinity')
     -- The cell's value is the replay of dcf-1 at its own stored coordinates (FQ-01 P1, 25 Dec 2026).
-    and equity.dcf_cents_match(sc.value_per_share, equity.dcf_replay(parameters.data->'drivers', sc.growth, sc.ebit_margin, sc.wacc)) as valid_cell) cell
+    and equity.dcf_cents_match(sc.value_per_share, equity.dcf_replay(parameters.data->'drivers', sc.growth, sc.ebit_margin, sc.wacc)) as valid_cell offset 0) cell
 where not exists (select 1 from core.source s where s.is_suppressed and (
     s.key in ('damodaran','fred') or (e.market = 'US' and s.key in ('sec','yfinance'))
     or (e.market = 'IN' and (s.key = 'nse' or (c.price_exchange = 'BSE' and s.key = 'bse')))));
