@@ -485,3 +485,17 @@ def test_incomplete_tax_only_ledger_holds_when_line_tax_misses_the_aggregate(rep
             aggregate_tax_effect=aggregate,
             **kwargs,
         )
+
+
+@pytest.mark.parametrize("representation", [MANAGEMENT, TERMINAL])
+def test_later_tax_only_line_is_not_satisfied_by_an_aggregate_tax_alone(representation):
+    scope = replace(SCOPE, metric=Metric.NET_INCOME)
+    reported = baseline(scope=scope)
+    ordinary = adjustment("12", scope=scope, adjustment_id="ordinary")
+    tax_line = replace(adjustment("0", scope=scope, adjustment_id="discrete-tax"), category="tax_only")
+    aggregate = disclosed("-1", "aggregate tax disclosure")
+    result = tax_only_bridge(representation, reported, (ordinary, tax_line), aggregate_tax_effect=aggregate)
+    assert result.pretax_effect == Decimal(12)
+    assert result.tax_effect is result.after_tax_effect is result.figure.amount.value is None
+    assert result.gaps == (Gap.TAX_EFFECT_UNAVAILABLE,)
+    assert result.aggregate_tax_effect is aggregate
