@@ -1,0 +1,307 @@
+"""The SEBI processing-status reader. Every company here is invented. Nothing in this file is a SEBI row."""
+from datetime import date
+from io import BytesIO
+
+import pytest
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+from ft.ipo.pipeline import LayoutError, Row, Status, fragments, parse_status, rows_from
+
+AS_ON = date(2026, 10, 16)
+RECEIVED = date(2025, 12, 29)
+LAST = date(2026, 1, 8)
+HEAD_I = "I. Draft Offer Document under process in SEBI:"
+HEAD_II = "II. Clarifications are sought by SEBI and response from LM is awaited:"
+HEAD_III = "III) In-principle approval from Exchanges are awaited:"
+HEAD_VI = "VI) Observations issued during the week:"
+
+
+def piece(page, x, y, text):
+    return (page, x, y, text)
+
+
+def base(*extra):
+    """An as-on line and the under-process heading, then whatever the test adds."""
+    return [piece(1, 300, 40, "As on October 16, 2026"), piece(1, 40, 80, HEAD_I), *extra]
+
+
+def cells(page, y, number, company="Example Foods Limited", lead="North Bridge Capital",
+          issue="IPO (Fresh + OFS)", received="29 December 2025", last="8 January 2026",
+          company_x=78.6, lead_x=197.5):
+    return [
+        piece(page, 56, y, str(number)),
+        piece(page, company_x, y, company),
+        piece(page, lead_x, y, lead),
+        piece(page, 320, y, issue),
+        piece(page, 392, y, received),
+        piece(page, 463, y, last),
+    ]
+
+
+def row(section, position, company="Example Foods Limited", lead="North Bridge Capital",
+        issue="IPO (Fresh + OFS)", received=RECEIVED, last_text=None, last_on=LAST):
+    return Row(section, position, company, lead, issue, received, last_text, last_on)
+
+
+def test_a_three_line_lead_manager_and_a_two_line_type_join_around_the_number():
+    parts = base(
+        piece(1, 56, 200, "1"),
+        piece(1, 78.6, 200, "Example Foods"),
+        piece(1, 78.6, 216, "Limited"),
+        piece(1, 197.5, 188, "Alpha"),
+        piece(1, 222, 188, "Capital"),
+        piece(1, 197.5, 200, "Advisors"),
+        piece(1, 197.5, 212, "Limited"),
+        piece(1, 320, 194, "IPO (Fresh +"),
+        piece(1, 320, 206, "OFS)"),
+        piece(1, 392, 200, "29 December 2025"),
+        piece(1, 463, 200, "8 January 2026"),
+        piece(1, 100, 140, "Notes. See II. clarifications in the circular."),
+    )
+    status = rows_from(parts)
+    assert status == Status(AS_ON, (row(
+        "under_process", 1, "Example Foods Limited", "Alpha Capital Advisors Limited", "IPO (Fresh + OFS)",
+    ),))
+
+
+def test_a_hyphenated_type_on_one_line_stays_one_word():
+    parts = base(*cells(1, 200, 1, issue=""))
+    parts = [part for part in parts if part[1] != 320]
+    parts.extend((
+        piece(1, 320, 200, "Pre"),
+        piece(1, 333.4, 200, "-"),
+        piece(1, 336.8, 200, "filing"),
+    ))
+    assert rows_from(parts).rows[0].issue_type == "Pre-filing"
+
+
+def test_a_section_runs_on_over_the_page_break_and_numbers_keep_going():
+    parts = base(
+        *cells(1, 200, 1, company="Example Foods Limited"),
+        *cells(2, 120, 2, company="Example Drinks Limited"),
+    )
+    status = rows_from(parts)
+    assert [row.section for row in status.rows] == ["under_process", "under_process"]
+    assert [row.position for row in status.rows] == [1, 2]
+    assert status.rows[1].company == "Example Drinks Limited"
+
+
+def test_an_empty_section_has_no_row_and_the_next_section_starts_at_1():
+    parts = base(
+        *cells(1, 200, 1),
+        # Ten points below the row, so distance alone would pull this heading into the company.
+        piece(1, 78.6, 210, HEAD_II),
+        piece(1, 40, 400, HEAD_III),
+        *cells(1, 460, 1, company="Example Metals Limited"),
+    )
+    status = rows_from(parts)
+    assert status.rows == (
+        row("under_process", 1),
+        row("exchange_approval", 1, "Example Metals Limited"),
+    )
+
+
+def test_a_heading_stored_after_its_table_still_owns_the_rows_above_it_in_the_file():
+    # The heading is last in the list and first on the page. Position, not storage order, decides.
+    parts = [
+        *cells(1, 200, 1),
+        piece(1, 300, 40, "As on October 16, 2026"),
+        piece(1, 40, 80, HEAD_I),
+    ]
+    assert rows_from(parts).rows[0].section == "under_process"
+
+
+def test_a_company_that_starts_more_than_6_points_from_the_row_above_is_rejected():
+    parts = base(
+        *cells(1, 200, 1),
+        *cells(1, 240, 2, company_x=85.1),
+    )
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert caught.value.page == 1
+    assert "company column" in caught.value.detail
+
+
+def test_a_lead_manager_that_starts_more_than_6_points_from_the_row_above_is_rejected():
+    parts = base(
+        *cells(1, 200, 1),
+        *cells(2, 120, 2, lead_x=204),
+    )
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert caught.value.page == 2
+    assert "lead manager column" in caught.value.detail
+
+
+def test_a_column_start_exactly_6_points_from_the_row_above_is_kept():
+    parts = base(
+        *cells(1, 200, 1),
+        *cells(1, 240, 2, company_x=84.6, lead_x=203.5),
+    )
+    assert [item.position for item in rows_from(parts).rows] == [1, 2]
+
+
+def test_a_skipped_number_is_rejected_on_its_page():
+    parts = base(
+        *cells(1, 200, 1),
+        *cells(2, 120, 3),
+    )
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert caught.value.page == 2
+    assert "do not run 1, 2, 3" in caught.value.detail
+
+
+def test_each_section_starts_its_numbers_at_1():
+    parts = base(
+        *cells(1, 200, 1),
+        *cells(1, 240, 2),
+        piece(1, 40, 300, HEAD_II),
+        *cells(1, 360, 1, company="Example Metals Limited"),
+    )
+    status = rows_from(parts)
+    assert [(item.section, item.position) for item in status.rows] == [
+        ("under_process", 1), ("under_process", 2), ("clarification", 1),
+    ]
+
+
+def test_no_as_on_date_is_rejected():
+    with pytest.raises(LayoutError) as caught:
+        rows_from([piece(1, 40, 80, HEAD_I), *cells(1, 200, 1)])
+    assert caught.value.page == 1
+    assert caught.value.detail == "no as on date"
+
+
+@pytest.mark.parametrize("drop", (78.6, 197.5, 320, 392))
+def test_a_row_that_lacks_a_field_is_rejected(drop):
+    parts = [part for part in base(*cells(1, 200, 1)) if part[1] != drop]
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert caught.value.page == 1
+    assert "lacks" in caught.value.detail
+
+
+def test_a_company_that_has_crossed_into_the_lead_manager_column_is_a_missing_company():
+    parts = base(*cells(1, 200, 1, company_x=197.5, lead_x=320))
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert caught.value.page == 1
+    assert "lacks a company" in caught.value.detail
+
+
+def test_a_piece_on_a_boundary_belongs_to_the_column_that_starts_there():
+    parts = base(
+        piece(1, 56, 200, "1"),
+        piece(1, 70, 200, "Example Foods Limited"),
+        piece(1, 190, 200, "North Bridge Capital"),
+        piece(1, 318, 200, "IPO (Fresh + OFS)"),
+        piece(1, 385, 200, "29 December 2025"),
+        piece(1, 455, 200, "8 January 2026"),
+    )
+    assert rows_from(parts).rows == (row("under_process", 1),)
+
+
+def test_sept_and_a_three_letter_month_are_dates():
+    parts = base(*cells(1, 200, 1, received="29 Sept 2025", last="8 Jan 2026"))
+    found = rows_from(parts).rows[0]
+    assert found.received_on == date(2025, 9, 29)
+    assert found.last_on == date(2026, 1, 8)
+
+
+def test_a_date_that_is_not_a_real_day_is_a_layout_error():
+    parts = base(*cells(1, 200, 1, received="31 September 2025"))
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert caught.value.page == 1
+    assert "received date" in caught.value.detail
+
+
+def test_two_as_on_dates_are_rejected():
+    parts = base(*cells(1, 200, 1), piece(1, 300, 500, "As on November 1, 2026"))
+    with pytest.raises(LayoutError) as caught:
+        rows_from(parts)
+    assert "more than one as on date" in caught.value.detail
+
+
+def test_observations_keep_the_sentence_and_the_date_it_ends_with():
+    parts = [
+        piece(1, 300, 40, "As on October 16, 2026"),
+        piece(1, 40, 80, HEAD_VI),
+        *cells(1, 200, 1, last="Observations issued during the Week on 13-10-2026"),
+    ]
+    found = rows_from(parts).rows[0]
+    assert found.section == "observations"
+    assert found.last_text == "Observations issued during the Week on 13-10-2026"
+    assert found.last_on == date(2026, 10, 13)
+    assert found.received_on == RECEIVED
+
+
+def test_a_piece_16_points_away_is_kept_and_one_further_is_not():
+    # "Limited" is exactly 16 points below the number. HEADERWORD is 16.01 points above it.
+    parts = base(
+        piece(1, 56, 200, "1"),
+        piece(1, 78.6, 200, "Example Foods"),
+        piece(1, 78.6, 216, "Limited"),
+        piece(1, 78.6, 183.99, "HEADERWORD"),
+        piece(1, 197.5, 200, "North Bridge Capital"),
+        piece(1, 320, 200, "IPO (OFS Only)"),
+        piece(1, 392, 200, "29 December 2025"),
+        piece(1, 463, 200, "8 January 2026"),
+    )
+    assert rows_from(parts).rows[0].company == "Example Foods Limited"
+
+
+def _pdf(placed, shift=(0.0, 0.0), width=595, height=842) -> bytes:
+    """One page. `placed` is user-space (x, y from the bottom, text). `shift` is the current matrix."""
+    dx, dy = shift
+    commands = [f"q\n1 0 0 1 {dx} {dy} cm"]
+    for x, y, text in placed:
+        shown = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        commands.append(f"BT /F1 10 Tf 1 0 0 1 {x - dx} {y - dy} Tm ({shown}) Tj ET")
+    commands.append("Q")
+    content = "\n".join(commands).encode()
+    writer = PdfWriter()
+    writer.add_blank_page(width=width, height=height)
+    page = writer.pages[0]
+    stream = DecodedStreamObject()
+    stream.set_data(content)
+    page[NameObject("/Contents")] = stream
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+    })
+    buffer = BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def test_fragments_use_both_matrices_and_measure_y_from_the_top():
+    # The current matrix adds (10, 20). The text matrix alone would say (68.6, 700).
+    data = _pdf([(78.6, 720, "Example Co")], shift=(10, 20))
+    found = fragments(data)
+    assert len(found) == 1
+    page, x, y, text = found[0]
+    assert page == 1
+    assert text == "Example Co"
+    assert x == pytest.approx(78.6)
+    assert y == pytest.approx(122)
+
+
+def test_parse_status_reads_a_pdf_whose_text_was_shifted_by_both_matrices():
+    placed = [
+        (300, 802, "As on October 16, 2026"),
+        (40, 762, HEAD_I),
+        (56, 642, "1"),
+        (78.6, 642, "Example Foods Limited"),
+        (197.5, 642, "North Bridge Capital"),
+        (320, 642, "IPO (Fresh + OFS)"),
+        (392, 642, "29 December 2025"),
+        (463, 642, "8 January 2026"),
+    ]
+    status = parse_status(_pdf(placed, shift=(10, 5)))
+    assert status == Status(AS_ON, (row("under_process", 1),))
