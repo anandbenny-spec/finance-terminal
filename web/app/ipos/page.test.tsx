@@ -146,9 +146,15 @@ describe("/ipos", () => {
     const tags = markup.match(/<a\b[^>]*>/g) ?? [];
     const tag = (href: string) => tags.find((item) => item.includes(`href="${href}"`)) ?? "";
     expect(tag("/ipos")).toContain('aria-current="page"');
+    expect(tag("/ipos/years")).not.toContain("aria-current");
     expect(tag("/ipos/statistics")).not.toContain("aria-current");
     expect(tag("/ipos/pipeline")).not.toContain("aria-current");
+    const at = (href: string) => markup.indexOf(`href="${href}"`);
+    expect(at("/ipos")).toBeLessThan(at("/ipos/years"));
+    expect(at("/ipos/years")).toBeLessThan(at("/ipos/statistics"));
+    expect(at("/ipos/statistics")).toBeLessThan(at("/ipos/pipeline"));
     expect(markup).toContain(">IPOs<");
+    expect(markup).toContain(">1 to 5 years<");
     expect(markup).toContain(">Statistics<");
     expect(markup).toContain(">Pipeline<");
   });

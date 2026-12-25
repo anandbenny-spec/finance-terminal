@@ -174,7 +174,12 @@ describe("/ipos/pipeline", () => {
     const markup = renderToStaticMarkup(await page.default());
     expect(anchor(markup, "/ipos/pipeline")).toContain('aria-current="page"');
     expect(anchor(markup, "/ipos")).not.toContain("aria-current");
+    expect(anchor(markup, "/ipos/years")).not.toContain("aria-current");
     expect(anchor(markup, "/ipos/statistics")).not.toContain("aria-current");
+    const at = (href: string) => markup.indexOf(`href="${href}"`);
+    expect(at("/ipos")).toBeLessThan(at("/ipos/years"));
+    expect(at("/ipos/years")).toBeLessThan(at("/ipos/statistics"));
+    expect(at("/ipos/statistics")).toBeLessThan(at("/ipos/pipeline"));
   });
 
   it("takes no props, so it stays prerendered, and it is never indexed", () => {
