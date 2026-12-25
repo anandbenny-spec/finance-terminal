@@ -23,6 +23,7 @@ const rate = await import("@/lib/queries/rate");
 const calls = await import("@/lib/queries/calls");
 const co = await import("@/lib/queries/company");
 const equity = await import("@/lib/queries/equity");
+const ipo = await import("@/lib/queries/ipo");
 const overview = await import("@/lib/queries/overview");
 const vc = await import("@/lib/queries/valuechain");
 const timeline = await import("@/lib/queries/timeline");
@@ -64,6 +65,7 @@ const READS: [string, () => Promise<unknown>][] = [
   ["readCompanyMarket", () => co.readCompanyMarket("tcs")],
   ["readPricedInPage", () => equity.readPricedInPage()],
   ["readScreenerPage", () => equity.readScreenerPage()],
+  ["readIpoPage", () => ipo.readIpoPage()],
   ["readPolicyOverview", () => overview.readPolicyOverview()],
   ["readLanguageTimeline", () => timeline.readLanguageTimeline()],
 ];
