@@ -84,7 +84,7 @@ function metas(doc: ChromeDocument, selector: string): ChromeMeta[] {
   return one ? [one] : [];
 }
 
-/** Leaves exactly one meta of this name, with `value`. Extra copies (React adding the server's tag) are removed. */
+/** Leaves exactly one meta of this name, with `value`, creating it when missing and removing any extra copy. */
 function keepOneMeta(doc: ChromeDocument, name: string, value: string): void {
   const selector = `meta[name="${name}"]`;
   let nodes = metas(doc, selector);
@@ -119,7 +119,7 @@ export function setTheme(theme: Theme, root: ThemeRoot, store: ThemeStore | null
     try {
       syncThemeChrome(doc as ChromeDocument);
     } catch {
-      // chrome tags are tidied again on the next head mutation
+      // the address-bar colour is cosmetic: the page still switches
     }
   }
   if (typeof window !== "undefined") window.dispatchEvent(new Event(THEME_EVENT));

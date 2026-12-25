@@ -39,17 +39,6 @@ export function ThemeSwitch() {
     applyTheme(readStoredTheme(themeStorage()), document.documentElement);
     syncThemeChrome(chromeDoc());
     window.dispatchEvent(new Event(THEME_EVENT));
-    // React hydrates the viewport tags after the chrome script has already edited them, and adds a second
-    // copy. Client navigations can insert the server tags again. Keep one of each, with the active palette.
-    const observer = new MutationObserver(() => {
-      try {
-        syncThemeChrome(chromeDoc());
-      } catch {
-        // a tag React already detached: the next mutation will tidy the head
-      }
-    });
-    observer.observe(document.head, { childList: true });
-    return () => observer.disconnect();
   }, []);
 
   const light = theme === "light";
