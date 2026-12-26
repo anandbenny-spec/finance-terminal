@@ -13,7 +13,7 @@ import { Panel, type PanelSpan } from "@/components/data/Panel";
 import { StateNote } from "@/components/data/StateNote";
 import { PendingVote } from "@/components/policy/PendingVote";
 import { FEEDS } from "@/lib/feeds";
-import { formatDate, formatReleaseTime } from "@/lib/format";
+import { dateInZone, formatDate, formatReleaseTime } from "@/lib/format";
 import { stanceCitations, summaryBlock } from "@/lib/policy/ai";
 import { decisionLine, meetingHref, meetingTabHref, stanceText, tally } from "@/lib/policy/decisions";
 import type { LatestDecision } from "@/lib/queries/overview";
@@ -64,8 +64,8 @@ export function PolicyCard({
   if (m === null) return panel(<StateNote kind="unavailable">No decision is published yet.</StateNote>);
 
   const line = decisionLine(m);
-  const t = tally(m, latest.votes);
   const zone = fed ? "America/New_York" : "Asia/Kolkata";
+  const t = tally(m, latest.votes, dateInZone(now, zone));
   const summary = latest.summary
     ? summaryBlock(latest.summary.output, latest.summary.citations, { linkOfficial: fed, label: "AI summary" })
     : null;

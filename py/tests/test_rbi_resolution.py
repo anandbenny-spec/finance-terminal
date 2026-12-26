@@ -195,6 +195,28 @@ def test_a_new_era_resolution_names_its_members_and_dissenters():
     assert v["Dr. Hari Lal"].dissent_text == "were of the view that the stance be retained at neutral"
 
 
+def test_a_title_without_its_period_and_a_preferred_stance_are_read():
+    """The 4 Dec 2026 resolution writes "Dr Nagesh Kumar" with no period, and the stance votes as "preferred the
+    stance" and "retained his view". Invented names in that shape."""
+    r = parse(mpc_new(
+        no=74, days="December 2 to 4, 2040", chair="Shri Gita Mehra",
+        members=["Dr. Hari Lal", "Shri Ivan Sen", "Prof. Jaya Ram", "Dr. Kiran Bose", "Shri Lata Nair"],
+        decision="voted to increase the policy repo rate under the liquidity adjustment facility (LAF) by 50 "
+                 "bps to 6.00 per cent. Consequently, the standing deposit facility (SDF) rate stands adjusted at 5.75 per "
+                 "cent and the marginal standing facility (MSF) rate and the Bank Rate at 6.25 per cent.",
+        stance="retain the stance of calibrated tightening.",
+        rationale=[("Shri Ivan Sen, Prof. Jaya Ram, Dr. Kiran Bose, Shri Lata Nair and Shri Gita Mehra voted to increase "
+                    "the repo rate by 50 basis points. Dr Hari Lal voted to hike the repo rate by 25 basis points."),
+                   ("Dr Hari Lal, Shri Ivan Sen, Dr. Kiran Bose, Shri Lata Nair and Shri Gita Mehra preferred the stance "
+                    "of calibrated tightening. Prof. Jaya Ram retained his view of maintaining a neutral stance.")]),
+        day="Dec 04, 2040", title=mpc_title("December 2 to 4, 2040"))
+    v = {x.name: x for x in rr.member_votes(r, 50)}
+    assert v["Dr. Hari Lal"].voted_change_bps == 25 and v["Dr. Hari Lal"].stance_vote == "calibrated tightening"
+    assert v["Prof. Jaya Ram"].voted_change_bps == 50 and v["Prof. Jaya Ram"].stance_vote == "neutral"
+    assert v["Prof. Jaya Ram"].is_dissent and v["Shri Ivan Sen"].stance_vote == "calibrated tightening"
+    assert sum(x.voted_change_bps is not None for x in v.values()) == 6
+
+
 def test_a_resolution_that_names_nobody_leaves_unanimous_votes_to_the_roster():
     r = parse(mpc_old(
         decision="keep the policy repo rate under the liquidity adjustment facility (LAF) unchanged at 6.5 per cent.",

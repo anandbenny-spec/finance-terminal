@@ -24,8 +24,9 @@ sentence (from Feb 2025: "under the chairmanship of X, Governor … The MPC memb
 else the six named in its vote sentences; a resolution that names fewer leaves them to the roster (D4, gated: the
 task). Rate votes: a change in bps, the decision, or "against the repo rate hike" (no change stated). Stance votes: a
 vocabulary label, or 'against' ("voted against this part of the resolution", "expressed reservations on this part of
-the resolution", "voting against this formulation"); the minutes never record stance votes (one Yes/No table, on the
-rate), so these are the record.
+the resolution", "voting against this formulation"). A title may omit its period ("Dr Nagesh Kumar"). A stance can
+be stated as "preferred the stance of …" or "retained his view of …". The minutes never record stance votes (one
+Yes/No table, on the rate), so these are the record.
 
 **Projections** (CPI and real GDP growth): both word orders ("Q2 at 7.2 per cent", "26.2 per cent in Q1"),
 quarters, halves and full years, ranges as low and high ("3.2-3.4 per cent", "5.2 per cent to 5.0 per cent", "in the
@@ -62,7 +63,7 @@ INSTRUMENTS = ("repo", "reverse_repo", "sdf", "msf", "bank_rate")
 
 _PRID = re.compile(r"[?&]prid=(\d+)", re.IGNORECASE)
 _DATE = re.compile(r"Date\s*:\s*([A-Z][a-z]{2})\w*\s+(\d{1,2}),\s*(\d{4})")
-_TITLES = r"(?:Dr\.|Prof\.?|Professor|Shri|Smt\.?)"
+_TITLES = r"(?:Dr\.?|Prof\.?|Professor|Shri|Smt\.?)"
 NAME = re.compile(rf"{_TITLES}\s+[A-Z][A-Za-z'’\-]*\.?(?:\s+[A-Z][A-Za-z'’\-]*\.?){{0,4}}")
 
 
@@ -332,10 +333,11 @@ def _stance(ex: Extracted, zone: tuple[int, int], within: tuple[int, int] | None
 
 # ---------------------------------------------------------------------------------------------- votes
 _VOTE_SENTENCE = re.compile(r"\bvot(?:ed|es|ing)\b|\bunanimous(?:ly)?\b|\bof the view that the stance\b|"
-                            r"\bexpressed reservations\b|\ball\s+(?:the\s+)?members\b[^.]*\bdecided\b", re.IGNORECASE)
+                            r"\bexpressed reservations\b|\bpreferred the stance\b|\bretained (?:his|her) view\b|"
+                            r"\ball\s+(?:the\s+)?members\b[^.]*\bdecided\b", re.IGNORECASE)
 _SPLIT = re.compile(rf",\s+while\s+(?=\w)|,\s+with\s+(?={_TITLES})")
-_VERB = re.compile(r"\b(?:voted|votes|voting|decided|were of the view|was of the view|expressed reservations)\b|"
-                   r"\bwas unanimous\b", re.IGNORECASE)
+_VERB = re.compile(r"\b(?:voted|votes|voting|decided|were of the view|was of the view|expressed reservations|"
+                   r"preferred|retained)\b|\bwas unanimous\b", re.IGNORECASE)
 _KEEP = re.compile(r"\b(?:keep(?:ing)?|maintain(?:ing)?)\s+(?:the\s+)?(?:policy\s+)?(?:repo\s+)?rate\b|"
                    r"\b(?:policy|repo)\s+rate\s+unchanged\b|\bcontinue\s+with\s+the\s+existing\s+policy\s+rate\b",
                    re.IGNORECASE)
