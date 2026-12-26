@@ -514,6 +514,79 @@ def test_offer_of_sale_is_read_as_an_offer_for_sale():
         "both", Amount(None, D("1500000000")), Amount(D("3000000"), None), None)
 
 
+def test_millions_and_billions_are_the_same_units_as_the_singular():
+    """"millions" is 1000000 and "billions" is 1000000000, wherever "million" and "billion" are read."""
+    total = parse_issue_size("Public Issue of [.] Equity shares aggregating upto Rs 3,300 Millions")
+    assert total == IssueSize("not_stated", None, None, Amount(None, D("3300000000")))
+    both = parse_issue_size(
+        "Initial Public Offer of Fresh Issue of up to 7000 millions and Offer for Sale up to 12,000 millions "
+        "and Anchor Allocation 10,00,000 Equity Shares")
+    assert both == IssueSize("both", Amount(None, D("7000000000")), Amount(None, D("12000000000")), None)
+    parts = parse_issue_size(
+        "Initial Public offer of [.] Equity Shares aggregating upto [.] million comprising a Fresh Issue upto "
+        "Rs.3,000 millions and an Offer for Sale of upto Rs.4,000 millions "
+        "(Including anchor portions of 10,00,000 equity shares)")
+    assert parts == IssueSize("both", Amount(None, D("3000000000")), Amount(None, D("4000000000")), None)
+    shares = parse_issue_size("Fresh Issue of up to 2 millions Equity Shares")
+    assert shares == IssueSize("fresh_only", Amount(D("2000000"), None), None, None)
+    rupees = parse_issue_size("Fresh Issue of Rs 1.5 billions")
+    assert rupees == IssueSize("fresh_only", Amount(None, D("1500000000")), None, None)
+    upper = parse_issue_size("Fresh Issue of RS 1.5 BILLIONS")
+    assert upper == IssueSize("fresh_only", Amount(None, D("1500000000")), None, None)
+
+
+def test_a_plural_unit_on_shares_still_stops_at_a_billion():
+    assert parse_issue_size("Offer for Sale of 1000 millions Equity Shares").ofs is None
+    kept = parse_issue_size("Offer for Sale of 999 millions Equity Shares")
+    assert kept.ofs == Amount(D("999000000"), None)
+    half = parse_issue_size("Offer for Sale of 0.5 billions Equity Shares")
+    assert half.ofs == Amount(D("500000000"), None)
+    assert parse_issue_size("Offer for Sale of 1 billions Equity Shares").ofs is None
+
+
+def _folded(text, fold):
+    """The same sentence in lower case, upper case, or alternating letters. The reader folds case itself."""
+    if fold == "lower":
+        return text.lower()
+    if fold == "upper":
+        return text.upper()
+    chars = []
+    letter = 0
+    for ch in text:
+        if ch.isalpha():
+            chars.append(ch.lower() if letter % 2 == 0 else ch.upper())
+            letter += 1
+        else:
+            chars.append(ch)
+    return "".join(chars)
+
+
+@pytest.mark.parametrize(("unit", "scale"), [
+    ("million", "1000000"), ("millions", "1000000"), ("mn", "1000000"),
+    ("billion", "1000000000"), ("billions", "1000000000"),
+    ("crore", "10000000"), ("crores", "10000000"), ("cr", "10000000"),
+    ("lakh", "100000"), ("lakhs", "100000"), ("lac", "100000"), ("lacs", "100000"),
+])
+@pytest.mark.parametrize("fold", ["lower", "upper", "mixed"])
+def test_each_unit_in_each_case_before_shares_a_stop_a_bracket_and_the_end(unit, scale, fold):
+    """A unit is the same before "shares", before a full stop, before a bracket and at the end of the text."""
+    two = D(2) * D(scale)
+    for body in (f"Fresh Issue of 2 {unit} shares", f"Fresh Issue of 2 {unit} Equity Shares"):
+        got = parse_issue_size(_folded(body, fold))
+        if two >= D("1000000000"):
+            assert got.fresh is None, body
+        else:
+            assert got.fresh == Amount(two, None), body
+    for body in (
+        f"Fresh Issue of 2 {unit}.",
+        f"Fresh Issue of 2 {unit})",
+        f"Fresh Issue of 2 {unit} (staff)",
+        f"Fresh Issue of 2 {unit}",
+    ):
+        got = parse_issue_size(_folded(body, fold))
+        assert got.fresh == Amount(None, two), body
+
+
 def test_anchor_cuts_the_issue_size_sentence():
     text = ("Initial Public Offer of Fresh Issue of up to Rs. 1000 million and offer for sale of up to 400 million "
             "and Anchor Allocation 20,00,000 Equity Shares")

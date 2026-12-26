@@ -20,12 +20,12 @@ The issue-size sentence is cut at the first word starting "includ" or at the wor
 together with an "and" or brackets directly before it. Face value is removed before amounts are read: an optional
 "face value", an optional "of", then a currency amount, an optional "/-", and "each", "per share" or "per equity
 share". "fresh issue", "offer for sale", "offer of sale" and the word "ofs" then split what remains. A repeated mark
-keeps the first part that has an amount. "[.]" is not a number. Units are million and mn (1000000), billion
-(1000000000), crore, crores and cr (10000000), and lakh, lakhs, lac and lacs (100000). A currency sign before a
-number makes it rupees, even when "equity shares" follows its unit. A number with a unit and no currency sign,
-followed by "shares", is shares, unless it comes to 1000000000 or more, when it is no amount. A rupee amount with no
-unit and below 10000000 is not the size of an issue: it is skipped and the next amount in the part is read. A unit
-after a figure, with no currency sign and not followed by "shares", is rupees.
+keeps the first part that has an amount. "[.]" is not a number. Units are million, millions and mn (1000000),
+billion and billions (1000000000), crore, crores and cr (10000000), and lakh, lakhs, lac and lacs (100000). A
+currency sign before a number makes it rupees, even when "equity shares" follows its unit. A number with a unit and
+no currency sign, followed by "shares", is shares, unless it comes to 1000000000 or more, when it is no amount. A
+rupee amount with no unit and below 10000000 is not the size of an issue: it is skipped and the next amount in the
+part is read. A unit after a figure, with no currency sign and not followed by "shares", is rupees.
 
 A price written "<price> to <price>" uses the number directly before "to" and the one after it, whatever stands in
 front of them. If either end cannot be read, both are absent, never one end alone. A single price is both ends. A
@@ -74,12 +74,14 @@ _HEADER_SR = {"sr.no.", "sr.no", "srno", "srno."}
 _SHARE_CAP = Decimal(1_000_000_000)   # a unit followed by "shares" at or above this is no amount
 _RUPEE_FLOOR = Decimal(10_000_000)     # a unitless rupee amount below this is not an issue size
 
-# Longer names first, so "lakh" is not read as "lac" and "crore" is not read as "cr".
-_UNIT_NAME = r"billion|million|crores|crore|lakhs|lacs|lakh|lac|mn|cr"
+# Longer names first, so "millions" is not read as "million", "lakh" is not read as "lac" and "crore" is not
+# read as "cr".
+_UNIT_NAME = r"billions|billion|millions|million|crores|crore|lakhs|lacs|lakh|lac|mn|cr"
 _NUM = r"(?P<num>\d[\d,]*(?:\.\d+)?)"
 _UNIT = rf"(?P<unit>{_UNIT_NAME})\b"
 _UNIT_OF = {
-    "million": Decimal(1_000_000), "mn": Decimal(1_000_000), "billion": Decimal(1_000_000_000),
+    "million": Decimal(1_000_000), "millions": Decimal(1_000_000), "mn": Decimal(1_000_000),
+    "billion": Decimal(1_000_000_000), "billions": Decimal(1_000_000_000),
     "crore": Decimal(10_000_000), "crores": Decimal(10_000_000), "cr": Decimal(10_000_000),
     "lakh": Decimal(100_000), "lakhs": Decimal(100_000), "lac": Decimal(100_000), "lacs": Decimal(100_000),
 }
