@@ -1,0 +1,86 @@
+# ipo.issues: the facts entered by hand (Spec 03 §5.2; issue #681, decided by Anand on 26 Dec 2026, 22:15 IST, and
+# settled by Claude under the standing delegation). Every entry names its source. Nothing here is NSE or BSE data
+# copied from a file: each entry is one date, price or symbol, typed in with where it was read.
+#
+# listing_facts: an EQ or BE issue that no copy of NSE's lists gives a listing date. The issue is found in the lists
+#   by its symbol; the date is used only if it falls 0 to 30 days after the list's closing date (Spec 03 §5.2), and
+#   a fact that isn't used is reported. `trades_as` is the symbol it trades under, read from EQUITY_L for its ISIN and
+#   stored as now_symbol.
+# overrides: an issue in NSE's lists whose listing there came later than its first listing on BSE. The lists' later
+#   NSE listing is replaced, and the issue is marked "Listed on BSE first" (bse_first).
+# hand_issues: IPOs that aren't in NSE's lists at all. Company and ISIN come from EQUITY_L by the symbol (followed
+#   through symbolchange.csv); `company` is used only when EQUITY_L has no row for it.
+# no_longer_trades: a recovered issue whose company has left EQUITY_L, so its symbol can't come from there by name.
+# trades_as: an issue that now trades under another symbol that neither symbolchange.csv nor its name finds.
+# band_from_detail: the list's price band is an older one; the detail record's band is used.
+# no_listing_date: an unlisted row that is not a second IPO (NSE's withdrawal period), so it gets no date.
+# accepted_gaps: ours minus BSE's NoOfIpo per closed listing year from 2019, as accepted at the first load (Spec 03
+#   §5.2). A year with an entry blocks a load whose gap is larger; a year with none is a first load, and its gap is
+#   reported (named) for this file. The years from 2019 together must stay within 2% of BSE either way.
+# bse_listing_gaps: 2017 and 2018, ours minus the number of BSE's listings, which must match Spec 03 §3 item 10.
+
+listing_facts:
+  - symbol: SWSL
+    listed: 2019-08-20
+    trades_as: SWSOLAR
+    source: NSE daily price file of 20 Aug 2019 (trades as SWSOLAR); EQUITY_L gives SWSOLAR's listing date as 20 Aug 2019
+  - symbol: DCX
+    listed: 2022-11-11
+    trades_as: DCXINDIA
+    source: NSE daily price file of 11 Nov 2022 (trades as DCXINDIA); EQUITY_L gives DCXINDIA's listing date as 11 Nov 2022
+
+overrides:
+  - symbol: CAMS
+    listed: 2020-10-01
+    price: 1230
+    source: https://www.business-standard.com/article/news-cm/cams-jumps-on-debut-120100100318_1.html (price and BSE debut, 1 Oct 2020)
+  - symbol: PROTEAN
+    listed: 2023-11-13
+    price: 792
+    source: https://www.business-standard.com/markets/ipo/protean-egov-technologies-ltd-ipo-14537
+
+hand_issues:
+  - symbol: ICICIPRULI
+    opened: 2016-09-19
+    closed: 2016-09-21
+    listed: 2016-09-29
+    price: 334
+    company: ICICI Prudential Life Insurance Company Limited
+    source: NSE detail record for the dates; listing and price as in the project doc "Handoff - 25 Dec 18:05"
+  - symbol: PNBHOUSING
+    opened: 2016-10-25
+    closed: 2016-10-27
+    listed: 2016-11-07
+    price: 775
+    source: https://business-standard.com/article/news-cm/pnb-housing-finance-raises-rs-891-25-crore-from-anchor-investors-116102500187_1.html (dates); price and listing as in the project doc "Handoff - 25 Dec 18:05"
+
+trades_as:
+  - symbol: BURGERKING
+    now: RBA
+    source: EQUITY_L lists RBA (Restaurant Brands Asia Limited) with Burger King India's listing date, 14 Dec 2020
+
+band_from_detail:
+  - symbol: RUNWALENTR
+    source: the list's band is an older one; the detail record's band (290 to 305) is the offer's (issue #681)
+
+no_listing_date:
+  - symbol: RSL
+    source: NSE's "Issue Withdrawal Period" row (12 to 16 Mar 2026); the real issue is the 9 to 11 Mar row (Spec 03 §3 item 18)
+
+accepted_gaps:          # measured at the first full load on dev, 27 Dec 2026 (task run 331), each named on #681
+  2019: 0
+  2020: 0
+  2021: 0
+  2022: 0
+  2023: 0
+  2024: -1              # Ola Electric Mobility is on BSE's list and not matched in ours
+  2025: -1              # National Securities Depository (NSDL) is on BSE's list and not matched in ours
+
+bse_listing_gaps:
+  2017: 2     # CDSL and BSE Ltd listed only on NSE (Spec 03 §3 item 10)
+  2018: 0
+
+no_longer_trades:
+  - symbol: ISEC
+    name: ICICI Securities Limited
+    source: Spec 03 §3 items 9 and 11 (Data Audit 03 saved files; last NSE trade March 2025)
