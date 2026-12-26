@@ -271,7 +271,7 @@ class EquityCallText(Task):
                 call.problem = "text_mismatch"
                 continue
             try:
-                call.analysis = turns.analyse(ct.extracted, ct.labels)
+                call.analysis = turns.analyse(ct.extracted, ct.labels, ct.line_labels)
                 call.text = ct.extracted.text
                 # the text with its blocks cut where a turn opens inside a paragraph (#542): the same text, `ct.extracted`'s
                 # own blocks for a call without an inline label

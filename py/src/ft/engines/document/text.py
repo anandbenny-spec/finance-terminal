@@ -468,12 +468,37 @@ def _call_label(raw: str) -> tuple[str, str] | None:
     return form, "alone:" + low
 
 
+# "Name, Company" alone on its line (Tata Steel's analysts, Q2 FY27): every question sat inside the moderator's or a
+# manager's turn. `label` never takes this form, because a label it took would start a paragraph and change the canonical
+# text, which is fixed once a call is chunked. So the lines are only listed here (`CallSpeakers.lines`), and the turns are
+# opened on the canonical text (`ft.equity.calls.turns`). A line counts when the name has two to four capitalised words
+# (an honorific aside), the company one to six words with no colon and no sentence ending, and the same line stands alone
+# at least twice (a participants list names each person once).
+_CALL_NAME_LINE = re.compile(
+    rf"^(?:{_CALL_HON}\s+)?(?P<name>[A-Z][A-Za-z.'\u2019\-]*(?:\s+[A-Z][A-Za-z.'\u2019\-]*){{1,3}})\s*,\s*"
+    rf"(?P<firm>[A-Z][A-Za-z0-9.&'\u2019\-]*(?:\s+[A-Za-z0-9.&'\u2019\-]+){{0,5}})\s*$")
+_CALL_NAME_LINE_NOT = {"thank", "thanks", "yes", "no", "okay", "ok", "sir", "madam", "ladies", "gentlemen", "good", "hello",
+                       "moderator", "operator", "management", "analyst", "participant", "question", "answer"}
+
+
+def _name_line(raw: str) -> str | None:
+    """A "Name, Company" line, spaces collapsed, or None."""
+    line = " ".join(_CALL_BULLET.sub("", raw).split())
+    m = _CALL_NAME_LINE.match(line)
+    if not m or m.group("firm").endswith((".", "?", "!")):
+        return None
+    if any(w.lower().strip(".") in _CALL_NAME_LINE_NOT | _CALL_NOT_NAME for w in m.group("name").split()):
+        return None
+    return line
+
+
 @dataclass(frozen=True)
 class CallSpeakers:
     """The speaker-label lines of one transcript: how many, in which forms, and a reader for `pdf_text_pages`."""
     count: int
     patterns: dict[str, int]
     names: frozenset[str]            # the lower-cased names that stand alone on their lines at least twice
+    lines: frozenset[str] = frozenset()   # "Name, Company" lines that stand alone at least twice (read by the turns)
 
     def label(self, line: str) -> str | None:
         """The speaker label opening `line` ("Name:" forms always; a name alone on its line if it repeats), or None."""
@@ -487,6 +512,7 @@ class CallSpeakers:
 def call_speakers(pages: list[str]) -> CallSpeakers:
     """Count a transcript's speaker-label lines over its page texts (the audit kit's V2 count)."""
     n, forms, patterns = 0, {}, Counter()
+    name_lines: Counter = Counter()
     where: dict[str, list[int]] = {}
     edge: Counter = Counter()
     for pi, page in enumerate(pages):
@@ -495,6 +521,8 @@ def call_speakers(pages: list[str]) -> CallSpeakers:
         for raw in page.splitlines():
             found = _call_label(raw)
             if not found:
+                if (nl := _name_line(raw)) is not None:
+                    name_lines[nl] += 1
                 continue
             form, key = found
             if not key.startswith("alone:"):
@@ -515,7 +543,7 @@ def call_speakers(pages: list[str]) -> CallSpeakers:
         n += len(hits)
         patterns[forms[key]] += len(hits)
         names.add(key[6:])
-    return CallSpeakers(n, dict(patterns), frozenset(names))
+    return CallSpeakers(n, dict(patterns), frozenset(names), frozenset(k for k, c in name_lines.items() if c >= 2))
 
 
 def _furniture(pages: list[list[str]]) -> set[str]:
