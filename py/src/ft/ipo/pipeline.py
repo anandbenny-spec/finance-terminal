@@ -5,12 +5,21 @@ Two layers. `fragments` walks each page with pypdf's `extract_text` visitor and 
 transformation matrix, and y is the distance down from the top of the page's media box. Blank
 pieces are dropped. `rows_from` never opens a PDF, so it can be fed invented pieces.
 
-Plain text runs a company's name into its lead manager. The columns are separated by x.
-On the 16 October 2026 file the columns start at about 52 to 62 (number), 78.6 (company),
-197.5 (lead manager), 320 to 337 (type), 392 to 403 (received) and 463 to 488 (last). The
-boundaries that sit between those starts are 70, 190, 318, 385 and 455. A piece on a boundary
-belongs to the column that starts there. A layout that moves a column across a boundary fails,
-because the row then lacks the field that boundary was holding.
+Plain text runs a company's name into its lead manager. The columns are separated by x, and
+each table's header row says where (IPO-07, 27 Dec 2026: SEBI's report of 24 December 2026 moved
+to a landscape page, and its observations table has columns of its own). The header row is the
+"S.No" mark and the labels within 9 points above or below it. They are split into five columns
+at the four widest gaps between their left edges, so a label over two or three lines stays one
+column, and each boundary is halfway between two neighbouring columns' left edges. A row takes
+the columns of the nearest header row above it, on its page or an earlier one. Five or more
+labels that don't make five columns at least 30 points apart are a layout error. A header row
+with fewer labels, or none above the row, means the 16 October 2026 columns: number below 70,
+then company, lead manager, type, received and last at 190, 318, 385 and 455. On that file the
+columns start at about 52 to 62, 78.6, 197.5, 320 to 337, 392 to 403 and 463 to 488; on the
+24 December file at 62 to 65, 89.8, 299.9, 509.9, 607 to 620 and 704 to 717. The number column
+stays below 70 in both. A piece on a boundary belongs to the column that starts there. A layout
+that moves a column across a boundary fails, because the row then lacks the field that boundary
+was holding.
 
 The number in the number column is the row's height. A company or a lead manager wraps over
 two or three lines, above and below that height. Each other piece on that page goes to the
@@ -31,15 +40,16 @@ text. The page, then the height, decides. A heading low on one page still owns t
 top of the next. `I.` then "under process" is under_process. `II.` then a clarification is
 clarification. `III)` then an exchange or an in-principle approval is exchange_approval.
 `IV)` then a regulator is other_regulators. `V)` then abeyance is abeyance.
-`VI)` then an observation is observations. A longer numeral is tried before a shorter one.
+`VI)` then an observation is observations. The 24 December 2026 file writes each marker as
+"Section I:", "Section II:" and so on, with the same keywords. A longer numeral is tried before a shorter one.
 A section keeps going across a page break. Numbers start again at 1 in each section. A section
 can have no rows. A line that merely mentions one of these phrases is not a heading: the marker
 has to open the line, and the keyword has to be on that line or the next line of the same page.
 
-`as_on` is the date in "As on October 16, 2026". A cell date is "29 December 2025" (a full
+`as_on` is the date in "As on October 16, 2026" or "As on 24 December 2026". A cell date is "29 December 2025" (a full
 month or its first three letters). An empty last cell, in any section, gives `last_text` None
 and `last_on` None. In observations the last column is a sentence. When it ends
-"on 13-10-2026", `last_text` is that sentence and `last_on` is the date. When it does not end
+"on 13-10-2026" or "on 18 December 2026", `last_text` is that sentence and `last_on` is the date. When it does not end
 with a date, `last_text` is the sentence and `last_on` is None. A date there that is not a
 real day is a layout error. In every other section a last cell that is not empty is a date,
 `last_text` is None and `last_on` is the date, and anything else is a layout error. Company,
@@ -50,7 +60,8 @@ when more than one as-on date is printed, when a row sits above every heading, w
 in a section do not run 1, 2, 3, when a row lacks a company, a lead manager, a type or a
 received date, when a last cell outside observations is not a date, when an observations date
 is not a real day, or when the company or the lead manager does not start within 6 points of
-the row above. Exactly 6 still agrees. The first row has nothing above it. The start is the
+the row above in the same table. Exactly 6 still agrees. The first row of a table that has its
+own header row has nothing above it. The start is the
 left edge of the top line, so a later line of a wrap is not a new column.
 
 Pieces of one line are joined on their gap. A character is taken to be 4.5 points wide, which
@@ -64,15 +75,21 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 from io import BytesIO
+from itertools import pairwise
 
 from pypdf import PdfReader
 
-# x below 70 is the row number. Each later boundary is the left edge of the next column.
+# x below 70 is the row number. Each later boundary is the left edge of the next column. These are the 16 October 2026
+# file's boundaries, used where no header row names the columns.
 _NUMBER_AT = 70
 _COMPANY_AT = 190
 _LEAD_AT = 318
 _TYPE_AT = 385
 _RECEIVED_AT = 455
+_DEFAULT_CUTS = (_COMPANY_AT, _LEAD_AT, _TYPE_AT, _RECEIVED_AT)
+_LABELS = 5         # a header row names five columns after the number
+_LABEL_BAND = 9     # a header label sits within this many points above or below its row's number mark
+_MIN_COLUMN = 30    # two header columns start at least this far apart (the narrowest, a date, is about 60)
 
 _NEAR = 16          # a piece further than this from every number and header mark on its page is not in a row
 _SLACK = 6          # a company or lead manager may start up to 6 points from the row above
@@ -87,21 +104,24 @@ _MONTHS.update({name[:3]: i for name, i in list(_MONTHS.items())})
 _MONTHS["sept"] = 9
 
 _AS_ON = re.compile(r"As on\s+([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})", re.IGNORECASE)
+_AS_ON_DAY = re.compile(r"As on\s+(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})", re.IGNORECASE)
 _LONG_DATE = re.compile(r"(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\Z")
 _NUMBER = re.compile(r"(\d+)\.?\Z")
 # "S.No", "S. No.", "SNo", "Sr. No.", in any mix of dots, spaces and capitals.
 _HEADER_NO = re.compile(r"S\.?\s*r?\.?\s*No\.?", re.IGNORECASE)
 _VI_LAST = re.compile(r".*\bon\s+(\d{1,2})-(\d{1,2})-(\d{4})\.?\Z", re.IGNORECASE | re.DOTALL)
+_VI_LAST_LONG = re.compile(r".*\bon\s+(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\.?\Z", re.IGNORECASE | re.DOTALL)
 
-# Longer numerals first, so VI) is not read as V) and III) is not read as I.
+# Longer numerals first, so VI) is not read as V) and III) is not read as I. The 24 December 2026 file writes each
+# heading as "Section I:", "Section II:" and so on.
 _MARKERS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = (
-    ("observations", re.compile(r"VI\)"), re.compile(r"observation", re.IGNORECASE)),
-    ("abeyance", re.compile(r"V\)"), re.compile(r"abeyance", re.IGNORECASE)),
-    ("other_regulators", re.compile(r"IV\)"), re.compile(r"regulator", re.IGNORECASE)),
-    ("exchange_approval", re.compile(r"III\)"),
+    ("observations", re.compile(r"VI\)|Section\s+VI:"), re.compile(r"observation", re.IGNORECASE)),
+    ("abeyance", re.compile(r"V\)|Section\s+V:"), re.compile(r"abeyance", re.IGNORECASE)),
+    ("other_regulators", re.compile(r"IV\)|Section\s+IV:"), re.compile(r"regulator", re.IGNORECASE)),
+    ("exchange_approval", re.compile(r"III\)|Section\s+III:"),
      re.compile(r"exchange|in-principle|in principle", re.IGNORECASE)),
-    ("clarification", re.compile(r"II\."), re.compile(r"clarif", re.IGNORECASE)),
-    ("under_process", re.compile(r"I\."), re.compile(r"under\s+process", re.IGNORECASE)),
+    ("clarification", re.compile(r"II\.|Section\s+II:"), re.compile(r"clarif", re.IGNORECASE)),
+    ("under_process", re.compile(r"I\.|Section\s+I:"), re.compile(r"under\s+process", re.IGNORECASE)),
 )
 
 
@@ -229,13 +249,16 @@ def _as_on(lines: list[_Line]) -> date:
     found: list[tuple[int, date]] = []
     for index, line in enumerate(lines):
         texts = [line.text]
-        if _AS_ON.search(line.text) is None and index + 1 < len(lines) and lines[index + 1].page == line.page:
+        if _AS_ON.search(line.text) is None and _AS_ON_DAY.search(line.text) is None and index + 1 < len(lines) and lines[index + 1].page == line.page:
             texts.append(f"{line.text} {lines[index + 1].text}")
         for text in texts:
             match = _AS_ON.search(text)
-            if match is None:
+            if match is not None:
+                parsed = _written_date(match.group(2), match.group(1), match.group(3))
+            elif (match := _AS_ON_DAY.search(text)) is not None:
+                parsed = _written_date(match.group(1), match.group(2), match.group(3))
+            else:
                 continue
-            parsed = _written_date(match.group(2), match.group(1), match.group(3))
             if parsed is not None:
                 found.append((line.page, parsed))
             break
@@ -282,18 +305,37 @@ def _headings(lines: list[_Line]) -> list[tuple[int, float, str]]:
     return found
 
 
-def _column(x: float) -> str:
+def _column(x: float, cuts: tuple[float, float, float, float] = _DEFAULT_CUTS) -> str:
     if x < _NUMBER_AT:
         return "number"
-    if x < _COMPANY_AT:
+    if x < cuts[0]:
         return "company"
-    if x < _LEAD_AT:
+    if x < cuts[1]:
         return "lead"
-    if x < _TYPE_AT:
+    if x < cuts[2]:
         return "type"
-    if x < _RECEIVED_AT:
+    if x < cuts[3]:
         return "received"
     return "last"
+
+
+def _header_cuts(mark: _Frag, frags: list[_Frag]) -> tuple[float, float, float, float] | None:
+    """The column boundaries a header row names, or None when it holds fewer than five labels.
+
+    The labels are the pieces right of the number column within `_LABEL_BAND` points of the "S.No" mark. A label
+    can wrap over two or three lines, so the labels are split into five columns at the four widest gaps between
+    their left edges. Each boundary is halfway between the left edges of two neighbouring columns' labels. Five or
+    more labels that don't split into five columns at least `_MIN_COLUMN` points apart are a layout error."""
+    labels = sorted(frag.x for frag in frags
+                    if frag is not mark and frag.page == mark.page and frag.x >= _NUMBER_AT
+                    and abs(frag.y - mark.y) <= _LABEL_BAND)
+    if len(labels) < _LABELS:
+        return None
+    gaps = sorted(range(1, len(labels)), key=lambda i: labels[i] - labels[i - 1], reverse=True)[:_LABELS - 1]
+    starts = [labels[0], *(labels[i] for i in sorted(gaps))]
+    if any(right - left < _MIN_COLUMN for left, right in pairwise(starts)):
+        raise LayoutError(mark.page, "the header row doesn't name five columns")
+    return tuple((left + right) / 2 for left, right in pairwise(starts))  # type: ignore[return-value]
 
 
 def _header_mark(frag: _Frag) -> bool:
@@ -377,16 +419,18 @@ class _Built:
     received_on: date
     last_text: str | None
     last_on: date | None
+    table: int = 0          # the header row whose columns read it (0: the 16 October columns)
 
 
-def _build(anchor: _Frag, pieces: list[_Frag], headings: list[tuple[int, float, str]]) -> _Built:
+def _build(anchor: _Frag, pieces: list[_Frag], headings: list[tuple[int, float, str]],
+           cuts: tuple[float, float, float, float] = _DEFAULT_CUTS, table: int = 0) -> _Built:
     number = _NUMBER.fullmatch(anchor.text)
     if number is None:
         raise LayoutError(anchor.page, "row number is not a whole number")
     position = int(number.group(1))
     grouped: dict[str, list[_Frag]] = {}
     for frag in pieces:
-        column = _column(frag.x)
+        column = _column(frag.x, cuts)
         if column == "number":
             continue
         grouped.setdefault(column, []).append(frag)
@@ -412,7 +456,13 @@ def _build(anchor: _Frag, pieces: list[_Frag], headings: list[tuple[int, float, 
         last_on = None
     elif section == "observations":
         match = _VI_LAST.fullmatch(last)
-        if match is None:
+        long_match = None if match is not None else _VI_LAST_LONG.fullmatch(last)
+        if long_match is not None:
+            last_on = _written_date(long_match.group(1), long_match.group(2), long_match.group(3))
+            if last_on is None:
+                raise LayoutError(anchor.page, f"row {position} observations date is not a real day")
+            last_text = last
+        elif match is None:
             last_text = last
             last_on = None
         else:
@@ -424,7 +474,7 @@ def _build(anchor: _Frag, pieces: list[_Frag], headings: list[tuple[int, float, 
         last_on = _need_date(last, anchor.page, f"row {position} lacks a last date")
         last_text = None
     return _Built(anchor.page, anchor.y, section, position, company, company_x, lead, lead_x,
-                  issue_type, received_on, last_text, last_on)
+                  issue_type, received_on, last_text, last_on, table)
 
 
 def _check_run(section: str, group: list[_Built]) -> None:
@@ -458,10 +508,22 @@ def rows_from(parts: Iterable[tuple[object, object, object, object]]) -> Status:
         if anchor is None or id(anchor) in header_ids:
             continue
         buckets[id(anchor)].append(frag)
-    built = [_build(anchor, buckets[id(anchor)], headings) for anchor in anchors]
+    tables = sorted(((mark.page, mark.y, n, _header_cuts(mark, frags)) for n, mark in enumerate(headers, start=1)),
+                    key=lambda t: (t[0], t[1]))
+
+    def table_of(anchor: _Frag) -> tuple[tuple[float, float, float, float], int]:
+        """The header row above the anchor, on its page or an earlier one: its columns, or the 16 October ones."""
+        above = [t for t in tables if (t[0], t[1]) < (anchor.page, anchor.y)]
+        if not above or above[-1][3] is None:
+            return _DEFAULT_CUTS, 0
+        return above[-1][3], above[-1][2]
+
+    built = [_build(anchor, buckets[id(anchor)], headings, *table_of(anchor)) for anchor in anchors]
     built.sort(key=lambda row: (row.page, row.y, row.position))
     previous: _Built | None = None
     for row in built:
+        if previous is not None and row.table != previous.table:
+            previous = None                              # a header row that names its columns starts a new table
         if previous is not None and abs(row.company_x - previous.company_x) > _SLACK:
             raise LayoutError(row.page, "company column does not start within 6 points of the row above")
         if previous is not None and abs(row.lead_x - previous.lead_x) > _SLACK:

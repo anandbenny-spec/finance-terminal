@@ -98,6 +98,10 @@ SITES: tuple[Site, ...] = (
     # SEC EDGAR (data.sec.gov, www.sec.gov): under 10 requests a second, each with the declared User-Agent its caller
     # passes from the SEC_USER_AGENT secret (SEC's fair-access rules; Architecture 02 §1.5; Spec 02A.1 §2, US-01).
     Site("sec", ("sec.gov",), 0.15),
+    # SEBI (www.sebi.gov.in): the weekly processing-status report and the RHP list (Spec 03 §2, §5.1; Data Audit 03
+    # I19, I20, I24). About 1-2 s apart, as the audit kit's T6 fetched it; a plain client passed from GitHub's runners
+    # in the audit's G1 add-on (21 Oct 2026). IPO-07.
+    Site("sebi", ("sebi.gov.in",), 1.0, 1.0),
 )
 
 # Earnings-call transcripts the companies host themselves, reached only from a link in their own exchange filing or a
@@ -483,16 +487,18 @@ class Fetcher:
         raise FetchError(record, f"HTTP {r.status}", r.status)
 
     def post(self, url: str, data: Mapping[str, str], *, source: str, record_url: str,
-             media_type: str | None = None, ext: str | None = None, content_date: date | None = None) -> Fetched:
+             media_type: str | None = None, ext: str | None = None, content_date: date | None = None,
+             headers: Mapping[str, str] | None = None) -> Fetched:
         """A form post (the RBI's Annual Policy page for an earlier fiscal year). `record_url` names what was asked
         for (e.g. the page's URL with `#hdnYear=2020`): it is what ops.http_cache and core.raw_file record, since the
         form's fields (ASP.NET view state) are neither stable nor worth keeping. No validators: a post isn't
-        conditional, but a body identical to the last one is still no new raw file."""
+        conditional, but a body identical to the last one is still no new raw file. `headers` go on the request only
+        (SEBI's listing pages answer their own page's XMLHttpRequest post: ipo.pipeline, IPO-07)."""
         if record_url == url:
             raise ValueError("a form post needs its own record_url (the URL alone doesn't say what was asked for)")
         source_id = self._source_id(source)
         cached = self._cached(record_url, source_id)
-        r = self.http.get(url, record_url=record_url, data=dict(data), stats=self.counts)
+        r = self.http.get(url, record_url=record_url, data=dict(data), headers=dict(headers or {}), stats=self.counts)
         if r.status == 200:
             return self._store(r, url, source, source_id, cached, media_type, ext, content_date)
         raise FetchError(record_url, f"HTTP {r.status}", r.status)
