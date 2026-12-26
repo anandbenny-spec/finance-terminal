@@ -253,3 +253,10 @@ cmdbar.examples:
   overdue_after: 3 days
   uses_nse: false
   enabled: true
+ipo.issues:
+  description: Every mainboard IPO opened since 2016 from NSE's issue lists, with each issue's terms from its detail record, IPOs filed under a later bond recovered from BSE's listings, and the yearly count checked against BSE's
+  # IPO-03 (#681, Spec 03 §5.1): weekly; daily only while a stored issue is open, awaiting listing or opening within 7
+  # days (the task's own due() adds that condition). Never visitor-refreshable: it calls NSE.
+  workflows: {daily: every 16 hours, weekly: every 6 days}
+  overdue_after: 10 days
+  uses_nse: true
