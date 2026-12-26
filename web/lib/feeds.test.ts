@@ -48,7 +48,7 @@ describe("module 2's surfaces (2A-26, #132)", () => {
   // US-06 (#405) adds the US slice's four page surfaces: unpublished until Anand's flip, and out of the status bar's count until
   // production's runs (US-07) have left a freshness row for each us.* task.
   it("holds only the Earnings calls, segment-changes and US slice previews in PREVIEW_FEEDS, out of the status bar's count", () => {
-    expect(Object.keys(PREVIEW_FEEDS)).toEqual(["calls", "segmentChanges", "kpiChanges", "usScreener", "usScreenerImplied", "usCompany", "usValuation"]);
+    expect(Object.keys(PREVIEW_FEEDS)).toEqual(["calls", "segmentChanges", "kpiChanges", "usScreener", "usScreenerImplied", "usCompany", "usValuation", "ipos", "ipoStats", "ipoPipeline"]);
     for (const task of Object.values(PREVIEW_FEEDS).flat()) expect(liveTasks()).not.toContain(task);
     expect(PREVIEW_FEEDS.segmentChanges).toEqual(["equity.segment_changes"]);
     // DD-06 (#514): the KPI-table pilot's panel, fed by its one hand-run task.

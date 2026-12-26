@@ -11,6 +11,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }), usePa
 
 import { CitationChip, Passage } from "@/components/ai/CitationChip";
 import { AnswerView } from "@/components/cmdbar/AnswerView";
+import { CommandBar } from "@/components/cmdbar/CommandBar";
 import { GatedSlot } from "@/components/cmdbar/CommandBarSlot";
 import { CommandBarSlotView, HIDDEN_SLOT_CLASS } from "@/components/cmdbar/SlotView";
 import { TopBar } from "@/components/shell/TopBar";
@@ -33,7 +34,8 @@ describe("the flag-off test (Spec 07 §10 item 5): hidden, the top bar is unchan
   it("renders the empty slot exactly as main had it, and nothing of the box", () => {
     const out = html(<TopBar />);
     expect(out.match(/data-slot="command-bar"/g)).toHaveLength(1);
-    expect(out).toContain(`<a class="flex min-h-6 items-center gap-2 font-mono text-ui font-medium whitespace-nowrap text-ink-1 no-underline lg:min-w-50" href="/"><span aria-hidden="true" class="size-2 shrink-0 bg-highlight"></span>Finance Terminal</a>${MAIN_SLOT}<div class="ml-auto flex items-center justify-end md:ml-0 lg:min-w-50"></div></header>`);
+    expect(out).toContain(`<a class="flex min-h-6 min-w-6 items-center gap-2 font-mono text-ui font-medium whitespace-nowrap text-ink-1 no-underline lg:min-w-50" href="/"><span aria-hidden="true" class="size-2 shrink-0 bg-highlight"></span><span class="topbar-wordmark-name">Finance Terminal</span></a>${MAIN_SLOT}<div class="ml-auto flex items-center justify-end gap-2 md:ml-0 lg:min-w-50">`);
+    expect(out).toContain('aria-label="Switch to light theme"');
     expect(text(out)).toBe("Menu Finance Terminal");
     expect(out).not.toMatch(/<input|cmdk|Ctrl K|⌘K|Search and ask/);
   });
@@ -69,6 +71,33 @@ describe("the box, shown (Design 01 §4.6)", () => {
   });
   it("takes back the gap below md, so a visitor's top bar fits 320 px", () => {
     expect(out).toMatch(/data-slot="command-bar" class="[^"]*max-md:-mr-3/);
+  });
+});
+
+describe("the first render reads no clock", () => {
+  it("does not call new Date() with no arguments or Date.now() when CommandBar is rendered to static markup", () => {
+    const RealDate = Date;
+    let clockReads = 0;
+    function CountingDate(this: unknown, ...args: unknown[]) {
+      if (!new.target) return RealDate();
+      if (args.length === 0) clockReads += 1;
+      return new (RealDate as new (...a: unknown[]) => Date)(...args);
+    }
+    CountingDate.now = () => {
+      clockReads += 1;
+      return RealDate.now();
+    };
+    CountingDate.parse = RealDate.parse;
+    CountingDate.UTC = RealDate.UTC;
+    CountingDate.prototype = RealDate.prototype;
+    const previous = globalThis.Date;
+    globalThis.Date = CountingDate as unknown as DateConstructor;
+    try {
+      renderToStaticMarkup(<CommandBar />);
+    } finally {
+      globalThis.Date = previous;
+    }
+    expect(clockReads).toBe(0);
   });
 });
 

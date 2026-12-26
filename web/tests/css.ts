@@ -15,9 +15,18 @@ export function readWeb(relative: string): string {
 
 /** Custom properties declared in the first `:root { … }` block, values with whitespace collapsed. */
 export function rootVariables(css: string): Map<string, string> {
+  return blockVariables(css, /:root\s*\{/, "no :root block");
+}
+
+/** Custom properties declared in the first `html.light { … }` block (the light palette overrides). */
+export function lightVariables(css: string): Map<string, string> {
+  return blockVariables(css, /html\.light\s*\{/, "no html.light block");
+}
+
+function blockVariables(css: string, opener: RegExp, missing: string): Map<string, string> {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const start = text.search(/:root\s*\{/);
-  if (start < 0) throw new Error("no :root block");
+  const start = text.search(opener);
+  if (start < 0) throw new Error(missing);
   const open = text.indexOf("{", start);
   const close = text.indexOf("}", open);
   const vars = new Map<string, string>();

@@ -1056,6 +1056,186 @@ export type CitationPageRow = {
   page_url: string;
 };
 
+// IPO tracker. The database views are not built yet: these rows are the contract they will match.
+// Dates are YYYY-MM-DD. Instants (`book_as_on`, `as_on`) are ISO 8601 with an offset. Money is full rupees.
+// `return_listing`, `excess_nifty_ipo` and `excess_nifty_50` are measured from the first day's closing price.
+// `return_issue` is measured from the issue price. `now_symbol` is set only when the symbol changed.
+// `last_traded` is set only when the company no longer trades. Listing gains and returns are fractions (0.2 is 20%).
+
+/** api.ipos: one mainboard IPO. The list page reads this view and no other IPO view. */
+export type IpoRow = {
+  slug: string;
+  company: string;
+  symbol: string | null;
+  status: "upcoming" | "open" | "closed" | "listed";
+  open_date: string;
+  close_date: string;
+  listing_date: string | null;
+  price_low: Num;
+  price_high: Num;
+  issue_price: Num;
+  lot_size: Num;
+  issue_rupees: Num;
+  industry: string | null;
+  total_times: Num;
+  times_derived: boolean;
+  book_state: "final" | "live" | "held" | "none";
+  book_as_on: string | null;
+  listing_gain_open: Num;
+  listing_gain_close: Num;
+  listing_note: string | null;
+  return_listing: Num;
+  return_issue: Num;
+  return_date: string | null;
+  excess_nifty_ipo: Num;
+  excess_nifty_50: Num;
+  return_note: string | null;
+  now_symbol: string | null;
+  last_traded: string | null;
+};
+
+/** api.ipo: one IPO's offer terms, dates and prospectus. The issue page reads this; the list does not. */
+export type IpoDetailRow = IpoRow & {
+  isin: string | null;
+  exchanges: string[];
+  registrar: string | null;
+  lead_managers: string | null;
+  face_value: Num;
+  split_kind: "both" | "fresh_only" | "ofs_only" | "not_stated" | "no_text";
+  fresh_shares: Num;
+  fresh_rupees: Num;
+  ofs_shares: Num;
+  ofs_rupees: Num;
+  allotment_date: string | null;
+  refund_date: string | null;
+  demat_date: string | null;
+  prospectus_url: string | null;
+  prospectus_source: "NSE" | "SEBI" | null;
+  company_slug: string | null;
+};
+
+/** api.ipo_subscription: one category of one day's book. */
+export type IpoSubscriptionRow = {
+  slug: string;
+  book_date: string;
+  as_on: string | null;
+  is_final: boolean;
+  sort: number;
+  category: string;
+  label: string;
+  offered: Num;
+  bid: Num;
+  times: Num;
+  times_derived: boolean;
+};
+
+/** api.ipo_returns: one horizon of one IPO, from the issue price or the first day's close. */
+export type IpoReturnRow = {
+  slug: string;
+  base: "issue" | "listing_close";
+  on_date: string | null;
+  horizon: "m1" | "m3" | "m6" | "y1" | "y2" | "y3" | "y4" | "y5" | "latest";
+  state: "ok" | "pending" | "ended" | "missing" | "held" | "no_issue_price";
+  value: Num;
+  nifty_ipo: Num;
+  nifty_50: Num;
+  excess_nifty_ipo: Num;
+  excess_nifty_50: Num;
+};
+
+/** api.ipo_prices: one close, daily or weekly, and the relative lines beside it. `close` is a price, never null. */
+export type IpoPriceRow = {
+  slug: string;
+  trade_date: string;
+  close: number;
+  is_weekly: boolean;
+  rel: Num;
+  nifty_ipo_rel: Num;
+  nifty_50_rel: Num;
+};
+
+/** One year of api.ipo_years. */
+export type IpoYear = {
+  year: 1 | 2 | 3 | 4 | 5;
+  on_date: string | null;
+  state: IpoReturnRow["state"];
+  value: Num;
+  from_issue: Num;
+  nifty_50: Num;
+  excess_nifty_50: Num;
+};
+
+/** api.ipo_years: an IPO's issue and listing prices and each year since. */
+export type IpoYearsRow = {
+  slug: string;
+  company: string;
+  symbol: string | null;
+  now_symbol: string | null;
+  listing_date: string;
+  industry: string | null;
+  issue_price: Num;
+  listing_close: Num;
+  last_traded: string | null;
+  note: string | null;
+  years: IpoYear[];
+};
+
+/** api.ipo_horizon_stats: how a year's IPOs have done, already aggregated. */
+export type IpoHorizonStatRow = {
+  key: string;
+  sort: number;
+  year: 1 | 2 | 3 | 4 | 5;
+  issues: number;
+  n: number;
+  ended: number;
+  mean: Num;
+  median: Num;
+  median_nifty_50: Num;
+  median_excess: Num;
+  share_ahead: Num;
+  share_below_listing: Num;
+  share_below_issue: Num;
+};
+
+/** api.ipo_lead: the share ahead of the Nifty 50 at each year from 2 on. */
+export type IpoLeadRow = {
+  group: "ahead" | "behind";
+  year: 2 | 3 | 4 | 5;
+  n: number;
+  ended: number;
+  share_ahead: Num;
+  median_excess: Num;
+};
+
+/** api.ipo_stats: a year's or a size bucket's listing-day record. `money` is full rupees. */
+export type IpoStatRow = {
+  kind: "year" | "bucket";
+  key: string;
+  sort: number;
+  issues: number;
+  money: Num;
+  money_issues: number;
+  n_gain: number;
+  median_open: Num;
+  median_close: Num;
+  share_below_open: Num;
+  share_below_close: Num;
+};
+
+/** api.ipo_pipeline: one company in one section of the offer pipeline. */
+export type IpoPipelineRow = {
+  as_on: string;
+  section: "under_process" | "clarification" | "exchange_approval" | "other_regulators" | "abeyance" | "observations";
+  position: number;
+  company: string;
+  lead_manager: string;
+  issue_type: string;
+  received_on: string;
+  last_text: string | null;
+  last_on: string | null;
+  pdf_url: string;
+};
+
 /** The slice of the `api` schema typed so far, for supabase-js: the shell's views (C2), the policy pages' (A1, C3, C4, Pass 1b). */
 export type ApiDatabase = {
   api: {
@@ -1114,6 +1294,16 @@ export type ApiDatabase = {
       citation_pages: View<CitationPageRow>;
       call_guidance: View<CallGuidanceRow>;
       guidance_hit_rates: View<GuidanceHitRateRow>;
+      ipos: View<IpoRow>;
+      ipo: View<IpoDetailRow>;
+      ipo_subscription: View<IpoSubscriptionRow>;
+      ipo_returns: View<IpoReturnRow>;
+      ipo_prices: View<IpoPriceRow>;
+      ipo_years: View<IpoYearsRow>;
+      ipo_horizon_stats: View<IpoHorizonStatRow>;
+      ipo_lead: View<IpoLeadRow>;
+      ipo_stats: View<IpoStatRow>;
+      ipo_pipeline: View<IpoPipelineRow>;
     };
     Functions: { [_ in never]: never };
   };

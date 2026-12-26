@@ -107,6 +107,22 @@ set. `price` makes the same choice and builds the same requests, then sends noth
 published output only when it passes every check (an extraction's: and holds an item), as any reply does; otherwise the old
 output stays published, and its rows with it. Dev and production both take it (production on Anand's dated OK on its price).
 
+**The re-ask of a summary rejected by hand (#621, 2B-11d; Anand's yes to night queue #649, 24 Dec 2026, is his answer to its
+step 2).** A published output is frozen, so a summary Anand rejected by hand (`status_reason` starting "Rejected by Anand": outputs
+2171 and 2249, each a bullet the copied-text rule had cut to a stub) leaves its call with "Summary not generated yet", and nothing
+asks for it again: its request is answered, and an unchanged input is never resent. A backfill limited to the summary
+(`CALLS_AI_TASK=call_summary`) with `CALLS_AI_REASK_REJECTED` set to `all` asks
+again, at the current prompt version, for each call that has a v11 summary rejected by hand and no published v11 summary, and for
+no other call. The request carries a note naming the newest such output and its reason (`reask_note`), so its input differs from
+the answered one in a recorded way and "never resend an unchanged input" still holds. A summary only the code rejected is never
+chosen, and a re-ask is asked at most as often as any request (a first attempt and one retry): once both are answered, the call
+isn't sent again by this path, whatever their outcome (decided by Claude under the standing delegation of 24 Oct 2026; the
+alternative, "the newest output is the hand rejection", would also drop a re-ask's own retry). Off unless a run names it; refused
+before anything is sent in any other workflow, in a run not limited to the summary, and with #511's or #554's re-run or a tone set.
+`price` chooses and prices the same requests and sends nothing. A reply is published only when it passes every check, #613's
+included; otherwise the call keeps no summary. Production's run needs Anand's dated OK on its price. The backfill workflow's input
+for it is `reask_rejected`.
+
 **Limits (§5.5).** A transcript whose request is estimated above 60,000 tokens is skipped with a warning naming it
 (`calls_too_long`); the wrapper itself refuses anything over 100,000.
 
@@ -150,6 +166,8 @@ Checks, B blocking, W warning:
 - (W) `turns_rerun`: on a re-run of the calls whose turns changed (#554), the outputs it chose (ids and event slugs; those of calls
   with no published output of the version also apart), what it left and why, and its price or its outcomes; blocking when the run
   was refused (every output of the version would have been chosen).
+- (W) `reask_rejected`: on a re-ask of the summaries rejected by hand (#621), the calls it chose with the rejected output each
+  names, the calls it couldn't ask for, and its price or its outcomes.
 """
 from __future__ import annotations
 
@@ -157,7 +175,7 @@ import json
 import os
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -201,6 +219,8 @@ GUIDANCE_RERUN_EARLIER = ("v5",)    # earlier rounds' versions: dev still holds 
 GUIDANCE_RERUN_ENV = "CALLS_AI_GUIDANCE_RERUN"   # empty or 'none' (the default) | 'price' | 'all'
 GUIDANCE_RERUN_TARGETS = ("dev",)   # #533 part 3 adds 'production', with Anand's dated OK on its price
 TURNS_RERUN_ENV = "CALLS_AI_TURNS_RERUN"   # empty or 'none' (the default) | 'price' | 'all': the calls whose turns changed (#554)
+REASK_ENV = "CALLS_AI_REASK_REJECTED"   # empty or 'none' (the default) | 'price' | 'all': the summaries rejected by hand (#621)
+REASK_FROM = "Rejected by Anand"     # how a hand rejection's `status_reason` starts (#185, #542: outputs 2171 and 2249)
 ONLY_ENV = "CALLS_AI_TASK"            # both (the default) | call_summary | guidance_extraction | call_tone: limits what a run asks for (#302)
 TONE_SET_ENV = "CALLS_AI_TONE_SET"    # empty (the default) | earnings_tone: a tone-only run limited to that evaluation set's calls (#175)
 _SETS_DIR = Path(__file__).resolve().parents[4] / "config" / "eval" / "sets"
@@ -270,6 +290,34 @@ def turns_rerun(workflow: str, only: str | None, env=None) -> str | None:
     return v
 
 
+def reask_rejected(workflow: str, only: str | None, env=None) -> str | None:
+    """The re-ask of the summaries rejected by hand (`CALLS_AI_REASK_REJECTED`, #621): None for none (empty or 'none', what every
+    scheduled run has), 'price' (choose and price, send nothing) or 'all'. Given to any workflow but a backfill, to a run not
+    limited to the summary, or together with #511's or #554's re-run or a tone set, it stops the run before anything is sent."""
+    e = os.environ if env is None else env
+    v = (e.get(REASK_ENV) or "").strip()
+    if v in ("", "none"):
+        return None
+    if v not in ("price", "all"):
+        raise ValueError(f"{REASK_ENV} must be none, price or all, not {v!r}")
+    if workflow != "backfill":
+        raise ValueError(f"{REASK_ENV}: the re-ask of the summaries rejected by hand runs only in a backfill, not {workflow!r}")
+    if only != cs.TASK:
+        raise ValueError(f"{REASK_ENV} needs {ONLY_ENV}={cs.TASK}")
+    for other in (GUIDANCE_RERUN_ENV, TURNS_RERUN_ENV):
+        if (e.get(other) or "").strip() not in ("", "none"):
+            raise ValueError(f"{REASK_ENV} and {other} don't run together: each chooses its own calls")
+    if (e.get(TONE_SET_ENV) or "").strip():
+        raise ValueError(f"{REASK_ENV} and {TONE_SET_ENV} don't run together: each chooses its own calls")
+    return v
+
+
+def reask_note(output_id: int, reason: str) -> str:
+    """The re-ask's note (#621): the rejected output and why, in the request, so its input differs from the answered one."""
+    return (f"an earlier summary of this call (output {output_id}) was published and then rejected by hand on review. "
+            f"The reviewer's reason: {reason.strip()}")
+
+
 def tone_set_documents(only: str | None, target: str, env=None) -> list[int] | None:
     """The documents of the evaluation set a tone-only run is limited to (`CALLS_AI_TONE_SET`; #175, the tone gate's Sonnet round),
     or None for no limit. The set's items name their chunks, so its calls are the documents those chunks are in. A value other than
@@ -306,6 +354,7 @@ class Work:
     metrics: Metrics | None = None    # the extraction's metric map and switch
     passages: tuple = ()              # the tone request's management passages (`ft.ai.call_tone.Passage`)
     filed: date | None = None         # the day the transcript was filed (IST): a partial send's order, newest first (#373)
+    reask: str | None = None          # a summary's re-ask note (#621, `reask_note`): part of every request built for it
 
     @property
     def target(self) -> str:
@@ -320,6 +369,8 @@ class Work:
             return ge.guidance_request(self.call, prompt, self.schema, note=note)
         if self.task == ct.TASK:
             return ct.tone_request(self.call, self.passages, prompt, self.schema, note=note)
+        if self.reask:                                    # #621: the re-ask's note, and a retry's after it
+            note = self.reask if not note else f"{self.reask}\nThen this answer couldn't be published either: {note}"
         return cs.call_summary_request(self.call, prompt, note=note, schema=self.schema)
 
     def check(self, req: Request, reply: Reply):
@@ -347,6 +398,8 @@ class Fetched(RunState):
     rerun_record: dict | None = None                         # what the re-run chose and priced (ids and counts only)
     turns: str | None = None                                 # the re-run of the calls whose turns changed (#554): None, 'price' or 'all'
     turns_record: dict | None = None                         # what it chose, left and priced (ids, slugs and counts only)
+    reask: str | None = None                                 # the re-ask of the summaries rejected by hand (#621): None, 'price' or 'all'
+    reask_record: dict | None = None                         # what it chose, left and priced (ids, slugs and counts only)
 
 
 @dataclass
@@ -533,6 +586,7 @@ class EquityCallsAi(BatchSteps, Task):
                     until=ctx.until, only=only_task(), summaries=summary_scope(ctx.since, ctx.until))
         f.turns = turns_rerun(ctx.workflow, f.only)                     # None unless a backfill asks for #554's re-run
         f.rerun = guidance_rerun(ctx.workflow, ctx.target, f.only)     # None unless a dev backfill asks for #511's re-run
+        f.reask = reask_rejected(ctx.workflow, f.only)                 # None unless a backfill asks for #621's re-ask
         self._ge_version = GUIDANCE_RERUN_VERSION if f.rerun else None
         prompts = {t: load_prompt(t, v) for t, v in PROMPT_VERSION.items()}
         if ge.TASK in prompts:                                          # a task with no prompt version listed isn't asked for
@@ -542,6 +596,8 @@ class EquityCallsAi(BatchSteps, Task):
             doc_ids, f.rerun_record = self._rerun_documents(db, ctx.since, ctx.until)
         if f.turns:                                         # #554: the calls whose request changed, at the current version
             works, f.turns_record = self._turns_choice(db, f.only, prompts, ctx.since, ctx.until)
+        elif f.reask:                                       # #621: the calls whose summary was rejected by hand
+            works, f.reask_record = self._reask_choice(db, ctx.since, ctx.until)
         else:
             works = [w for w in self._calls(db, doc_ids=doc_ids, since=ctx.since, until=ctx.until, skipped=f.no_guidance,
                                             tone=f.only == ct.TASK, newest_only=f.summaries == NEWEST)
@@ -559,6 +615,9 @@ class EquityCallsAi(BatchSteps, Task):
             return f
         if f.turns == "price":                              # #554: the same, for the calls whose turns changed
             f.turns_record.update(self._rerun_price(f, prompts, f.only))
+            return f
+        if f.reask == "price":                              # #621: the same, for the summaries rejected by hand
+            f.reask_record.update(self._rerun_price(f, prompts, cs.TASK))
             return f
         # Weekly, refresh and backfill all use the Batch API: submitted, polled for up to 15 minutes, otherwise
         # collected by the next run. The open batches of an earlier run are read first, even with nothing new to ask.
@@ -667,6 +726,49 @@ class EquityCallsAi(BatchSteps, Task):
             record["refused"] = (f"every one of the {len(chosen)} {task} {version} outputs looked at has another "
                                  "input: a changed prompt file or request format, not turns; nothing is sent")
             return [], record
+        return [w for w, _ in chosen], record
+
+    def _reask_notes(self, db, doc_ids: list[int] | None = None, since: date | None = None,
+                     until: date | None = None) -> dict[int, tuple[int, str, str]]:
+        """#621: for each call with a summary of the current version rejected by hand and no published one of that version,
+        (the newest such output's id, its note, the call's event slug); within a backfill's window, the tests' scope, or
+        `doc_ids` (a late result looking its target up)."""
+        version = PROMPT_VERSION[cs.TASK]
+        where = ["o.task = %s", "o.prompt_version = %s", "o.scope = ''", "o.status = 'rejected'", "o.status_reason like %s",
+                 """not exists (select 1 from core.ai_output p where p.task = o.task and p.document_id = o.document_id
+                                   and p.scope = '' and p.status = 'published' and p.prompt_version = o.prompt_version)"""]
+        args: list = [cs.TASK, version, REASK_FROM + "%"]
+        if doc_ids is not None:
+            where.append("o.document_id = any(%s)"); args.append(doc_ids)
+        elif self.scope is not None:
+            where.append("ev.slug = any(%s)"); args.append(sorted(self.scope))
+        if since is not None:
+            where.append(f"(ec.filed_at at time zone '{IST}')::date >= %s"); args.append(since)
+        if until is not None:
+            where.append(f"(ec.filed_at at time zone '{IST}')::date <= %s"); args.append(until)
+        rows = db.execute(f"""select o.document_id, o.id, o.status_reason, ev.slug
+                                from core.ai_output o
+                                join equity.earnings_call ec on ec.transcript_document_id = o.document_id
+                                join core.event ev on ev.id = ec.event_id
+                               where {' and '.join(where)}
+                               order by o.document_id, o.id""", args).fetchall()
+        return {doc_id: (out_id, reask_note(out_id, reason), slug) for doc_id, out_id, reason, slug in rows}   # the newest wins
+
+    def _reask_choice(self, db, since: date | None, until: date | None) -> tuple[list[Work], dict]:
+        """#621's choice: the summary targets of the calls `_reask_notes` names, each carrying its note, and the record of the
+        choice: output ids, event slugs and counts only. A call that can't be asked for now (no longer eligible) is named."""
+        notes = self._reask_notes(db, since=since, until=until)
+        works = {w.document_id: w for w in self._calls(db, doc_ids=sorted(notes), lacking=False, tone=False)
+                 if w.task == cs.TASK}
+        chosen, cannot = [], []
+        for doc_id, (out_id, note, slug) in sorted(notes.items()):
+            w = works.get(doc_id)
+            if w is None:
+                cannot.append(f"{slug} (output {out_id})")
+            else:
+                chosen.append((replace(w, reask=note), out_id))
+        record = {"task": cs.TASK, "version": PROMPT_VERSION[cs.TASK], "rejected_by_hand": len(notes),
+                  "outputs": [o for _, o in chosen], "calls": [w.slug for w, _ in chosen], "cannot_ask": cannot}
         return [w for w, _ in chosen], record
 
     def _rerun_price(self, f: Fetched, prompts, task: str = ge.TASK) -> dict:
@@ -857,7 +959,11 @@ class EquityCallsAi(BatchSteps, Task):
             return None
         if doc_id not in index:
             index[doc_id] = {}
-            for w in self._calls(db, doc_ids=[doc_id], lacking=False, tone=True):
+            works = self._calls(db, doc_ids=[doc_id], lacking=False, tone=True)
+            reask = self._reask_notes(db, doc_ids=[doc_id]).get(doc_id)        # #621: a re-ask's requests carry its note
+            if reask is not None:
+                works += [replace(w, reask=reask[1]) for w in works if w.task == cs.TASK]
+            for w in works:
                 for c, req, attempt in self._next_step(db, w, prompts[w.task]).built:
                     index[doc_id][c] = (w, req, attempt)
         return index[doc_id].get(cid)
@@ -1132,6 +1238,7 @@ class EquityCallsAi(BatchSteps, Task):
             "budget_stopped": f.stopped == "budget"}), blocking=False))
         out.append(batches_check(f))
         scope = ("the calls whose turns changed (#554's re-run)" if f.turns
+                 else "the calls whose summary was rejected by hand (#621's re-ask)" if f.reask
                  else "each company's newest call only (no window named, #370)" if f.summaries == NEWEST
                  else "every call in the run's window")
         out.append(Check("call_summaries", True,
@@ -1146,6 +1253,11 @@ class EquityCallsAi(BatchSteps, Task):
                     "outcomes": dict(sorted(counts.items())) if f.turns == "all" else {}}
             refused = done.get("refused") is not None
             out.append(Check("turns_rerun", not refused, json.dumps(done, separators=(",", ":")), blocking=refused))
+        if f.reask is not None:                            # #621: what the re-ask chose, priced or did (ids, slugs and counts)
+            counts = Counter(state(o) for o in f.outcomes if o.work.task == cs.TASK)
+            done = {**(f.reask_record or {}), "mode": f.reask,
+                    "outcomes": dict(sorted(counts.items())) if f.reask == "all" else {}}
+            out.append(Check("reask_rejected", True, json.dumps(done, separators=(",", ":")), blocking=False))
         return out
 
     def _tone_checks(self, tx, f: Fetched) -> list[Check]:

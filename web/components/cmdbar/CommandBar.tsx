@@ -76,8 +76,8 @@ function CommandBox({
   /** The last pointer press inside the box, in React's tree: a chip's popover or sheet is portaled out of the box's DOM. */
   const pressInside = useRef<Event | null>(null);
   const { term, result, loading, loadMore } = useSearch(answer || status ? "" : q);
-  /** When the answer on screen arrived: its times are written against it (lib/format.ts). */
-  const [now, setNow] = useState(() => new Date().toISOString());
+  /** When the answer on screen arrived: its times are written against it (lib/format.ts). Null until then, so the first render reads no clock. */
+  const [now, setNow] = useState<string | null>(null);
 
   // The examples, once the box is first opened.
   useEffect(() => {
@@ -166,12 +166,13 @@ function CommandBox({
       </p>
     );
   } else if (answer) {
-    body = (
+    // `now` is set in the same update as the answer (ask's result, an example chip). No answer is shown against any other instant.
+    body = now ? (
       // The answer's own links, chips and "Show SQL" keep Enter and the arrows (keepAnswerKeys).
       <div className="px-3 py-2" onKeyDown={keepAnswerKeys}>
         <AnswerView answer={answer} now={now} onNavigate={close} inSheet={variant === "sheet"} />
       </div>
-    );
+    ) : null;
   } else if (!question) {
     body =
       examples.length > 0 ? (
