@@ -210,7 +210,8 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   evaluation shows Haiku falls short, plus text-to-SQL's one retry after a guard rejection or database error
   (Brief §4.3). No `temperature`, `top_p` or `top_k`; no assistant prefill (JSON comes
   through structured outputs). Keep each request under 100,000 tokens; never resend an unchanged input
-  (`ops.ai_request`); the $15 monthly switch (`ai_monthly_budget_usd`) stays on.
+  (`ops.ai_request`); the monthly switch
+  (`ai_monthly_budget_usd`; production $5 from 1 Dec 2026) stays on.
 - **Every raw file goes through `ft/storage.py`**, and every fetch through the shared HTTP client (pacing,
   retries honouring `Retry-After`, conditional requests; Arch 02 §1.5).
 - **One module per session.** A module may take several sessions; start each fresh from this file, the
@@ -251,7 +252,7 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   open questions, files touched), then tell Anand it's a good point to start a fresh session from this file,
   the sub-prompt and that issue. What runs next is in the "Current state" doc, #649 and #653 (above), not here.
   Planning sessions, which have no job issue, write their handoff as a project doc named "Handoff - <date> (<topic>)".
-  The weekly drift check (Process 01; register #192) is paused with the other November tasks (24 Dec 2026, #30).
+  The weekly drift check (Process 01; register #192) is disabled with the other November tasks (24 Dec 2026, #30).
 - **CI runs the full suite (Anand, 23 Oct 2026).** In a session, run the tests the change touches; `ci.yml`
   runs ruff, every SQL script and pytest on each push (and on `workflow_dispatch`, which Claude may start).
   Read the result from the run's annotations: each failing test and the counts are annotated, and Claude's
@@ -272,7 +273,8 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   holding anything §7 or the sub-prompt's stop conditions name waits for Anand, and so does one he's asked to see
   first. A merged migration still needs his `supabase db push` (say so). Anand reviews merged work when he
   chooses and reverts what he doesn't want. Claude never pushes to `main` directly, merges a pull request that
-  isn't its own or whose checks failed or are still running, force-pushes or rewrites `main`'s history. On the
+  isn't its own (Grok's work excepted, only as #653's "Merging" section allows: Anand, 25 Dec 2026) or whose checks
+  failed or are still running, force-pushes or rewrites `main`'s history. On the
   Mac (Anand's clone) Claude still runs no git command that writes, `git status` included; read-only `git log`,
   `git show` and `git --no-optional-locks diff` are fine.
 - **Flag a conflict with a decided rule instead of changing it.** Decisions are dated in the docs, and Anand
@@ -295,7 +297,7 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   without asking, and records each one on its issue (the run link, what it ran, the result). `policy.ai_batch` is
   the one task that spends: a `refresh` or `backfill` of it, a `daily` while any document still lacks its AI
   outputs (check through the read-only dev connector first) and a decision-day `watch` are AI runs. **Dev AI runs:**
-  the $25 pool they drew on (Anand, 8 Nov 2026; tracker #30) ended with the API credit on 21 Nov 2026, so no dev AI
+  the pool they drew on ($25, raised to $35 on 15 Nov; Anand; tracker #30) ended with the API credit on 21 Nov 2026, so no dev AI
   run is approved without Anand's OK. Price each run first from `ai_prices.yaml` and record its cost on its issue. **Production:** a run is approved only
   where Anand's dated
   approval is on its job card or tracker #30: module 1's early-link backfills (#84, #16), 2A's data backfills and first
