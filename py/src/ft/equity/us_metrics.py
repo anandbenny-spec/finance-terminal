@@ -2,7 +2,7 @@
 (`ft/equity/metrics.py`) with the US lines of `ft/equity/us_inputs.py`, as `equity.metric_value` rows under the same
 catalogue keys (Spec 02A.1 §4 item 6: the catalogue is unchanged). Pure: the task (`equity_us_metrics.py`) reads the rows
 and writes the values. India's module is reused, not changed: its periods, TTM, growth, CAGR, ROE, free cash flow,
-dividend yield and one-year return apply as they are; what differs is here.
+dividend yield and one-year return apply as they are (the yield with one US hold, below); what differs is here.
 
 **What differs from India's**
 - EBIT is operating income as filed, stored under `ebit_derived` (the catalogue's key; its inputs name
@@ -13,6 +13,8 @@ dividend yield and one-year return apply as they are; what differs is here.
 - Shares today: the newest cover page's figure, after the split, bonus and consolidation factors with ex-dates after
   the cover page's own date (its tag gives it: a cover page is dated weeks after the period end), not the period end.
   A held share count (Visa's classes) holds every market figure that needs it.
+- Dividend yield: held when a split or reverse split went ex on a dividend's own ex-date, because the source doesn't
+  show which share that amount is per (India counts it as declared on the old shares).
 - Structural breaks: a price adjustment Yahoo lists as a split that isn't a simple ratio (`us.corporate_actions`'
   kind `other`: Merck's, IBM's, 3M's and Honeywell's spin-offs) is a break for the revenue CAGRs, as India's demergers
   are (decided by Claude, standing delegation, 12 Nov 2026, #403: it only holds values back).
@@ -22,7 +24,7 @@ dividend yield and one-year return apply as they are; what differs is here.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from ft.equity import metrics as mx
@@ -32,6 +34,8 @@ from ft.equity.us_inputs import UsCalc
 EBIT_KEYS = ("ebit_derived", "ebit_margin", "roic", "ev_ebit_ttm")
 NO_TRADED_VALUE = "N/A: The US price source gives volume, not traded value."
 SPIN_OFF = "spin-off"
+SAME_DAY_SPLIT_HELD = ("A split went ex on a dividend's own ex-date, and it isn't known whether the source's amount is per "
+                       "share before or after it.")
 COVER_DATE = re.compile(r"as of (\d{4}-\d{2}-\d{2})")
 
 
@@ -47,6 +51,18 @@ class UsOut(mx.Out):
             return None
         self.values[(key, basis, kind, end)] = mx.Value(key, basis, kind, end, v, None, c.inputs())
         return v
+
+
+def _dividend_yield(c: UsCalc, d: mx.Data, p: mx.Price) -> Decimal:
+    """India's yield, held when a split or reverse split shares an ex-date with one of its dividends: Yahoo's scaling is
+    undone only for splits after a dividend's date (`us_prices.parse_chart`), so nothing shows which share a same-day
+    amount is per, and India's rule (declared on the old shares) could be out by the split ratio (review of #667,
+    finding 3). No such case is stored (26 Dec 2026)."""
+    t = p.trade_date
+    splits = {a.ex_date for a in d.actions if a.kind in ("split", "consolidation")}
+    if any(a.kind == "dividend" and t - timedelta(days=365) < a.ex_date <= t and a.ex_date in splits for a in d.actions):
+        raise mx.Held(SAME_DAY_SPLIT_HELD)
+    return mx._dividend_yield(c, d, p)
 
 
 def breaks(actions: list[mx.Action]) -> list[mx.Break]:
@@ -303,7 +319,7 @@ def _market(out: UsOut, book: mx.Book, d: mx.Data, na: str | None, ebit_na: str 
         out.put("ev_sales_ttm", bs_basis, M, t, over("revenue", mx._col("revenue"),
                                                       "Revenue over the last four quarters is zero or negative."))
 
-    out.put("dividend_yield", "none", M, t, lambda c: mx._dividend_yield(c, d, p))
+    out.put("dividend_yield", "none", M, t, lambda c: _dividend_yield(c, d, p))
     out.put("return_1y", "none", M, t, lambda c: mx._return_1y(c, d))
     out.na("traded_value_median_3m", "none", M, t, NO_TRADED_VALUE)
 
