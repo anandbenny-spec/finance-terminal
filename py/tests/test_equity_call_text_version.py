@@ -279,8 +279,9 @@ def test_the_checks_say_what_was_skipped_and_read(rules):
     assert "(of the 1 calls re-derived in this run; 1 skipped)" in c["unknown_roles"].detail
     assert "(of the 1 calls re-derived in this run; 1 skipped)" in c["no_handover"].detail
     assert c["analysis_versions"].passed and not c["analysis_versions"].blocking
+    assert not c["no_analyst_turns"].blocking
     assert set(c) == {"text_matches", "chunks_reproduce", "turns_contiguous", "unknown_roles", "no_handover", "quarter_conflicts",
-                      "analysis_versions", "calls_analysed"}
+                      "analysis_versions", "calls_analysed", "no_analyst_turns"}
 
 
 def test_without_the_column_every_call_is_read_nothing_is_recorded_and_a_warning_says_so(rules):
@@ -311,3 +312,19 @@ def test_a_call_with_the_current_version_that_was_set_aside_and_restored_is_stil
 
     tx = Tx({eid: THIS})
     assert fetcher.reads == [] and task.load(tx, h, 1) == 2 and tx.sql == ["doc", "event"]
+
+
+def test_a_call_with_no_analyst_turn_is_named_by_a_warning(rules):
+    """The kind behind Tata Steel's Q2 FY27 (27 Dec 2026): a label form the reader misses hides every question inside other
+    turns, and the call then has no analyst turn. The warning names such a call, and passes once a question has its turn."""
+    import dataclasses
+    inside = an_id(True)
+    task, h, _ = run_fetch({inside: chunked(inside)})
+    c = {x.name: x for x in task.checks(None, h, 1)}
+    assert not c["no_analyst_turns"].passed and not c["no_analyst_turns"].blocking        # the fake call: a moderator only
+    assert f"zf-{inside}" in c["no_analyst_turns"].detail
+    for call in h.calls:
+        if call.analysis is not None:
+            call.analysis.turns.append(dataclasses.replace(call.analysis.turns[0], turn_no=1, role="analyst", key="dev patel"))
+    c = {x.name: x for x in task.checks(None, h, 1)}
+    assert c["no_analyst_turns"].passed and "every call has an analyst turn" in c["no_analyst_turns"].detail

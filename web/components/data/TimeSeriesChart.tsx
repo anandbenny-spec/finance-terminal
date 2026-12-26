@@ -51,6 +51,7 @@ export type ChartMarker = { time: string; seriesId: string; price: number };
 /** A chart time back to YYYY-MM-DD (the library hands back strings, business days or timestamps). */
 export function timeToDate(time: Time): string {
   if (typeof time === "string") return time;
+  // eslint-disable-next-line no-restricted-syntax -- the series hold plain days; a numeric chart time is that day in UTC
   if (typeof time === "number") return new Date(time * 1000).toISOString().slice(0, 10);
   return `${time.year}-${String(time.month).padStart(2, "0")}-${String(time.day).padStart(2, "0")}`;
 }

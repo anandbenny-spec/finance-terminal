@@ -54,6 +54,7 @@ export type MeetingReaction = { entries: ReactionEntry[]; sources: (string | nul
 /** YYYY-MM-DD ± days, calendar arithmetic in UTC (the dates are plain dates). */
 export function shiftDate(date: string, days: number): string {
   const [y, m, d] = date.split("-").map(Number);
+  // eslint-disable-next-line no-restricted-syntax -- date-only arithmetic in UTC
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 

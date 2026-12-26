@@ -44,6 +44,7 @@ export type RateChartData = {
 function nextDay(date: string): string {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 1);
+  // eslint-disable-next-line no-restricted-syntax -- date-only arithmetic in UTC
   return d.toISOString().slice(0, 10);
 }
 
@@ -152,6 +153,7 @@ export function yearsBefore(date: string, years: number): string {
   const [y, m, d] = date.split("-").map(Number);
   const target = new Date(Date.UTC(y - years, m - 1, d));
   if (target.getUTCMonth() !== m - 1) target.setUTCDate(0); // 29 Feb in a year without one
+  // eslint-disable-next-line no-restricted-syntax -- date-only arithmetic in UTC
   return target.toISOString().slice(0, 10);
 }
 

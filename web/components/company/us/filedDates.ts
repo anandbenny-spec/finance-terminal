@@ -25,6 +25,7 @@ export type FiledDates = (key: string, kind: StatementKind) => string | null;
 
 const DAY = 86_400_000;
 const utc = (iso: string): number => Date.parse(`${iso}T00:00:00Z`);
+// eslint-disable-next-line no-restricted-syntax -- date-only arithmetic: `ms` is a plain date at UTC midnight
 const iso = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 /** The last day of the month `months` after the month of `ms` (metrics.month_end). */

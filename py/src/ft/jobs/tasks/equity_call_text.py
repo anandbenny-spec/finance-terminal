@@ -47,6 +47,8 @@ calls re-derived in the run; their details say how many were skipped and how man
 - (B) `turns_contiguous`: turns are contiguous, don't overlap and lie inside the text;
 - (W) `unknown_roles`: calls above 10% unknown-role words, named with the speakers whose role couldn't be read;
 - (W) `no_handover`: calls with no hand-over to questions found (all `qa`), named;
+- (W) `no_analyst_turns`: calls with turns but no analyst turn, named (an analyst's label form the reader misses hides every
+  question inside the moderator's or a manager's turn: Tata Steel, Q2 FY27, 27 Dec 2026);
 - (W) `quarter_conflicts`: calls held on a quarter conflict or with no quarter, named (they stay unpublished);
 - (W) `analysis_versions`: the migration that records the versions is applied (otherwise every call is re-read every run);
 - (W) `calls_analysed`: counts, with the skipped calls and the stored files read (count and MB) (always passes).
@@ -271,7 +273,8 @@ class EquityCallText(Task):
                 call.problem = "text_mismatch"
                 continue
             try:
-                call.analysis = turns.analyse(ct.extracted, ct.labels)
+                lines = getattr(ct, "line_labels", ())                 # "Name, Company" label lines, if any
+                call.analysis = turns.analyse(ct.extracted, ct.labels, lines) if lines else turns.analyse(ct.extracted, ct.labels)
                 call.text = ct.extracted.text
                 # the text with its blocks cut where a turn opens inside a paragraph (#542): the same text, `ct.extracted`'s
                 # own blocks for a call without an inline label
@@ -381,6 +384,13 @@ class EquityCallText(Task):
         out.append(Check("no_handover", not nohand,
                          ("no hand-over to questions found, all Q&A: " + _names(nohand)) if nohand
                          else "a hand-over to questions found in every call" + scope, blocking=False))
+        # The kind behind Tata Steel's Q2 FY27 (27 Dec 2026): analysts' labels unread, so their questions sit in other
+        # speakers' turns. A call with turns but no analyst turn is named, so the next label form that hides them shows up
+        # (a call where management reads the questions out itself is named too, and is fine).
+        noask = [c.slug for c in ok if c.analysis.turns and not any(t.role == "analyst" for t in c.analysis.turns)]
+        out.append(Check("no_analyst_turns", not noask,
+                         ("calls with no analyst turn (questions may sit inside other turns): " + _names(noask)) if noask
+                         else "every call has an analyst turn" + scope, blocking=False))
         out.append(Check("quarter_conflicts", not h.held,
                          ("held on a quarter conflict or with no quarter, not analysed or published: " + _names(h.held))
                          if h.held else "no call held on its quarter", blocking=False))

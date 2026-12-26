@@ -202,6 +202,7 @@ class InlineLabel:
     at: int
     end: int
     word: str
+    key: str | None = None            # a "Name, Company" label's name key; None for a generic label (its word is its key)
 
 
 def _label_end(text: str, ex: Extracted, t: Turn) -> int:
@@ -249,6 +250,32 @@ def inline_labels(ex: Extracted, named: list[Turn]) -> list[InlineLabel]:
     return out
 
 
+def name_line_labels(ex: Extracted, named: list[Turn], lines) -> list[InlineLabel]:
+    """The turns that "Name, Company" label lines open (`text.CallSpeakers.lines`; Tata Steel, 27 Dec 2026). The text layer
+    keeps such a line in the paragraph of the speech after it, so a label opens a turn where it starts a paragraph (after
+    bullets only), in the call (from the first moderator turn), and is followed by a space or the paragraph's end. The
+    name before the comma is the speaker, and the usual role rules apply to it. The canonical text is never changed."""
+    if not named or not lines:
+        return []
+    text = ex.text
+    start = next((t.char_start for t in named if t.key in MODERATORS), named[0].char_start)
+    taken = {t.char_start for t in named}
+    out = []
+    for b in ex.blocks:
+        if b.start < start or b.start in taken:
+            continue
+        lead = _BULLETS_ONLY.match(text, b.start).end()
+        head = " ".join(text[lead:min(b.end, lead + 200)].split())
+        for line in lines:
+            if head == line or head.startswith(line + " "):
+                name = line.split(",", 1)[0].strip()
+                name = _HONORIFIC.sub("", name).strip() or name
+                out.append(InlineLabel(b.start, b.start, name, name_key(name)))
+                taken.add(b.start)
+                break
+    return out
+
+
 def with_inline_labels(ex: Extracted, named: list[Turn], labels: list[InlineLabel]) -> tuple[list[Turn], Extracted]:
     """The turns with the generic labels' turns added, and the text's blocks cut at the turns that open inside a paragraph
     (each piece ends on text: the spaces before a cut belong to no piece, as the blank line between paragraphs). With no
@@ -270,7 +297,7 @@ def with_inline_labels(ex: Extracted, named: list[Turn], labels: list[InlineLabe
         pieces.append(Block(s, b.end, b.kind, b.level))
     doc = Extracted(text, tuple(pieces), ex.extractor_version)
     starts = sorted([(t.char_start, t.speaker, t.key) for t in named]
-                    + [(lab.at, lab.word, lab.word.lower()) for lab in labels])
+                    + [(lab.at, lab.word, lab.key or lab.word.lower()) for lab in labels])
     piece_starts = [p.start for p in pieces]
     out = []
     for n, (s, speaker, key) in enumerate(starts):
@@ -338,12 +365,15 @@ def _title_in_label(turn_text: str) -> bool:
     return colon > 0 and _TITLE.search(head[:colon]) is not None
 
 
-def analyse(ex: Extracted, labels: list) -> Analysis:
-    """Turns, sections, roles and the chunker's marks for a call's canonical text and block labels."""
+def analyse(ex: Extracted, labels: list, line_labels=()) -> Analysis:
+    """Turns, sections, roles and the chunker's marks for a call's canonical text and block labels; `line_labels` are its
+    "Name, Company" label lines (`pdfs.CallText.line_labels`)."""
     if len(labels) != len(ex.blocks):
         raise ValueError("one speaker label (or None) per block of the text")
     named = split_turns(ex, labels)
-    turns, doc = with_inline_labels(ex, named, inline_labels(ex, named))
+    extra = sorted(inline_labels(ex, named) + name_line_labels(ex, named, line_labels), key=lambda lab: lab.at)
+    extra = [lab for i, lab in enumerate(extra) if i == 0 or lab.at != extra[i - 1].at]
+    turns, doc = with_inline_labels(ex, named, extra)
     text = ex.text
     is_mod = [t.key in MODERATORS for t in turns]
     # sections ----------------------------------------------------------------------------------------------------
