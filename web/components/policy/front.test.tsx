@@ -157,7 +157,7 @@ describe("the front page (/)", () => {
 
   it("shows the Fed's votes and the RBI's honest pending note, not an older meeting", () => {
     expect(t).toContain("Vote 11–1 · Dissent: Miran (preferred −50 bps)");
-    expect(t).toContain("Each member's vote is published in the minutes, due 21 Oct 2026.");
+    expect(t).toContain("The minutes were due on 21 Oct 2026. Each member's vote isn't on the site yet.");
   });
 
   it("puts where rates stand last, ending in the way into the tracker", () => {
