@@ -72,7 +72,7 @@ def test_a_rights_issue_on_the_price_day_or_the_period_end_still_holds_the_count
         assert v[("shares_today", "market", t)].held == mx.RIGHTS_HELD, ex
 
 
-def test_a_filing_for_a_period_ending_after_the_rights_issue_gives_the_count_again():
+def test_a_filing_for_a_period_ending_42_days_after_the_rights_issue_gives_the_count_again():
     t = D(2026, 8, 14)
     rows = india_rows((quarter(6, D(2026, 6, 30), shares="2000"),))
     v = india(rows, t, "80", [rights(D(2026, 4, 15))])
@@ -80,13 +80,46 @@ def test_a_filing_for_a_period_ending_after_the_rights_issue_gives_the_count_aga
     assert v[("market_cap", "market", t)].value == 160_000
 
 
-def test_a_rights_issue_before_the_filing_s_period_end_or_after_the_price_day_changes_nothing():
+def test_a_rights_issue_42_days_before_the_period_end_or_after_the_price_day_changes_nothing():
     t = D(2026, 4, 30)
-    for ex in (D(2026, 3, 20), D(2026, 5, 4)):
+    for ex in (D(2026, 2, 17), D(2026, 5, 4)):              # 17 Feb is 42 days before the period end, 31 Mar
         v = india(india_rows(), t, "80", [rights(ex)])
         assert v[("shares_today", "market", t)].value == 1000, ex
         assert v[("market_cap", "market", t)].value == 80_000, ex
         assert v[("pe_ttm", "market", t)].value == mx.ratio(Decimal(80_000), Decimal(400)), ex
+
+
+def airtel(upto: date) -> list[mx.Fin]:
+    """Bharti Airtel's filed share counts around its 2021 rights issue (on dev, checked by Claude Opus 5.6, 26 Dec
+    2026): 5,492.0 million for the quarters to 30 Jun and 30 Sep 2021, 5,590.0 million for 31 Dec 2021. The two
+    earlier quarters repeat the first count, for the trailing twelve months; the other lines are made up."""
+    filed = [(D(2020, 12, 31), "5492000000"), (D(2021, 3, 31), "5492000000"), (D(2021, 6, 30), "5492000000"),
+             (D(2021, 9, 30), "5492000000"), (D(2021, 12, 31), "5590000000")]
+    rows = [quarter(i, e, shares) for i, (e, shares) in enumerate(filed, 1) if e <= upto]
+    return rows + [balance_sheet(9, upto)]
+
+
+def test_airtel_2021_the_september_filing_still_has_the_count_from_before_the_rights_issue():
+    """Ex-date 27 Sep 2021, three days before the September quarter ended: the new shares weren't allotted yet, so
+    that filing carries the old count. Held until the December filing."""
+    acts = [rights(D(2021, 9, 27), "airtel")]
+    for t, upto in ((D(2021, 10, 20), D(2021, 6, 30)), (D(2021, 11, 15), D(2021, 9, 30))):
+        v = india(airtel(upto), t, "700", acts)
+        for key in MARKET_KEYS:
+            assert v[(key, "market", t)].value is None, (t, key)
+            assert v[(key, "market", t)].held == mx.RIGHTS_HELD, (t, key)
+    t = D(2022, 2, 15)
+    v = india(airtel(D(2021, 12, 31)), t, "700", acts)
+    assert v[("shares_today", "market", t)].value == 5_590_000_000
+
+
+def test_the_count_needs_a_period_ending_at_least_42_days_after_the_ex_date():
+    t = D(2026, 4, 30)
+    end = QUARTERS[-1]
+    held = india(india_rows(), t, "80", [rights(end - timedelta(days=41))])
+    assert held[("shares_today", "market", t)].held == mx.RIGHTS_HELD
+    ok = india(india_rows(), t, "80", [rights(end - timedelta(days=42))])
+    assert ok[("shares_today", "market", t)].value == 1000
 
 
 def test_the_dcf_is_held_with_the_rights_sentence():
@@ -154,6 +187,15 @@ def test_a_us_rights_issue_after_the_filing_holds_the_market_figures():
                  for k in ("shares_today", "market_cap")}
     c = ui.company_inputs(s, t)
     assert c.shares.held == mx.RIGHTS_HELD and c.market_cap.held == mx.RIGHTS_HELD
+
+
+def test_a_us_count_needs_a_period_ending_at_least_42_days_after_the_ex_date_too():
+    t = D(2026, 5, 15)
+    end = QUARTERS[-1]
+    held = us(us_rows(), t, [rights(end - timedelta(days=41), "us-x")])
+    assert held[("shares_today", "market", t)].held == mx.RIGHTS_HELD
+    ok = us(us_rows(), t, [rights(end - timedelta(days=42), "us-x")])
+    assert ok[("shares_today", "market", t)].value == 1000
 
 
 # ---------------------------------------------------------------------------------------------- finding 2: same day
