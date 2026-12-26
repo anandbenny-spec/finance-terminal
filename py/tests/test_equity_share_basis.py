@@ -1,6 +1,7 @@
 """The share basis of the market figures (Grok's audit 1 of main, 25 Dec 2026, findings 1 and 2; checked in the code
-by Claude Opus 5.6): a rights issue after the filing the share count comes from, and a split, bonus or consolidation
-on a dividend's own ex-date. Built from made-up rows, so no fixtures or database are needed."""
+by Claude Opus 5.6): a rights issue less than 42 days before the period end of the filing the share count comes from,
+or after it, and a split, bonus or consolidation on a dividend's own ex-date. Built from made-up rows (Airtel's share
+counts are real), so no fixtures or database are needed."""
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal

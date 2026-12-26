@@ -31,10 +31,11 @@ run; each only holds figures back): profit to owners when owners + NCI isn't the
 total segment assets filed as zero or less; and the newest filing's share count when it disagrees more than twice
 either way with both of the two filings before it, after the share actions between them (`_shares_agree`).
 
-**A rights issue holds the share count** (Anand, 26 Dec 2026, on Grok's audit 1, finding 1): one that went ex on or
-after the period end of the filing the count comes from leaves that count out of date, so the count, and the market
-cap, P/E, P/B, EV and the DCF built on it, are held until a filing for a period ending after the ex-date gives the new
-count. The new count is never estimated. A dividend paid before a rights issue holds the dividend yield too.
+**A rights issue holds the share count** (Anand, 26 Dec 2026, on Grok's audit 1, finding 1, and the review of #667):
+the new shares are allotted weeks after the ex-date, so the count, and the market cap, P/E, P/B, EV and the DCF built
+on it, are held until it comes from a filing for a period ending at least 42 days after the ex-date, for Indian and US
+companies alike (Bharti Airtel's 2021 filing for the quarter to three days after its ex-date still had the old count).
+The new count is never estimated. A dividend paid before a rights issue holds the dividend yield too.
 """
 from __future__ import annotations
 
@@ -694,21 +695,22 @@ def _factor_span(d: Data, after: date, upto: date, held: str) -> tuple[Decimal, 
     return prod, used
 
 
-RIGHTS_HELD = "A rights issue since the last filing changed the share count, and no filing reports the new count yet."
+RIGHTS_ALLOTMENT_DAYS = 42        # a filed count is used only for a period ending at least this long after a rights ex-date
+RIGHTS_HELD = "A rights issue changed the share count, and no filing is yet sure to report the new one."
 RIGHTS_DIVIDEND_HELD = ("A rights issue since a dividend changed what one share is worth, so its amount per share today "
                         "isn't known.")
 
 
 def _rights_since(d: Data, after: date, upto: date) -> list[Action]:
-    """Rights issues with ex-dates in [after, upto]. Their new shares aren't in a count filed for a period ending on or
-    before the ex-date (Grok's audit 1, finding 1, 25 Dec 2026), and the count is never estimated: what is built on it
-    is held until a filing for a later period gives it."""
+    """Rights issues with ex-dates in [after, upto]."""
     return [a for a in d.actions if a.kind == "rights" and after <= a.ex_date <= upto]
 
 
 def _no_rights_since(c: Calc, d: Data, f: Fin, t: date) -> None:
-    """Hold the share count filed for `f`'s period when a rights issue went ex on or after its period end."""
-    found = _rights_since(d, f.end, t)
+    """Hold the share count filed for `f`'s period unless that period ends at least RIGHTS_ALLOTMENT_DAYS after every
+    rights ex-date up to `t`: until then the filing may carry the count from before the new shares were allotted
+    (Grok's audit 1, finding 1, 25 Dec 2026). The count is never estimated."""
+    found = _rights_since(d, f.end - timedelta(days=RIGHTS_ALLOTMENT_DAYS - 1), t)
     if found:
         c.extra["rights_since_filing"] = [{"event": a.slug, "ex_date": a.ex_date.isoformat()} for a in found]
         raise Held(RIGHTS_HELD)
