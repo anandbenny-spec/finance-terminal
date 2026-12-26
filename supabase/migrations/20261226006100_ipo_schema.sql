@@ -107,7 +107,10 @@ create table ipo.subscription (
   times_derived boolean not null default false,
   primary key (issue_id, book_date, category),
   constraint subscription_has_its_book foreign key (issue_id, book_date) references ipo.subscription_book (issue_id, book_date),
-  check (not times_derived or times is not null)
+  -- Approved by Anand on 26 Dec 2026, 17:05 IST (#672 section 5). The date, not the instant: a later book of the same day may
+  -- replace the stored one. coalesce, because a null offered would make `offered > 0` null, which a check lets through.
+  constraint category_row_dated_as_book check (book_date = (as_on at time zone 'Asia/Kolkata')::date),
+  constraint derived_times_need_figures check (not times_derived or (times is not null and coalesce(offered, 0) > 0 and bid is not null))
 );
 
 ------------------------------------------------------------------ prices (the exchange's figures written once)

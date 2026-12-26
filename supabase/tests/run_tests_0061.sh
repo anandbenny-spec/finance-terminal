@@ -233,7 +233,28 @@ check "a book without its raw file is refused" \
 check "a book's raw file must be a stored one" \
   "$(book "'2025-11-02'" "'ok'" null "'2025-11-02 17:00+05:30'" -1)" 'violates foreign key constraint'
 check "a category row without its book is refused" \
-  "$(bad "update ipo.subscription set book_date = '2025-10-02'")" 'violates foreign key constraint "subscription_has_its_book"'
+  "$(bad "update ipo.subscription set book_date = '2025-10-02', as_on = '2025-10-02 17:00+05:30'")" 'violates foreign key constraint "subscription_has_its_book"'
+check "a broken book that names no time is accepted (it shows no figures)" \
+  "$(book "'2025-11-02'" "'broken'" "'offered is not a number'" null)" '^broken$'
+check "a book of an issue that isn't stored is refused" \
+  "$(bad "insert into ipo.subscription_book (issue_id, book_date, state, as_on, raw_file_id)
+          values (-1, '2025-11-02', 'ok', '2025-11-02 17:00+05:30', (select min(id) from core.raw_file))")" \
+  'violates foreign key constraint "subscription_book_issue_id_fkey"'
+# The two rules of #672 section 5 (Anand, 26 Dec 2026, 17:05 IST).
+check "a category row dated by another day than its book is refused" \
+  "$(bad "update ipo.subscription set as_on = as_on + interval '1 day' where category = 'qib'")" 'violates check constraint "category_row_dated_as_book"'
+check "a category row's date is read in IST (19:00 UTC is the next day)" \
+  "$(bad "update ipo.subscription set as_on = '2025-10-02 19:00+00' where category = 'qib' returning category")" '^qib$'
+check "a later book of the same day may replace the stored one" \
+  "$(bad "update ipo.subscription_book set as_on = as_on + interval '2 hours' where state = 'ok'; update ipo.subscription set as_on = as_on + interval '2 hours' where category = 'qib' returning category")" '^qib$'
+derived() { bad "update ipo.subscription set times_derived = true, $1 where category = 'qib' returning category"; }
+check "times derived from both figures are accepted" "$(derived "offered = 1000")" '^qib$'
+check "derived times without the shares offered are refused" "$(derived "offered = null")" 'violates check constraint "derived_times_need_figures"'
+check "derived times from zero shares offered are refused" "$(derived "offered = 0")" 'violates check constraint "derived_times_need_figures"'
+check "derived times without the shares bid are refused" "$(derived "bid = null")" 'violates check constraint "derived_times_need_figures"'
+check "derived times that are missing are refused" "$(derived "times = null")" 'violates check constraint "derived_times_need_figures"'
+check "times as filed need no figures" \
+  "$(bad "update ipo.subscription set offered = null, bid = null where category = 'qib' returning category")" '^qib$'
 
 # 2. Allotment, refund and demat dates.
 check "an issue without the three dates is accepted (T+3 doesn't apply)" \
