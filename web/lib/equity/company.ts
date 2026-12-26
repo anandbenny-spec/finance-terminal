@@ -241,12 +241,20 @@ export type DayChange = { kind: "value"; ratio: number } | { kind: "held" } | { 
 // close across a demerger is the demerged business leaving the price, not a 30% fall.
 const PRICE_EVENTS = new Set(["split", "bonus", "consolidation", "demerger", "rights"]);
 
+/**
+ * A US spin-off is stored as kind "other" with a price factor held or applied (3M on 1 Apr 2024, Honeywell on 29 Jun
+ * 2026), so it moves the price too; India's "other" rows have no factor (review of #667, finding 2).
+ */
+function movesPrice(a: CorporateActionRow): boolean {
+  return PRICE_EVENTS.has(a.kind) || (a.kind === "other" && a.factor_status !== "none");
+}
+
 /** `api.companies` returns the two latest closes; the day's change is held when such an action went ex between them. */
 export function dayChange(company: CompanyRow, actions: readonly CorporateActionRow[]): DayChange {
   const { last_close: last, previous_close: prev, last_close_date: lastDate, previous_close_date: prevDate } = company;
   if (last === null || prev === null || prev === 0 || !lastDate || !prevDate) return { kind: "none" };
   const between = actions.some(
-    (a) => PRICE_EVENTS.has(a.kind) && a.status !== "withdrawn" && a.ex_date !== null && a.ex_date > prevDate && a.ex_date <= lastDate,
+    (a) => movesPrice(a) && a.status !== "withdrawn" && a.ex_date !== null && a.ex_date > prevDate && a.ex_date <= lastDate,
   );
   if (between) return { kind: "held" };
   return { kind: "value", ratio: last / prev - 1 };
