@@ -1093,8 +1093,9 @@ def test_a_backfill_over_the_saved_pages_loads_every_resolution_and_minutes_from
     assert r["checks"]["minutes_roster"]["passed"] and r["checks"]["minutes_resolution_copy"]["passed"]
     counts = json_counts(r)
     # Resolution-vs-minutes differences: zero (Spec 01 §5.1), in the table and in the resolutions' copies.
+    # 45 dissents since 26 Dec 2026: the 45th is Prof. Ram Singh's on the stance, 6 Feb 2026, which the parser had missed.
     assert counts | {"roster": 21} == {"targets": 49, "loaded": 49, "waiting": 0, "failed": 0, "rates": 196,
-                                       "votes": 294, "rate_votes": 294, "dissents": 44, "projections": 419,
+                                       "votes": 294, "rate_votes": 294, "dissents": 45, "projections": 419,
                                        "from_rss": 0, "roster": 21, "minutes": 48, "minutes_failed": 0,
                                        "minutes_votes": 0, "minutes_differ": 0, "d4": True,
                                        "statements": 48, "statements_failed": 0, "transcripts": 44,
