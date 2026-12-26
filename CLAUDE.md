@@ -323,6 +323,10 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   `UPDATE` and its `WHERE` raises it on a correct query. In such files, write those values with commas, never
   semicolons, and before handing a file over check that each `update` piece between semicolons still holds its `where`.
   Give him the copy command with it (`pbcopy < <path>`), never a bare file name.
+- **Sample first, except in unattended jobs (Anand, 26 Dec 2026).** With Anand in the chat, long or repeated work starts
+  with one sample section and his OK. An unattended job (the night queue #649, the nightly review of Grok's work #653)
+  skips the sample step, never waits for that OK, and keeps to its existing limits: it merges only what its queue's
+  merging rules allow, and what those rules leave for Anand still waits for him.
 - The Mac's shell can't run macOS virtual environments, and deleting files there needs Anand's permission.
 - **Campus Wi-Fi (Sophos, from 26 Oct):** `UV_SYSTEM_CERTS=true` for uv, `NODE_EXTRA_CA_CERTS` for npm and the
   Vercel CLI, `http.sslCAInfo` for git. Production (GitHub, Vercel) is unaffected.
