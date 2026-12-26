@@ -320,6 +320,17 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   with one sample section and his OK. An unattended job (the night queue #649, the nightly review of Grok's work #653)
   skips the sample step, never waits for that OK, and keeps to its existing limits: it merges only what its queue's
   merging rules allow, and what those rules leave for Anand still waits for him.
+- **Second time, fix the cause (Anand, 26 Dec 2026; #677).** When a kind of fault comes back, search the issues for the
+  earlier fix and name it on the card. The new fix includes a check that refuses the whole kind (a constraint, a lint
+  rule, a test over all rows or a second source), or says why none is possible.
+- **What becomes a job (Anand, 26 Dec 2026; #677).** A finding becomes a job only if it can show a visitor something
+  wrong or out of date, break the site, expose data or lose data, or if it blocks the current job. Everything else goes
+  on the small findings list (#678) as one line. That list is reviewed once a month, and an item is dropped if its code
+  is never used.
+- **AI prompts: three rounds (Anand, 26 Dec 2026; #677).** After three failed rounds on one task, stop. Diagnose, then
+  change the method (the input, the split between code and model, or the model), not the wording.
+- **No single-view speed fix (Anand, 26 Dec 2026; #677)** while #620's prepared pages are unfinished, unless a page is
+  failing for visitors.
 - The Mac's shell can't run macOS virtual environments, and deleting files there needs Anand's permission.
 - **Campus Wi-Fi (Sophos, from 26 Oct):** `UV_SYSTEM_CERTS=true` for uv, `NODE_EXTRA_CA_CERTS` for npm and the
   Vercel CLI, `http.sslCAInfo` for git. Production (GitHub, Vercel) is unaffected.
