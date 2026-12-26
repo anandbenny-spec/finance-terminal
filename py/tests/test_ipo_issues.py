@@ -220,7 +220,8 @@ def test_the_shipped_config_file_loads_and_every_entry_names_its_source(tmp_path
     assert set(cfg.facts) == {"SWSL", "DCX"} and cfg.trades_as["SWSL"] == "SWSOLAR"
     assert set(cfg.overrides) == {"CAMS", "PROTEAN"}
     assert {h.symbol for h in cfg.hand} == {"ICICIPRULI", "PNBHOUSING"}
-    assert cfg.bse_listing_gaps == {2017: 2, 2018: 0}
+    assert cfg.bse_listing_gaps == {2017: 2, 2018: 0} and cfg.no_longer_trades == {"icici securities": "ISEC"}
+    assert next(h for h in cfg.hand if h.symbol == "ICICIPRULI").company and set(cfg.accepted_gaps) == set(range(2019, 2026))
     bad = tmp_path / "bad.yaml"
     bad.write_text("listing_facts:\n  - {symbol: ZQX, listed: 2025-01-01}\n")
     with pytest.raises(ii.ConfigError, match="source"):
@@ -372,3 +373,62 @@ def test_the_daily_run_is_due_only_while_an_issue_is_live_and_never_blanks_what_
     with psycopg.connect(JOB, autocommit=True) as c:
         assert not t.due(c, "daily", later).due
         assert "no stored issue" in t.due(c, "daily", later).reason
+
+
+@pytest.mark.db
+def test_a_hand_entry_or_recovered_issue_that_left_equity_l_loads_from_the_config_file_and_is_held_without_it(s3, monkeypatch):
+    """Task run 331 on dev: ISEC (recovered, no longer trades) and ICICIPRULI (a hand entry EQUITY_L didn't find) were
+    held, so 2018 came out one short of BSE's listings. A hand entry now follows symbolchange.csv to today's symbol,
+    and either kind can be named in the config file when EQUITY_L can't give it."""
+    src = Source()
+    src.past.append(past("Zq Left Bank Limited", "ZQLB25", "01-SEP-2025", "03-SEP-2025", "1000", "Rs.480 to Rs.500",
+                         "02-JUN-2026", stype="N0"))
+    src.bse_listings.append({"CompanyName": "Zq Left Bank Ltd", "IssuePrice": 500.0, "ListedOn": "2025-09-08T00:00:00",
+                             "ListingDayClose": 520.0})
+    src.equity_l = EQUITY_L + "ZQHOLDN,Zq Hold Moved Limited,EQ,20-OCT-2025,10,1,INE9ZQH01015,10\n"
+    src.bse_count = 10
+    hands = """hand_issues:
+  - {symbol: ZQHOLD, opened: 2025-10-13, closed: 2025-10-15, listed: 2025-10-20, price: 120, source: a test}
+  - {symbol: ZQNAMED, opened: 2025-11-03, closed: 2025-11-05, listed: 2025-11-10, price: 75, source: a test}
+"""
+    ii.CONFIG.write_text(CONFIG.replace("hand_issues: []\n", hands))
+    global SYMBOLCHANGE
+    old, SYMBOLCHANGE = SYMBOLCHANGE, SYMBOLCHANGE + "Zq Hold Moved Limited,ZQHOLD,ZQHOLDN,01-DEC-2025\n"
+    try:
+        _, tr = go(src, **YEAR)                                  # the check is broken first: neither is named
+        held = checks(tr)["held"]["detail"]
+        assert "Zq Left Bank Limited (recovered" in held and "ZQNAMED (hand entry): not in EQUITY_L" in held
+        assert "ZQHOLD (hand entry)" not in held                 # found under its new symbol
+        assert tr[0] == "checks_failed" and issues() == {}        # 9 against BSE's 10 isn't the 7 of 7 it was
+        ii.CONFIG.write_text(CONFIG.replace("hand_issues: []\n", hands.replace(
+            "price: 75, source", "price: 75, company: Zq Named Limited, source"))
+            + "no_longer_trades:\n  - {symbol: ZQLEFT, name: Zq Left Bank Limited, source: a test}\n")
+        # neither has an ISIN until IPO-04 reads its listing-day row (Spec 03 §5.2): 8 of 10 here, 600 of 602 on dev
+        monkeypatch.setattr(ii, "ISIN_SHARE", DEC("0.8"))
+        _, tr = go(src, **YEAR)
+        assert tr[0] == "success", tr[3] or tr[2]
+        got = issues()
+        assert (got["ZQHOLD"]["status"], got["ZQHOLD"]["listed_on"], got["ZQHOLD"]["final_price"]) == (
+            "listed", D(2025, 10, 20), 120)
+        assert got["ZQNAMED"]["status"] == "listed" and got["ZQNAMED"]["isin"] is None
+        assert (got["ZQLEFT"]["recovered"], got["ZQLEFT"]["listed_on"], got["ZQLEFT"]["final_price"]) == (
+            True, D(2025, 9, 8), 500)
+        assert "10 against BSE's 10" in checks(tr)["count_against_bse"]["detail"]
+        name = q("select company from ipo.issue where symbol = 'ZQNAMED'")[0][0]
+        assert name == "Zq Named Limited"
+    finally:
+        SYMBOLCHANGE = old
+
+
+def test_a_no_longer_trades_entry_needs_a_name_and_a_source(tmp_path):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("no_longer_trades:\n  - {symbol: ZQX, name: '', source: x}\n")
+    with pytest.raises(ii.ConfigError, match="name"):
+        ii.load_config(bad)
+    bad.write_text("no_longer_trades:\n  - {symbol: ZQX, name: Zq X Limited}\n")
+    with pytest.raises(ii.ConfigError, match="source"):
+        ii.load_config(bad)
+    bad.write_text("hand_issues:\n  - {symbol: ZQX, opened: 2025-01-01, closed: 2025-01-02, listed: 2025-01-03, "
+                   "price: 1, company: '', source: x}\n")
+    with pytest.raises(ii.ConfigError, match="company"):
+        ii.load_config(bad)

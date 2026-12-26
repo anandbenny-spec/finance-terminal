@@ -8,7 +8,9 @@
 #   stored as now_symbol.
 # overrides: an issue in NSE's lists whose listing there came later than its first listing on BSE. The lists' later
 #   NSE listing is replaced, and the issue is marked "Listed on BSE first" (bse_first).
-# hand_issues: IPOs that aren't in NSE's lists at all. Company and ISIN come from EQUITY_L by the symbol.
+# hand_issues: IPOs that aren't in NSE's lists at all. Company and ISIN come from EQUITY_L by the symbol (followed
+#   through symbolchange.csv); `company` is used only when EQUITY_L has no row for it.
+# no_longer_trades: a recovered issue whose company has left EQUITY_L, so its symbol can't come from there by name.
 # trades_as: an issue that now trades under another symbol that neither symbolchange.csv nor its name finds.
 # band_from_detail: the list's price band is an older one; the detail record's band is used.
 # no_listing_date: an unlisted row that is not a second IPO (NSE's withdrawal period), so it gets no date.
@@ -43,6 +45,7 @@ hand_issues:
     closed: 2016-09-21
     listed: 2016-09-29
     price: 334
+    company: ICICI Prudential Life Insurance Company Limited
     source: NSE detail record for the dates; listing and price as in the project doc "Handoff - 25 Dec 18:05"
   - symbol: PNBHOUSING
     opened: 2016-10-25
@@ -64,8 +67,20 @@ no_listing_date:
   - symbol: RSL
     source: NSE's "Issue Withdrawal Period" row (12 to 16 Mar 2026); the real issue is the 9 to 11 Mar row (Spec 03 §3 item 18)
 
-accepted_gaps: {}   # filled in from the first full load (each year's gap and the issues behind it are on #681)
+accepted_gaps:          # measured at the first full load on dev, 27 Dec 2026 (task run 331), each named on #681
+  2019: 0
+  2020: 0
+  2021: 0
+  2022: 0
+  2023: 0
+  2024: -1              # Ola Electric Mobility is on BSE's list and not matched in ours
+  2025: -1              # National Securities Depository (NSDL) is on BSE's list and not matched in ours
 
 bse_listing_gaps:
   2017: 2     # CDSL and BSE Ltd listed only on NSE (Spec 03 §3 item 10)
   2018: 0
+
+no_longer_trades:
+  - symbol: ISEC
+    name: ICICI Securities Limited
+    source: Spec 03 §3 items 9 and 11 (Data Audit 03 saved files; last NSE trade March 2025)

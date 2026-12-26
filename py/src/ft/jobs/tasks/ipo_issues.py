@@ -102,6 +102,7 @@ class HandIssue:
     closed: date
     listed: date
     price: Decimal
+    company: str | None = None        # used only when EQUITY_L has no row for the symbol (or the one it trades as)
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,7 @@ class IssueConfig:
     no_listing_date: frozenset[str]
     accepted_gaps: dict[int, int]
     bse_listing_gaps: dict[int, int]
+    no_longer_trades: dict[str, str] = field(default_factory=dict)   # name key -> symbol, for a recovered issue
 
 
 class ConfigError(ValueError):
@@ -167,7 +169,7 @@ def load_config(path: Path | str | None = None) -> IssueConfig:
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: expected a mapping")
     if unknown := set(raw) - {"listing_facts", "overrides", "hand_issues", "trades_as", "band_from_detail",
-                              "no_listing_date", "accepted_gaps", "bse_listing_gaps"}:
+                              "no_listing_date", "accepted_gaps", "bse_listing_gaps", "no_longer_trades"}:
         raise ConfigError(f"{path}: unknown keys {sorted(unknown)}")
     facts = {}
     for r in _entries(raw, "listing_facts", {"symbol", "listed", "source"}):
@@ -177,7 +179,9 @@ def load_config(path: Path | str | None = None) -> IssueConfig:
     hand = []
     for r in _entries(raw, "hand_issues", {"symbol", "opened", "closed", "listed", "price", "source"}):
         h = HandIssue(r["symbol"], _day(r["opened"], r["symbol"]), _day(r["closed"], r["symbol"]),
-                      _day(r["listed"], r["symbol"]), _price(r["price"], r["symbol"]))
+                      _day(r["listed"], r["symbol"]), _price(r["price"], r["symbol"]), r.get("company"))
+        if h.company is not None and (not isinstance(h.company, str) or not h.company.strip()):
+            raise ConfigError(f"hand_issues {h.symbol}: company, if given, is the name as filed")
         if not (h.opened <= h.closed <= h.listed):
             raise ConfigError(f"hand_issues {h.symbol}: opened, closed and listed out of order")
         hand.append(h)
@@ -192,7 +196,19 @@ def load_config(path: Path | str | None = None) -> IssueConfig:
         facts, overrides, tuple(hand), trades,
         frozenset(r["symbol"] for r in _entries(raw, "band_from_detail", {"symbol", "source"})),
         frozenset(r["symbol"] for r in _entries(raw, "no_listing_date", {"symbol", "source"})),
-        _gaps(raw, "accepted_gaps"), _gaps(raw, "bse_listing_gaps"))
+        _gaps(raw, "accepted_gaps"), _gaps(raw, "bse_listing_gaps"), _no_longer_trades(raw))
+
+
+def _no_longer_trades(raw: dict) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for r in _entries(raw, "no_longer_trades", {"symbol", "name", "source"}):
+        if not isinstance(r["name"], str) or not ls.name_key(r["name"]):
+            raise ConfigError(f"no_longer_trades {r['symbol']}: the company's name as BSE lists it")
+        key = ls.name_key(r["name"])
+        if key in out:
+            raise ConfigError(f"no_longer_trades: {r['name']} is entered twice")
+        out[key] = r["symbol"]
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ fetched replies
@@ -588,11 +604,14 @@ class IpoIssues(Task):
                 if i.recovered:
                     match = [e for e in by_name.get(ls.name_key(i.name), []) if e.listing_date is None
                              or (i.listed is not None and abs((e.listing_date - i.listed).days) <= 30)]
-                    if len(match) != 1:
+                    if not match and ls.name_key(i.name) in cfg.no_longer_trades:
+                        symbol = cfg.no_longer_trades[ls.name_key(i.name)]
+                    elif len(match) != 1:
                         held.append(f"{i.name} (recovered, opened {i.opened}): "
                                     f"{'no' if not match else len(match)} EQUITY_L row by name, so no symbol")
                         continue
-                    symbol = match[0].symbol
+                    else:
+                        symbol = match[0].symbol
                 row = Row(i.name, symbol, i.opened, i.closed, "closed", series=i.security_type,
                           price_low=i.price_low, price_high=i.price_high, final_price=i.price, recovered=i.recovered,
                           list_raw_file_id=files_by_key.get((i.symbol, i.opened)) if i.symbol else None)
@@ -606,12 +625,14 @@ class IpoIssues(Task):
             for h in cfg.hand:
                 if not (fx.since <= h.opened <= fx.until):
                     continue
-                e = by_symbol.get(h.symbol)
-                if e is None:
-                    held.append(f"{h.symbol} (hand entry): not in EQUITY_L, so no company name")
+                now = forward_symbol(h.symbol, h.listed, changes)
+                e = by_symbol.get(now) or by_symbol.get(h.symbol)
+                if e is None and h.company is None:
+                    held.append(f"{h.symbol} (hand entry): not in EQUITY_L as {h.symbol}"
+                                f"{'' if now == h.symbol else ' or ' + now}, and no company in the config file")
                     continue
-                rows[(h.symbol, h.opened)] = Row(e.name, h.symbol, h.opened, h.closed, "listed", listed_on=h.listed,
-                                                 final_price=h.price)
+                rows[(h.symbol, h.opened)] = Row(e.name if e else h.company, h.symbol, h.opened, h.closed, "listed",
+                                                 listed_on=h.listed, final_price=h.price)
 
         current = ls.parse_current([r.data for r in fx.current]) if fx.current else None
         if current is not None:
