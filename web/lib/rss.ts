@@ -7,7 +7,7 @@
 //   document text or quotes: items carry the site's own facts and link to its own pages.
 // - Titles and dates go through lib/policy/decisions.ts and lib/format.ts; only the machine dates (pubDate,
 //   lastBuildDate) are written here, in RFC 822 as the format requires.
-import { formatDate } from "@/lib/format";
+import { dateInZone, formatDate, type EventZone } from "@/lib/format";
 import { decisionLine, meetingTabHref, rateVoteLine } from "@/lib/policy/decisions";
 import type { PolicyMeetingRow, PolicyVoteRow } from "@/lib/queries/api";
 import type { Bank } from "@/lib/queries/policy";
@@ -16,7 +16,7 @@ import { SITE_NAME, SITE_TAGLINE } from "@/lib/site";
 /** The latest decisions the feed carries, both banks together. */
 export const FEED_ITEMS = 20;
 
-const ZONE: Record<Bank, string> = { Fed: "America/New_York", RBI: "Asia/Kolkata" };
+const ZONE: Record<Bank, EventZone> = { Fed: "America/New_York", RBI: "Asia/Kolkata" };
 
 /** Escape a text value for XML (& < > " '). */
 export function escapeXml(text: string): string {
@@ -64,10 +64,11 @@ export function guidOf(slug: string): string {
 
 type Item = { title: string; link: string; guid: string; pubDate: string; description: string };
 
-function itemOf(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[], origin: URL): Item | null {
+function itemOf(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[], origin: URL, builtAt: Date): Item | null {
   const line = decisionLine(m);
   if (line === null) return null;
-  const vote = rateVoteLine(m, votes);
+  const today = dateInZone(builtAt.toISOString(), ZONE[m.bank as Bank]);
+  const vote = rateVoteLine(m, votes, today);
   const when = `Decided ${formatDate(m.decision_date)}.`;
   return {
     title: `${m.bank}: ${line}`,
@@ -79,14 +80,14 @@ function itemOf(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[], origin: UR
 }
 
 /** The feed's items: the latest held rate decisions of both banks, newest first, at most FEED_ITEMS. */
-export function feedItems(decisions: readonly PolicyMeetingRow[], votes: readonly PolicyVoteRow[], origin: URL): Item[] {
+export function feedItems(decisions: readonly PolicyMeetingRow[], votes: readonly PolicyVoteRow[], origin: URL, builtAt: Date): Item[] {
   const bySlug = new Map<string, PolicyVoteRow[]>();
   for (const v of votes) bySlug.set(v.meeting_slug, [...(bySlug.get(v.meeting_slug) ?? []), v]);
   const items: Item[] = [];
   const newest = [...decisions].sort((a, b) => (a.decision_date === b.decision_date ? b.slug.localeCompare(a.slug) : a.decision_date < b.decision_date ? 1 : -1));
   for (const m of newest) {
     if (items.length >= FEED_ITEMS) break;
-    const item = itemOf(m, bySlug.get(m.slug) ?? [], origin);
+    const item = itemOf(m, bySlug.get(m.slug) ?? [], origin, builtAt);
     if (item) items.push(item);
   }
   return items;
@@ -96,7 +97,7 @@ export function feedItems(decisions: readonly PolicyMeetingRow[], votes: readonl
 export function buildRss(decisions: readonly PolicyMeetingRow[], votes: readonly PolicyVoteRow[], origin: URL, builtAt: Date): string {
   const home = new URL("/", origin).toString();
   const self = new URL("/feed.xml", origin).toString();
-  const items = feedItems(decisions, votes, origin)
+  const items = feedItems(decisions, votes, origin, builtAt)
     .map(
       (i) =>
         `    <item>
