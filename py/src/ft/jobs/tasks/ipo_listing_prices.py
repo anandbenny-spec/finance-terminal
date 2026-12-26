@@ -12,14 +12,16 @@ the newest one, and only sessions after an issue's latest stored price. A backfi
 `--since` and `--until`, stops prices at `--until` (or the last closed session), and fetches a session's file that
 isn't stored (the 2016 to 2018 files, Spec 03 §9.3; dev's gap after `equity.prices` last ran).
 
-Rows. An issue's row is found by its ISIN; an issue without one by its symbol on the listing day, and from then on by
-that row's ISIN, which is also written to the issue. Series EQ, BE and BZ (EQ first, `bhavcopy.pick_rows`). The
+Rows. An issue's row is found by an ISIN it has carried; failing that by its symbol (or today's symbol), and from then
+on also by that row's ISIN: EQUITY_L gives today's ISIN, and a split since listing gives a new one (dev's first sample,
+27 Dec 2026: AFFLE, IRCTC, MAZDOCK and five more had no row by ISIN). An issue with no ISIN takes its listing-day row's. Series EQ, BE and BZ (EQ first, `bhavcopy.pick_rows`). The
 exchange's figures are written once (`ipo.guard_price`); `rel` and the two index lines are IPO-05's, and stay empty.
 Corporate actions (`ipo.corporate_action`) are not read here yet: Spec 03 §9.4's stop and ask, on #688.
 
 Checks, B blocking, W warning:
 - (B) `files_read`: every session wanted has a usable NSE file of its own date, else the sessions are named;
 - (B) `listing_day_rows`: a listing-day row for at least 98% of the issues listed in the window, the rest named;
+  an issue listed on BSE first (`bse_first`) has no NSE row that day and isn't counted (W `bse_first` names it);
 - (B) `sane_prices`: close > 0, high >= low, low <= close <= high;
 - (B) `unchanged`: a stored row re-read with different figures is named with both (the guard would refuse it);
 - (W) `outside_calendar`: issues listed before NSE's calendar in `ft/calendars.py` starts (2019), named and skipped;
@@ -107,6 +109,8 @@ class Issue:
     listed: date
     final_price: Decimal | None
     bse_first: bool
+    now_symbol: str | None = None
+    isins: set[str] = field(default_factory=set)    # every ISIN its rows have carried (a split gives a new one)
 
 
 @dataclass
@@ -149,7 +153,7 @@ class IpoListingPrices(Task):
             last = min(got, last_closed_session(ctx.now))
         out.last = last
         rows = db.execute(
-            """select id, symbol, isin, listed_on, final_price, bse_first from ipo.issue
+            """select id, symbol, isin, listed_on, final_price, bse_first, now_symbol from ipo.issue
                 where status = 'listed' and listed_on is not null and listed_on <= %s
                   and (%s::date is null or listed_on >= %s) order by listed_on, id""",
             (last, ctx.since if backfill else None, ctx.since if backfill else None)).fetchall()
@@ -157,6 +161,7 @@ class IpoListingPrices(Task):
         by_day: dict[date, list[int]] = {}
         for r in rows:
             i = Issue(*r)
+            i.isins = {i.isin} if i.isin else set()
             if i.listed.year < first_year:
                 out.outside.append(f"{i.symbol} (listed {i.listed})")
                 continue
@@ -180,12 +185,13 @@ class IpoListingPrices(Task):
             by_symbol = {r.symbol: r for r in picked.values()}
             for iid in by_day[d]:
                 i = out.issues[iid]
-                isin = i.isin or out.isin_found.get(iid)
-                row = picked.get(isin) if isin else None
-                if row is None and not isin and d == i.listed:
-                    row = by_symbol.get(i.symbol)
-                    if row is not None and row.isin:
-                        out.isin_found[iid] = row.isin
+                row = next((picked[x] for x in i.isins if x in picked), None)
+                if row is None:                          # a split since gave a new ISIN, or the issue has none yet:
+                    row = by_symbol.get(i.symbol) or (by_symbol.get(i.now_symbol) if i.now_symbol else None)
+                    if row is not None and row.isin:     # its symbol on the day, and that row's ISIN from then on
+                        i.isins.add(row.isin)
+                        if not i.isin and iid not in out.isin_found:
+                            out.isin_found[iid] = row.isin
                 if row is not None:
                     out.rows[(iid, d)] = (row, raw)
         return out
@@ -250,7 +256,8 @@ class IpoListingPrices(Task):
     def checks(self, tx, f: Fetched, task_run_id) -> list[Check]:
         out = [Check("files_read", not f.failed, _names(f.failed) if f.failed else
                      f"{f.files} NSE files read ({f.fetched} fetched), up to {f.last}")]
-        due = [i for i in f.issues.values() if i.listed <= (f.last or i.listed)]
+        due = [i for i in f.issues.values() if i.listed <= (f.last or i.listed) and not i.bse_first]
+        elsewhere = [f"{i.symbol} ({i.listed})" for i in f.issues.values() if i.bse_first]
         have = {iid for (iid, d) in f.rows if d == f.issues[iid].listed}
         stored = {r[0] for r in tx.execute(
             "select p.issue_id from ipo.price p join ipo.issue i on i.id = p.issue_id where p.trade_date = i.listed_on "
@@ -260,6 +267,8 @@ class IpoListingPrices(Task):
         out.append(Check("listing_day_rows", share >= LISTING_DAY_SHARE,
                          f"{len(due) - len(without)} of {len(due)} listed issues ({share:.1%})"
                          + (f"; without: {_names(without)}" if without else "")))
+        out.append(Check("bse_first", not elsewhere, ("listed on BSE first, so no NSE listing-day row is looked for: "
+                         + _names(elsewhere)) if elsewhere else "none listed on BSE first", blocking=False))
         out.append(Check("sane_prices", not f.insane, _names(f.insane) if f.insane else "every row sane"))
         out.append(Check("unchanged", not f.changed, _names(f.changed) if f.changed else "no stored row differs"))
         out.append(Check("outside_calendar", not f.outside,

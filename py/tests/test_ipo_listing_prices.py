@@ -65,7 +65,10 @@ ISSUES = {   # symbol: (company, isin stored on the issue, isin in the files, li
     "ZQALPHA": ("Zq Alpha Limited", "INE9ZQA01011", "INE9ZQA01011", D(2019, 3, 5), DEC("100")),
     "ZQBETA": ("Zq Beta Limited", None, "INE9ZQB01019", D(2019, 3, 11), DEC("200")),
     "ZQGAMMA": ("Zq Gamma Limited", "INE9ZQG01018", "INE9ZQG01018", D(2019, 3, 18), DEC("300")),
+    # stored with today's ISIN (EQUITY_L's), which the files carry only from a split on 15 Apr 2019
+    "ZQSPLIT": ("Zq Split Limited", "INE9ZQS01027", "INE9ZQS01019", D(2019, 3, 25), DEC("400")),
 }
+SPLIT = D(2019, 4, 15)
 
 
 def bhav(d: date, skip=(), prev=None) -> bytes:
@@ -75,6 +78,8 @@ def bhav(d: date, skip=(), prev=None) -> bytes:
             continue
         n = len(calendars.sessions(CAL, listed, d)) - 1
         close = price + n
+        if sym == "ZQSPLIT" and d >= SPLIT:
+            isin = "INE9ZQS01027"
         pc = (prev or {}).get(sym, price if n == 0 else close - 1)
         lines.append(f"{sym},EQ,{close},{close + 2},{close - 2},{close},{close},{pc},1000,100000,"
                      f"{d:%d-%b-%Y}".upper() + f",50,{isin},\n")
@@ -226,7 +231,7 @@ def test_a_backfill_stores_each_issues_sessions_fills_a_missing_isin_and_a_secon
     assert tr[1] == sum(len(v) for v in per.values())
     assert q("select isin from ipo.issue where symbol = 'ZQBETA'")[0][0] == "INE9ZQB01019"
     c = checks(tr)
-    assert c["listing_day_rows"]["passed"] and "3 of 3" in c["listing_day_rows"]["detail"]
+    assert c["listing_day_rows"]["passed"] and "4 of 4" in c["listing_day_rows"]["detail"]
     assert not c["prev_close"]["passed"] and "ZQGAMMA" in c["prev_close"]["detail"]
     assert "ZQALPHA" not in c["prev_close"]["detail"]
     assert not c["isin_filled"]["passed"] and "ZQBETA INE9ZQB01019" in c["isin_filled"]["detail"]
@@ -249,6 +254,17 @@ def test_a_missing_file_or_a_missing_listing_day_row_rolls_the_load_back(s3):
     tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
     assert tr[0] == "checks_failed" and "ZQBETA (2019-03-11)" in checks(tr)["listing_day_rows"]["detail"]
     assert prices() == []
+
+
+@pytest.mark.db
+def test_an_issue_listed_on_bse_first_is_named_and_not_counted_for_its_listing_day(s3):
+    q("update ipo.issue set bse_first = true where symbol = 'ZQBETA'")
+    src = Source()
+    src.skip[D(2019, 3, 11)] = ("ZQBETA",)                            # its NSE trading starts later
+    tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    assert tr[0] == "success", tr[3] or tr[2]
+    c = checks(tr)
+    assert "3 of 3" in c["listing_day_rows"]["detail"] and "ZQBETA (2019-03-11)" in c["bse_first"]["detail"]
 
 
 @pytest.mark.db
