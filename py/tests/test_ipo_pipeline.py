@@ -519,3 +519,142 @@ def test_an_observations_date_that_is_not_a_real_day_is_rejected():
         rows_from(parts)
     assert caught.value.page == 1
     assert "not a real day" in caught.value.detail
+
+
+# ---------------------------------------------------------------------------------------------- the 24 Dec 2026 layout
+# SEBI's report of 24 December 2026 moved to a landscape page: the columns start at about 62 to 65 (number), 89.8,
+# 299.9, 509.9, 607 to 620 and 704 to 717, and its observations table at 89.8, 263.8, 437.9, 532.7 and 624.6. Its
+# headings read "Section I: ...", and its date "As on 24 December 2026". Every company below is invented.
+WIDE = (89.8, 299.9, 509.9, 612.9, 708.7)
+WIDE_VI = (89.8, 263.8, 437.9, 532.7, 624.6)
+SEC_I = "Section I: Draft offer document under process in SEBI"
+SEC_VI = "Section VI: Draft offer document in relation to which observations are issued or issue is withdrawn"
+
+
+def wide_header(page, y, starts=WIDE, last=("Last Date of", "Communication")):
+    """A table's header row: S.No, then five labels, the last one over two lines 6.2 points apart."""
+    return [
+        piece(page, 57.4, y, "S.No"),
+        piece(page, starts[0], y, "Name of the Issuer Company"),
+        piece(page, starts[1], y, "Coordinating LM"),
+        piece(page, starts[2], y, "Type of Issue"),
+        piece(page, starts[3], y, "Date of Receipt"),
+        piece(page, starts[4] + 8.2, y - 6.2, last[0]),
+        piece(page, starts[4], y + 6.2, last[1]),
+    ]
+
+
+def wide_cells(page, y, number, starts=WIDE, company="Example Foods Limited", lead="North Bridge Capital",
+               issue="IPO (Fresh + OFS)", received="29 December 2025", last="8 January 2026", lead_shift=0.0):
+    return [
+        piece(page, 65.1, y, str(number)),
+        piece(page, starts[0], y, company),
+        piece(page, starts[1] + lead_shift, y, lead),
+        piece(page, starts[2], y, issue),
+        piece(page, starts[3] + 6, y, received),
+        piece(page, starts[4] - 4.6, y, last),
+    ]
+
+
+def wide(*extra, as_on="As on 24 December 2026"):
+    return [piece(1, 360.6, 103, as_on), piece(1, 61, 225, SEC_I), *wide_header(1, 253.8), *extra]
+
+
+def test_a_landscape_table_takes_its_columns_from_its_own_header():
+    parts = wide(*wide_cells(1, 280.2, 1), *wide_cells(1, 300.1, 2, company="Example Drinks Limited"))
+    status = rows_from(parts)
+    assert status.as_on == date(2026, 12, 24)
+    assert status.rows == (row("under_process", 1), row("under_process", 2, company="Example Drinks Limited"))
+
+
+def test_without_its_header_a_landscape_row_is_read_at_the_16_october_columns_and_fails():
+    parts = [piece(1, 360.6, 103, "As on 24 December 2026"), piece(1, 61, 225, SEC_I), *wide_cells(1, 280.2, 1)]
+    with pytest.raises(LayoutError, match="lacks a type"):
+        rows_from(parts)
+
+
+def test_a_header_with_fewer_than_five_labels_keeps_the_16_october_columns():
+    parts = base(piece(1, 56, 184, "S.No"), piece(1, 120, 184, "Name of the Issue"), *cells(1, 200, 1))
+    assert rows_from(parts).rows == (row("under_process", 1),)
+
+
+def test_a_table_with_its_own_header_moves_the_columns_and_the_6_point_check_starts_again():
+    vi_last = "Observations issued on 22-12-2026"
+    parts = wide(
+        *wide_cells(1, 280.2, 1),
+        piece(1, 61, 330, SEC_VI),
+        *wide_header(1, 358.6, WIDE_VI, last=("Date of Observation / Withdrawal /", "Return")),
+        *wide_cells(1, 385, 1, WIDE_VI, company="Example Steel Limited", last=vi_last),
+        *wide_cells(1, 405, 2, WIDE_VI, company="Example Ports Limited", last=vi_last),
+    )
+    got = rows_from(parts).rows
+    assert [(r.section, r.position, r.company, r.lead_manager) for r in got] == [
+        ("under_process", 1, "Example Foods Limited", "North Bridge Capital"),
+        ("observations", 1, "Example Steel Limited", "North Bridge Capital"),
+        ("observations", 2, "Example Ports Limited", "North Bridge Capital")]
+    assert got[1].last_text == vi_last and got[1].last_on == date(2026, 12, 22)
+
+
+def test_inside_one_table_a_lead_manager_that_moves_more_than_6_points_is_still_rejected():
+    parts = wide(*wide_cells(1, 280.2, 1), *wide_cells(1, 300.1, 2, lead_shift=7))
+    with pytest.raises(LayoutError, match="lead manager column does not start within 6 points"):
+        rows_from(parts)
+
+
+def test_a_header_on_an_earlier_page_carries_over_to_a_page_without_one():
+    parts = wide(*wide_cells(1, 280.2, 1), *wide_cells(2, 90, 2, company="Example Drinks Limited"))
+    assert [r.company for r in rows_from(parts).rows] == ["Example Foods Limited", "Example Drinks Limited"]
+
+
+@pytest.mark.parametrize("text", ("As on 24 December 2026", "As on 24 Dec 2026", "As on December 24, 2026"))
+def test_the_as_on_date_may_put_the_day_or_the_month_first(text):
+    assert rows_from(wide(*wide_cells(1, 280.2, 1), as_on=text)).as_on == date(2026, 12, 24)
+
+
+@pytest.mark.parametrize("heading, section", [
+    ("Section II: Draft offer document in relation to which clarifications are sought by SEBI", "clarification"),
+    ("Section III: Draft offer document in relation to which in - principle approval from Exchanges is awaited",
+     "exchange_approval"),
+    ("Section IV: Draft offer document in relation to which comments are sought from other regulators",
+     "other_regulators"),
+    ("Section V: Draft offer document in relation to which issuance of observations is kept in abeyance", "abeyance"),
+    (SEC_VI, "observations"),
+])
+def test_a_heading_may_read_section_numeral_and_colon(heading, section):
+    parts = [piece(1, 360.6, 103, "As on 24 December 2026"), piece(1, 61, 225, heading), *wide_header(1, 253.8),
+             *wide_cells(1, 280.2, 1, last="" if section == "observations" else "8 January 2026")]
+    parts = [p for p in parts if p[3] != ""]
+    assert rows_from(parts).rows[0].section == section
+
+
+def test_parse_status_reads_a_landscape_pdf():
+    top = 595
+    placed = [(x, top - y, text) for _, x, y, text in wide(*wide_cells(1, 280.2, 1))]
+    status = parse_status(_pdf(placed, width=842, height=595))
+    assert status == Status(date(2026, 12, 24), (row("under_process", 1),))
+
+
+def test_an_observations_sentence_may_end_with_a_written_out_date():
+    sentence = "Observations issued on 18 December 2026"
+    parts = wide(piece(1, 61, 330, SEC_VI),
+                 *wide_header(1, 358.6, WIDE_VI, last=("Date of Observation / Withdrawal /", "Return")),
+                 *wide_cells(1, 385, 1, WIDE_VI, last=sentence))
+    found = rows_from(parts).rows[0]
+    assert (found.section, found.last_text, found.last_on) == ("observations", sentence, date(2026, 12, 18))
+
+
+def test_a_label_more_than_9_points_from_the_number_mark_is_not_part_of_the_header():
+    # A row's wrapped line can sit 10 to 16 points from the header; only pieces within 9 points are its labels. Here
+    # the type label is 10 points down, so the two lines of the last label would have to be two columns: refused.
+    header = [p if p[3] != "Type of Issue" else piece(1, p[1], p[2] + 10, p[3]) for p in wide_header(1, 253.8)]
+    parts = [piece(1, 360.6, 103, "As on 24 December 2026"), piece(1, 61, 225, SEC_I), *header,
+             *wide_cells(1, 290, 1)]
+    with pytest.raises(LayoutError, match="doesn't name five columns"):
+        rows_from(parts)
+
+
+def test_a_second_label_inside_one_column_stays_in_that_column():
+    header = [*wide_header(1, 253.8), piece(1, 520, 253.8, "(as filed)")]       # 10 points into Type of Issue
+    parts = [piece(1, 360.6, 103, "As on 24 December 2026"), piece(1, 61, 225, SEC_I), *header,
+             *wide_cells(1, 280.2, 1)]
+    assert rows_from(parts).rows == (row("under_process", 1),)
