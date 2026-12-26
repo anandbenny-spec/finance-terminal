@@ -11,7 +11,8 @@
 - End-of-year discounting at WACC; equity = operations + cash and investments − debt − NCI; per share ÷ shares today.
 
 N/A (a status and a reason, never a number): a lender, insurer or mixed company; any input held (its reason carried
-through); TTM or 3-FY EBIT ≤ 0; invested capital or sales-to-capital ≤ 0; WACC ≤ gₜ.
+through); TTM or 3-FY EBIT ≤ 0; invested capital or sales-to-capital ≤ 0; WACC ≤ gₜ or nonpositive WACC
+(the terminal return-on-capital formula divides by WACC).
 
 `prepare` runs the rules once and returns the `Drivers`; `per_share(drivers, g)` is the pure, quick value function the
 reverse DCF (2A-14) calls many times; `project` is the same arithmetic with every year kept, for the stored run.
@@ -29,6 +30,15 @@ YEARS, HIGH_GROWTH = 10, 5
 CENT = Decimal("0.01")
 WACC_NOT_ABOVE_GROWTH = ("The cost of capital isn't above the terminal growth rate, so the model has no terminal "
                          "value.")
+NONPOSITIVE_WACC = "The cost of capital is zero or negative, so a positive terminal return on capital is unavailable."
+
+
+def terminal_unavailable_reason(wacc: Decimal, terminal_growth: Decimal) -> str | None:
+    if wacc <= terminal_growth:
+        return WACC_NOT_ABOVE_GROWTH
+    if wacc <= ZERO:
+        return NONPOSITIVE_WACC
+    return None
 
 
 @dataclass(frozen=True)
@@ -87,8 +97,8 @@ def _terminal(d: Drivers, revenue10: Decimal) -> tuple[Decimal, Decimal]:
 
 def per_share(d: Drivers, g: Decimal) -> Decimal:
     """The model's value per share at growth g (unrounded). Pure and quick: the reverse DCF's function."""
-    if d.wacc <= d.terminal_growth:
-        raise NotApplicable(WACC_NOT_ABOVE_GROWTH)
+    if reason := terminal_unavailable_reason(d.wacc, d.terminal_growth):
+        raise NotApplicable(reason)
     revenue, total, df = d.revenue0, ZERO, ONE
     step = 1 + d.wacc
     for gr, tax in zip(growth_path(g, d.terminal_growth), tax_path(d.tax_effective, d.tax_marginal), strict=True):
@@ -103,8 +113,8 @@ def per_share(d: Drivers, g: Decimal) -> Decimal:
 
 def project(d: Drivers, g: Decimal) -> Projection:
     """The same arithmetic as `per_share`, with every year kept."""
-    if d.wacc <= d.terminal_growth:
-        raise NotApplicable(WACC_NOT_ABOVE_GROWTH)
+    if reason := terminal_unavailable_reason(d.wacc, d.terminal_growth):
+        raise NotApplicable(reason)
     years, revenue, df, total = [], d.revenue0, ONE, ZERO
     for t, (gr, tax) in enumerate(zip(growth_path(g, d.terminal_growth), tax_path(d.tax_effective, d.tax_marginal),
                                       strict=True), 1):
@@ -166,8 +176,8 @@ def prepare(c: Company, m: Market, s: Settings, *, check_wacc: bool = True) -> t
     tax, tax_note = effective_tax(c, m, s)
     capital = cost_of_capital(c, m, s)
     d = Drivers(rev_ttm, ebit3 / rev3, tax, marginal, rev3 / cap3, capital.wacc, rf, cash, debt, nci, shares)
-    if check_wacc and d.wacc <= d.terminal_growth:
-        raise NotApplicable(WACC_NOT_ABOVE_GROWTH)
+    if check_wacc and (reason := terminal_unavailable_reason(d.wacc, d.terminal_growth)):
+        raise NotApplicable(reason)
     return d, capital, {"tax_rate_years_1_5": tax_note}
 
 
@@ -211,8 +221,8 @@ def scenario_grid(c: Company, m: Market, s: Settings) -> Grid:
                 continue
             for dw in s.grid_wacc_steps:
                 w = d.wacc + dw
-                if w <= d.terminal_growth:
-                    cells.append(Cell(g, margin, w, None, WACC_NOT_ABOVE_GROWTH))
+                if reason := terminal_unavailable_reason(w, d.terminal_growth):
+                    cells.append(Cell(g, margin, w, None, reason))
                     continue
                 cells.append(Cell(g, margin, w, cents(per_share(replace(d, margin=margin, wacc=w), g))))
     inputs.update(drivers=d.json(), capital=capital.json(), notes=notes)

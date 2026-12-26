@@ -29,7 +29,8 @@ material against EBIT over the same period (`py/config/equity/metrics.yaml`).
 **Lines a filing gets wrong are held, not shown** (decided by Claude, standing delegation, 31 Oct 2026, #117's dev
 run; each only holds figures back): profit to owners when owners + NCI isn't the period's profit (`owners_disagree`);
 total segment assets filed as zero or less; and the newest filing's share count when it disagrees more than twice
-either way with both of the two filings before it, after the share actions between them (`_shares_agree`).
+either way with both of the two filings before it, after the share actions between them, or carries a face value no
+Indian share has (`_shares_agree`).
 """
 from __future__ import annotations
 
@@ -691,6 +692,16 @@ def _factor_span(d: Data, after: date, upto: date, held: str) -> tuple[Decimal, 
 
 SHARES_BAND = (Decimal("0.5"), Decimal(2))       # newest filed shares ÷ an earlier filing's, after the share actions
 SHARES_HELD = "The latest filing's share count doesn't agree with the company's earlier filings."
+# The rupee face values listed Indian shares carry. All but 26 of dev's 6,146 filed rows carry 1, 2, 5 or 10, and those 26
+# are misfiled (159.87, 216, 994.11, 15,86,949: 26 Dec 2026). A real one that isn't here is held, never guessed.
+FACE_VALUES = frozenset(map(Decimal, (1, 2, 5, 10, 100)))
+
+
+def _misfiled_face(f: Fin) -> bool:
+    """The filing's own share count (paid-up capital ÷ face value) can't be right: its face value isn't one a share
+    carries. US cover pages have no face value and are never misfiled in this sense."""
+    face = f.values.get("face_value")
+    return face is not None and face not in FACE_VALUES
 
 
 def _shares_agree(c: Calc, d: Data, rows: list[Fin], f: Fin) -> None:
@@ -699,13 +710,17 @@ def _shares_agree(c: Calc, d: Data, rows: list[Fin], f: Fin) -> None:
     SHARES_BAND, passes; disagreement with both holds them (31 Oct 2026, #117's dev run: Bharti Airtel's and Bajaj
     Finserv's Jun 2026 filings carry face values of 15,86,949 and 159.87, so 19,662 and 62,551 shares). An earlier
     filing with a share action under review between the two isn't comparable; with none comparable there is nothing
-    to check. What was compared goes in the value's inputs (`shares_check`)."""
+    to check. What was compared goes in the value's inputs (`shares_check`).
+
+    An earlier filing with a face value no share carries is passed over, so any number of them in a row can't vouch for
+    each other, and a newest one that no filing vouches for is held: Bajaj Finserv's Sep 2026 filing (face value 160.02)
+    agreed with Jun 2026's (159.87), and the site showed a market cap of ₹12 cr (26 Dec 2026)."""
     def rank(g: Fin) -> tuple:
         return g.basis == "consolidated", g.kind == "quarter", g.order
 
     earlier: dict[date, Fin] = {}
     for g in rows:
-        if g.end < f.end and (g.end not in earlier or rank(g) > rank(earlier[g.end])):
+        if g.end < f.end and not _misfiled_face(g) and (g.end not in earlier or rank(g) > rank(earlier[g.end])):
             earlier[g.end] = g
     tried = []
     for end in sorted(earlier, reverse=True)[:2]:
@@ -722,7 +737,7 @@ def _shares_agree(c: Calc, d: Data, rows: list[Fin], f: Fin) -> None:
         if SHARES_BAND[0] <= r <= SHARES_BAND[1]:
             c.extra["shares_check"] = {"agrees_with": tried[-1]}
             return
-    if tried:
+    if tried or _misfiled_face(f):
         c.extra["shares_check"] = {"disagrees_with": tried}
         raise Held(SHARES_HELD)
 

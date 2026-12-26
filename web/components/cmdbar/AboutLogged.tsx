@@ -4,7 +4,7 @@
 // `ops.cmdbar_log` column (lib/cmdbar.ts `LOGGED`, checked against the migrations by components/cmdbar/pages.test.tsx), how
 // long rows are kept (`cmdbar.log_retention`: 90 days), what is never kept (no IP address, user agent or cookie: N7), and
 // where a question goes to be answered. The read is the box's own (lib/queries/cmdbar.ts), cached like the shell's; while it is
-// pending, and in a test's static render, the hidden paragraph shows.
+// pending, and in a test's static render, a neutral line shows: it does not say the bar is off, because the bar may already be live.
 import { Suspense } from "react";
 import { LOGGED } from "@/lib/cmdbar";
 import { readCommandBarShown } from "@/lib/queries/cmdbar";
@@ -12,6 +12,9 @@ import { readCommandBarShown } from "@/lib/queries/cmdbar";
 /** The About page's paragraph before the bar is published, word for word as it was on `main` before K-12. */
 export const NOT_LIVE =
   "The command bar is not live on this link, so no questions from visitors are collected or stored. This note is updated when it goes live, because its logging will change what is stored.";
+
+/** Shown while the field-policy read is still pending. True whether the bar is live or not. */
+export const LOGGED_PENDING = "What is logged for the command bar is stated here once this page has read whether the bar is live.";
 
 export function LoggedView({ shown }: { shown: boolean }) {
   if (!shown) return <p>{NOT_LIVE}</p>;
@@ -45,7 +48,7 @@ export async function GatedLogged() {
 
 export function CommandBarLogged() {
   return (
-    <Suspense fallback={<LoggedView shown={false} />}>
+    <Suspense fallback={<p>{LOGGED_PENDING}</p>}>
       <GatedLogged />
     </Suspense>
   );

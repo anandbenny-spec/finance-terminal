@@ -21,6 +21,7 @@ export function VotesPanel({
   bank,
   m,
   votes,
+  today,
   footer,
   title = "How members voted",
   titleId = "panel-votes",
@@ -33,6 +34,8 @@ export function VotesPanel({
   m: PolicyMeetingRow;
   /** The meeting's votes, or null when the read failed. */
   votes: readonly PolicyVoteRow[] | null;
+  /** The bank's own calendar day, from the read that loaded the page. */
+  today: string;
   footer: ReactNode;
   title?: string;
   titleId?: string;
@@ -42,7 +45,7 @@ export function VotesPanel({
   refresh?: readonly string[];
 }) {
   const fed = bank === "Fed";
-  const t = votes ? tally(m, votes) : null;
+  const t = votes ? tally(m, votes, today) : null;
   const rows = voteRows(m, votes ?? []);
   const plot = votes && t?.kind === "tally" ? dotPlot(m, votes) : null;
   return (

@@ -17,7 +17,7 @@ const votes: PolicyVoteRow[] = six.map((n, i) => ({
   meeting_slug: "mpc-2026-08-06", member_slug: n.toLowerCase(), member_name: n, voted_change_bps: 0, stance_vote: "neutral",
   is_dissent: i === 0, dissent_text: null, document_id: 3, char_start: 1, char_end: 4,
 }));
-const data = votesOverTime("RBI", [m("mpc-2026-10-07", "2026-10-07", 0), m("mpc-2026-08-06", "2026-08-06", 0)], votes);
+const data = votesOverTime("RBI", [m("mpc-2026-10-07", "2026-10-07", 0), m("mpc-2026-08-06", "2026-08-06", 0)], votes, "2026-01-01T12:00:00Z");
 const html = renderToStaticMarkup(<VotesOverTimePanel data={data} footer={<span>foot</span>} />);
 
 describe("VotesOverTimePanel", () => {
@@ -54,7 +54,7 @@ describe("VotesOverTimePanel", () => {
   });
 
   it("says so when a bank has no decisions", () => {
-    const none = renderToStaticMarkup(<VotesOverTimePanel data={votesOverTime("Fed", [], [])} footer={null} />);
+    const none = renderToStaticMarkup(<VotesOverTimePanel data={votesOverTime("Fed", [], [], "2026-01-01T12:00:00Z")} footer={null} />);
     expect(none).toContain("No decisions are on the site yet.");
   });
 
@@ -72,7 +72,7 @@ describe("a long history (#575)", () => {
   });
   const meetings = dates.map((d) => m(`mpc-${d}`, d, 0));
   const all = dates.flatMap((d) => votes.map((v) => ({ ...v, meeting_slug: `mpc-${d}`, is_dissent: false })));
-  const long = renderToStaticMarkup(<VotesOverTimePanel data={votesOverTime("RBI", meetings, all)} footer={null} />);
+  const long = renderToStaticMarkup(<VotesOverTimePanel data={votesOverTime("RBI", meetings, all, "2026-01-01T12:00:00Z")} footer={null} />);
 
   it("draws the latest 12 strips, newest first, and holds the 3 oldest back", () => {
     expect(long.match(/<li /g)).toHaveLength(12);
@@ -92,7 +92,7 @@ describe("a long history (#575)", () => {
 
   it("keeps every member and every meeting in the select and the table", () => {
     for (const n of six) expect(long).toContain(`>${n}</option>`);
-    expect(votesOverTime("RBI", meetings, all).meetings).toHaveLength(15); // the grid's columns, drawn on "View as table"
+    expect(votesOverTime("RBI", meetings, all, "2026-01-01T12:00:00Z").meetings).toHaveLength(15); // the grid's columns, drawn on "View as table"
   });
 });
 

@@ -7,13 +7,17 @@ The valuation task's inputs are built from the engine on the worked example's sy
 the assemble step has its own tests (test_equity_assemble, test_equity_reverse), so the task test replaces only `fetch`."""
 import itertools
 import json
-from datetime import UTC, date, datetime
+from copy import deepcopy
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import psycopg
 import pytest
 from banned_words import banned_words_in
 from conftest import dsn
+from psycopg.types.json import Jsonb
 from test_equity_reverse import shaped
 from test_equity_valuation import SETTINGS, company, market
 
@@ -29,6 +33,7 @@ from ft.jobs.tasks.equity_valuation import (
     EquityValuation,
     Fetched,
     Stored,
+    _plain,
     from_result,
     from_run,
     round_trip,
@@ -382,6 +387,431 @@ def test_a_full_pass_writes_the_runs_and_the_grid_and_a_rerun_changes_nothing():
     assert q("select id, inputs::text, result from equity.valuation_run where entity_id = any(%s) order by id", ids) \
         == before
 
+
+def test_grid_only_loader_revision_and_unchanged_rerun_have_consistent_tokens():
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company','vt-fq01-revision','Synthetic revision','IN','INR',true) returning id""").fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating','NSE')", (eid,))
+            conn.execute("update core.field_policy set status='labelled', label='model-implied' where field_key='equity.dcf_scenario'")
+            co = synthetic("vt-fq01-revision", eid)
+            fetched = Fetched(DAY, market(), [co])
+            task = EquityValuation()
+            task.load(conn, fetched, None)
+
+            def tokens():
+                conn.execute("set local role anon")
+                try:
+                    baseline = conn.execute("""select revision_key, result from api.company_valuation
+                        where slug=%s and kind='dcf_default'""", (co.slug,)).fetchone()
+                    grid = conn.execute("select distinct revision_key from api.valuation_scenarios where slug=%s",
+                                        (co.slug,)).fetchall()
+                    assert baseline[0] and baseline[1] is not None and grid == [(baseline[0],)]
+                    return baseline[0]
+                finally:
+                    conn.execute("reset role")
+
+            first = tokens()
+            assert task.load(conn, fetched, None) == 0
+            assert tokens() == first
+            cell = next(c for c in co.grid if c.value_per_share is not None)
+            co.grid = tuple(replace(c, value_per_share=c.value_per_share + Decimal(1)) if c is cell else c for c in co.grid)
+            task.load(conn, fetched, None)
+            assert task.result["runs_updated"] == 0
+            assert task.result["scenarios_written"] == len(co.grid)
+            assert tokens() != first
+        finally:
+            conn.rollback()
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("debt_free", [False, True])
+def test_missing_cagr_run_publishes_independent_grid_with_complete_fixed_inputs(debt_free):
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company','vt-fq01-no-cagr','Synthetic missing CAGR','IN','INR',true) returning id""").fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating','NSE')", (eid,))
+            conn.execute("update core.field_policy set status='labelled', label='model-implied' where field_key in "
+                         "('equity.dcf_scenario','equity.beta','equity.cost_of_debt')")
+            slug = "vt-fq01-no-cagr"
+            c = company(key=slug, revenue_cagr_3y=Input.withheld("Historical growth missing.", "fraction", "test"))
+            m = market()
+            if debt_free:
+                c = replace(c, debt=Input.of(0, 'money', DAY, 'test'))
+                conn.execute("update core.field_policy set status='hidden' where field_key='equity.cost_of_debt'")
+            base = default_run(c, m, SETTINGS)
+            assert base.status == "not_applicable" and "drivers" not in base.inputs
+            grid = scenario_grid(c, m, SETTINGS)
+            co = CompanyRuns(eid, c.key, c.family, DAY, [from_result(base, Decimal(100))], grid.cells)
+            EquityValuation().load(conn, Fetched(DAY, m, [co]), None)
+            conn.execute("set local role anon")
+            baseline = conn.execute("""select state,result,revision_key from api.company_valuation
+                where slug=%s and kind='dcf_default'""", (c.key,)).fetchone()
+            assert baseline[:2] == ('not_applicable', None) and baseline[2]
+            actual = conn.execute("""select count(*), count(value_per_share), count(distinct revision_key), min(revision_key)
+                from api.valuation_scenarios where slug=%s""", (c.key,)).fetchone()
+            assert actual == (len(grid.cells), sum(cell.value_per_share is not None for cell in grid.cells), 1, baseline[2])
+        finally:
+            conn.rollback()
+
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("mkt", ["IN", "US"])
+def test_published_dcf_values_replay_the_engine_and_forged_values_are_held(mkt):
+    """FQ-01 P1 (25 Dec 2026): the views publish a baseline or a grid cell only when it is dcf-1's own output for its
+    stored operands and coordinates, rounded to cents, and the baseline only when its stored projection rounds to it.
+    The witnesses: a result or a cell replaced alone, a result replaced with its projection copy, and stale results and
+    cells left beside a rerun's new evidence. Every genuine cell of the engine's grid still publishes."""
+    slug = f"vt-fq01-replay-{mkt.lower()}"
+    currency = {"IN": "INR", "US": "USD"}[mkt]
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company',%s,'Synthetic replay',%s,%s,true) returning id""", (slug, mkt, currency)).fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating',%s)",
+                         (eid, "NSE" if mkt == "IN" else "NASDAQ"))
+            conn.execute("update core.field_policy set status='labelled', label='model-implied' where field_key in "
+                         "('equity.dcf_scenario','equity.beta','equity.cost_of_debt')")
+            c = replace(company(key=slug), market=mkt, currency=currency)
+            m = replace(market(), market=mkt, currency=currency)
+
+            def runs(base):
+                d, _, _ = prepare(base, m, SETTINGS)
+                price = Input.of(per_share(d, Decimal("0.08")).quantize(Decimal("0.01")), "money", DAY, "test")
+                return CompanyRuns(eid, slug, "operating", DAY, [from_result(default_run(base, m, SETTINGS), price.value)],
+                                   scenario_grid(base, m, SETTINGS).cells, company=base)
+
+            co = runs(c)
+            EquityValuation().load(conn, Fetched(DAY, m, [co]), None)
+            base = co.runs[0]
+            valued = [cell for cell in co.grid if cell.value_per_share is not None]
+            first = valued[0]
+
+            def published():
+                conn.execute("set local role anon")
+                try:
+                    baseline = conn.execute("""select state,result from api.company_valuation
+                        where slug=%s and kind='dcf_default'""", (slug,)).fetchone()
+                    cells = {(g, mg, w): v for g, mg, w, v in conn.execute(
+                        """select growth,ebit_margin,wacc,value_per_share from api.valuation_scenarios where slug=%s""",
+                        (slug,)).fetchall()}
+                    return baseline, cells
+                finally:
+                    conn.execute("reset role")
+
+            def cell_value(cells, cell):
+                return next(v for (g, mg, w), v in cells.items()
+                            if g == cell.growth and abs(mg - cell.ebit_margin) < Decimal("1e-20") and abs(w - cell.wacc) < Decimal("1e-20"))
+
+            def forge(sql, *args):
+                conn.execute(sql, args)
+
+            run_sql = "update equity.valuation_run set {} where entity_id=%s and kind='dcf_default'"
+            cell_sql = """update equity.valuation_scenario set value_per_share=%s where run_id=(select id from equity.valuation_run
+                          where entity_id=%s and kind='dcf_default') and growth=%s and ebit_margin=%s and wacc=%s"""
+
+            # Control: the genuine baseline and every genuine cell publish.
+            baseline, cells = published()
+            assert baseline == ('value', base.result)
+            assert sum(v is not None for v in cells.values()) == len(valued)
+            assert all(cell_value(cells, cell) == cell.value_per_share for cell in valued)
+
+            # The baseline replaced alone is held; the grid is unaffected.
+            forge(run_sql.format("result=12345.67"), eid)
+            baseline, cells = published()
+            assert baseline[1] is None and baseline[0] != 'value'
+            assert sum(v is not None for v in cells.values()) == len(valued)
+
+            # The baseline replaced together with its projection copy is still held: the replay disagrees.
+            forge(run_sql.format("result=12345.67, inputs=jsonb_set(inputs,'{projection,per_share}','\"12345.67\"')"), eid)
+            assert published()[0][1] is None
+            forge(run_sql.format("result=%s, inputs=%s"), base.result, Jsonb(_plain(base.inputs)), eid)
+            assert published()[0] == ('value', base.result)
+
+            # A projection copy that no longer rounds to the result holds the baseline too.
+            forge(run_sql.format("inputs=jsonb_set(inputs,'{projection,per_share}','\"1.004\"')"), eid)
+            assert published()[0][1] is None
+            forge(run_sql.format("inputs=%s"), Jsonb(_plain(base.inputs)), eid)
+
+            # One cell replaced alone is held; the baseline and every other cell still publish.
+            forge(cell_sql, Decimal("54321.09"), eid, first.growth, first.ebit_margin, first.wacc)
+            baseline, cells = published()
+            assert baseline == ('value', base.result)
+            assert cell_value(cells, first) is None
+            assert sum(v is not None for v in cells.values()) == len(valued) - 1
+            forge(cell_sql, first.value_per_share, eid, first.growth, first.ebit_margin, first.wacc)
+
+            # Stale results and cells beside a rerun's new evidence (more shares) are held, baseline and grid alike.
+            fresh = runs(replace(c, shares=Input.of(c.shares.value * 2, 'shares', DAY, 'test')))
+            forge(run_sql.format("inputs=%s"), Jsonb(_plain(fresh.runs[0].inputs)), eid)
+            baseline, cells = published()
+            assert baseline[1] is None and sum(v is not None for v in cells.values()) == 0
+            # The same rerun loaded whole publishes its own values.
+            EquityValuation().load(conn, Fetched(DAY, m, [fresh]), None)
+            baseline, cells = published()
+            assert baseline == ('value', fresh.runs[0].result)
+            assert sum(v is not None for v in cells.values()) == sum(cell.value_per_share is not None for cell in fresh.grid)
+        finally:
+            conn.rollback()
+
+
+@pytest.mark.db
+def test_inconsistent_dcf_assumptions_and_off_setting_cells_hold_real_loader_output():
+    slug = "vt-fq01-evidence"
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company',%s,'Synthetic evidence','IN','INR',true) returning id""", (slug,)).fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating','NSE')", (eid,))
+            conn.execute("update core.field_policy set status='labelled' where field_key in "
+                         "('equity.dcf_scenario','equity.beta','equity.cost_of_debt')")
+            co = synthetic(slug, eid)
+            EquityValuation().load(conn, Fetched(DAY, market(), [co]), None)
+            base = next(run for run in co.runs if run.kind == 'dcf_default')
+
+            def published():
+                conn.execute("set local role anon")
+                try:
+                    baseline = conn.execute("""select state,result from api.company_valuation
+                        where slug=%s and kind='dcf_default'""", (slug,)).fetchone()
+                    scenarios = conn.execute("""select count(value_per_share), count(scenario_axes)
+                        from api.valuation_scenarios where slug=%s""", (slug,)).fetchone()
+                    return baseline, scenarios
+                finally:
+                    conn.execute("reset role")
+
+            assert published() == (('value', base.result), (len(co.grid), len(co.grid)))
+            corruptions = [
+                ('drivers', 'margin', '0.99'), ('drivers', 'tax_effective', '0.99'),
+                ('drivers', 'sales_to_capital', '99'), ('capital', 'cost_of_equity', None),
+                ('capital', 'weight_equity', 1e308), ('capital', 'weight_debt', '0.5'),
+                ('capital', 'cost_of_debt', '0.50'), ('capital', 'cost_of_debt_raw', None),
+                ('settings', 'max_effective_tax', None), ('settings', 'kd_spread', '0'),
+                ('settings', 'growth_clamp', ['-2', '0.25']), ('settings', 'grid_growth', ['-2', '0.1']),
+                ('settings', 'grid_margin_steps', {}), ('settings', 'grid_wacc_steps', []),
+                ('company', 'key', 'another-company'),
+            ]
+            payloads = []
+            for section, field, value in corruptions:
+                changed = deepcopy(base.inputs)
+                changed[section][field] = value
+                payloads.append(((section, field), changed))
+            changed = deepcopy(base.inputs)
+            changed['capital']['wacc'] = changed['drivers']['wacc'] = '0.50'
+            payloads.append(('both WACC copies', changed))
+            changed = deepcopy(base.inputs)
+            del changed['settings']
+            payloads.append(('missing settings', changed))
+            for label, payload in payloads:
+                conn.execute("update equity.valuation_run set inputs=%s where entity_id=%s and kind='dcf_default'", (Jsonb(payload), eid))
+                assert published() == (('not_applicable', None), (0, 0)), label
+            conn.execute("update equity.valuation_run set inputs=%s where entity_id=%s and kind='dcf_default'", (Jsonb(base.inputs), eid))
+            for growth, margin, wacc in [('-2', '0.20', '0.12'), ('0.123', '0.20', '0.12'), ('0.10', '0.99', '0.12'), ('0.10', '0.20', '0.99')]:
+                conn.execute("""insert into equity.valuation_scenario(run_id,growth,ebit_margin,wacc,value_per_share)
+                    select id,%s,%s,%s,777.77 from equity.valuation_run where entity_id=%s and kind='dcf_default'""",
+                    (Decimal(growth), Decimal(margin), Decimal(wacc), eid))
+            conn.execute("set local role anon")
+            assert conn.execute("""select count(*) from api.valuation_scenarios where slug=%s
+                and growth is null and ebit_margin is null and wacc is null
+                and state='not_applicable' and value_per_share is null""", (slug,)).fetchone() == (4,)
+            assert conn.execute("select count(value_per_share) from api.valuation_scenarios where slug=%s", (slug,)).fetchone() == (len(co.grid),)
+        finally:
+            conn.rollback()
+
+
+@pytest.mark.db
+def test_rounding_tolerance_cannot_turn_an_ineligible_wacc_into_a_value():
+    slug = 'vt-fq01-zero-wacc'
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company',%s,'Synthetic zero WACC','IN','INR',true) returning id""", (slug,)).fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating','NSE')", (eid,))
+            conn.execute("update core.field_policy set status='labelled' where field_key in "
+                         "('equity.dcf_scenario','equity.beta','equity.cost_of_debt')")
+            c = company(key=slug, debt=Input.of(0, 'money', DAY, 'test'))
+            m = market(risk_free=Input.of('-0.01','fraction',DAY,'test'), erp=Input.of('0.01','fraction',DAY,'test'))
+            base, grid = default_run(c, m, SETTINGS), scenario_grid(c, m, SETTINGS)
+            assert base.status == 'not_applicable' and Decimal(grid.inputs['drivers']['wacc']) == 0
+            co = CompanyRuns(eid, slug, c.family, DAY, [from_result(base, Decimal(100))], grid.cells)
+            EquityValuation().load(conn, Fetched(DAY, m, [co]), None)
+            hole = next(cell for cell in grid.cells if cell.wacc == 0)
+            tiny = Decimal('1e-16')
+            conn.execute("""insert into equity.valuation_scenario(run_id,growth,ebit_margin,wacc,value_per_share)
+                select id,%s,%s,%s,777.77 from equity.valuation_run where entity_id=%s and kind='dcf_default'""",
+                (hole.growth, hole.ebit_margin, tiny, eid))
+            conn.execute("set local role anon")
+            assert conn.execute("select state,value_per_share from api.valuation_scenarios where slug=%s and wacc=%s", (slug, tiny)).fetchone() == ('not_applicable', None)
+            assert conn.execute("select count(value_per_share) from api.valuation_scenarios where slug=%s", (slug,)).fetchone() == (sum(cell.value_per_share is not None for cell in grid.cells),)
+            conn.execute("reset role")
+            forged = deepcopy(grid.inputs)
+            forged['drivers']['wacc'] = forged['capital']['wacc'] = str(tiny)
+            cagr = str(c.revenue_cagr_3y.value)
+            forged['growth'] = {'used': cagr, 'revenue_cagr_3y': cagr, 'clamped': False}
+            conn.execute("update equity.valuation_run set inputs=%s,status='solved',result=777.77 where entity_id=%s", (Jsonb(forged), eid))
+            conn.execute("set local role anon")
+            assert conn.execute("select state,result from api.company_valuation where slug=%s", (slug,)).fetchone() == ('not_applicable', None)
+        finally:
+            conn.rollback()
+
+
+@pytest.mark.db
+@pytest.mark.parametrize('market_code,currency,exchange,finance_cost', [
+    ('IN', 'INR', 'NSE', 1), ('US', 'USD', 'NASDAQ', 100),
+])
+def test_rounded_derived_evidence_accepts_both_debt_bounds_and_marginal_tax_fallback(
+    market_code, currency, exchange, finance_cost,
+):
+    slug = 'vt-fq01-rounded'
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company',%s,'Synthetic rounded evidence',%s,%s,true) returning id""",
+                (slug, market_code, currency)).fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating',%s)",
+                         (eid, exchange))
+            conn.execute("update core.field_policy set status='labelled' where field_key in "
+                         "('equity.dcf_scenario','equity.beta','equity.cost_of_debt')")
+            c = company(key=slug, market=market_code, currency=currency,
+                        ebit_3fy=Input.of(541 * CR, 'money', DAY, 'test'),
+                        opening_capital_3fy=Input.of(1351 * CR, 'money', DAY, 'test'),
+                        market_cap=Input.of(4501 * CR, 'money', DAY, 'test'),
+                        finance_cost_fy=Input.of(finance_cost * CR, 'money', DAY, 'test'),
+                        tax_3fy=Input.of(400 * CR, 'money', DAY, 'test'))
+            m = market(market=market_code, currency=currency)
+            base = default_run(c, m, SETTINGS)
+            assert base.status == 'solved'
+            assert base.inputs['capital']['cost_of_debt_bounded'] == ('floor' if finance_cost == 1 else 'cap')
+            assert base.inputs['drivers']['tax_effective'] == str(m.marginal_tax.value)
+            grid = scenario_grid(c, m, SETTINGS)
+            co = CompanyRuns(eid, slug, c.family, DAY, [from_result(base, Decimal(100))], grid.cells)
+            EquityValuation().load(conn, Fetched(DAY, m, [co]), None)
+            conn.execute("set local role anon")
+            assert conn.execute("select state,result from api.company_valuation where slug=%s", (slug,)).fetchone() == ('value', base.value_per_share)
+            assert conn.execute("select count(value_per_share) from api.valuation_scenarios where slug=%s", (slug,)).fetchone() == (sum(cell.value_per_share is not None for cell in grid.cells),)
+        finally:
+            conn.rollback()
+
+
+@pytest.mark.db
+def test_only_matching_supported_debt_free_reverse_evidence_bypasses_debt_cost_gate():
+    slug = "vt-fq01-debt-proof"
+    name = "Synthetic debt proof"
+    with psycopg.connect(ADMIN) as conn:
+        try:
+            eid = conn.execute("""insert into core.entity(kind,slug,name,market,currency,is_published)
+                values ('company',%s,%s,'IN','INR',true) returning id""", (slug, name)).fetchone()[0]
+            conn.execute("insert into equity.company(entity_id,valuation_family,price_exchange) values (%s,'operating','NSE')", (eid,))
+            conn.execute("update core.field_policy set status='labelled' where field_key in ('equity.beta','equity.implied_growth')")
+            conn.execute("update core.field_policy set status='hidden' where field_key='equity.cost_of_debt'")
+            c = company(key=slug, debt=Input.of(0, 'money', DAY, 'test'))
+            co = synthetic(slug, eid, base=c)
+            reverse = next(run for run in co.runs if run.kind == 'reverse_dcf')
+            assert reverse.status == 'solved'
+            EquityValuation().load(conn, Fetched(DAY, market(), [co]), None)
+            conn.execute("""insert into equity.screener_snapshot(entity_id,snapshot_date,price_date,valuation_family,
+                implied_growth,delivered_growth,pe_ttm) values (%s,%s,%s,'operating',%s,%s,12)""",
+                (eid, DAY, DAY, reverse.result, reverse.delivered))
+
+            def published(expected, *, snapshot_expected=...):
+                if snapshot_expected is ...:
+                    snapshot_expected = expected
+                state = 'value' if expected is not None else 'held'
+                for role in ('anon', 'authenticated'):
+                    conn.execute(f"set local role {role}")
+                    assert conn.execute("select state,result from api.company_valuation where slug=%s and kind='reverse_dcf'", (slug,)).fetchone() == (state, expected)
+                    assert conn.execute("select state,implied from api.priced_in_operating where slug=%s", (slug,)).fetchone() == (state, expected)
+                    assert conn.execute("select implied_growth,delivered_growth,pe_ttm from api.screener where slug=%s", (slug,)).fetchone() == (snapshot_expected, reverse.delivered, Decimal(12))
+                    conn.execute("reset role")
+                conn.execute("set local role sql_reader")
+                assert conn.execute("select implied_growth,delivered_growth,pe_ttm from semantic.company_valuations where company=%s", (name,)).fetchone() == (snapshot_expected, reverse.delivered, Decimal(12))
+                conn.execute("reset role")
+
+            published(reverse.result)
+            foreign = deepcopy(reverse.inputs)
+            for section in ('company', 'market'):
+                foreign[section].update(market='US', currency='USD')
+            corruptions = [('foreign evidence', foreign, MODEL_VERSION)]
+            for section, field, value in [
+                ('company','currency','USD'), ('market','market','US'), ('company','key','another-company'),
+                ('company','family','lender'), ('capital','weight_equity',1e308), ('capital','weight_debt',None),
+                ('capital','weight_debt','0.1'), ('capital','cost_of_equity',None), ('drivers','debt','1'),
+                ('company','debt',None), ('capital','cost_of_debt','0.1'), ('drivers','wacc','0.5'),
+            ]:
+                changed = deepcopy(reverse.inputs)
+                changed[section][field] = value
+                corruptions.append(((section,field), changed, MODEL_VERSION))
+            missing = deepcopy(reverse.inputs)
+            del missing['capital']
+            corruptions.extend([('missing capital', missing, MODEL_VERSION), ('unsupported model', reverse.inputs, 'dcf-2')])
+            for label, inputs, version in corruptions:
+                conn.execute("update equity.valuation_run set inputs=%s,model_version=%s where entity_id=%s and kind='reverse_dcf'", (Jsonb(inputs), version, eid))
+                try:
+                    published(None)
+                except AssertionError as error:
+                    raise AssertionError(label) from error
+            conn.execute("update equity.valuation_run set inputs=%s,model_version=%s where entity_id=%s and kind='reverse_dcf'", (Jsonb(reverse.inputs), MODEL_VERSION, eid))
+            published(reverse.result)
+            conn.execute("update equity.screener_snapshot set price_date=%s where entity_id=%s", (DAY - timedelta(days=1), eid))
+            published(reverse.result, snapshot_expected=None)
+            conn.execute("update equity.screener_snapshot set price_date=%s,implied_growth=0.5 where entity_id=%s", (DAY, eid))
+            published(reverse.result, snapshot_expected=None)
+            conn.execute("update equity.screener_snapshot set implied_growth=%s where entity_id=%s", (reverse.result, eid))
+            conn.execute("update core.field_policy set status='labelled' where field_key='equity.cost_of_debt'")
+            malformed = deepcopy(reverse.inputs)
+            malformed['capital']['weight_equity'] = 1e308
+            conn.execute("update equity.valuation_run set inputs=%s where entity_id=%s and kind='reverse_dcf'", (Jsonb(malformed), eid))
+            conn.execute("set local role anon")
+            assert conn.execute("""select result,inputs #>> '{capital,weight_equity}', inputs #>> '{capital,weight_debt}'
+                from api.company_valuation where slug=%s and kind='reverse_dcf'""", (slug,)).fetchone() == (reverse.result, None, None)
+            conn.execute("reset role")
+            conn.execute("update core.field_policy set status='hidden' where field_key='equity.cost_of_debt'")
+            conn.execute("update equity.valuation_run set inputs=%s where entity_id=%s and kind='reverse_dcf'", (Jsonb(reverse.inputs), eid))
+            conn.execute("update core.field_policy set status='hidden' where field_key='equity.beta'")
+            published(None)
+        finally:
+            conn.rollback()
+
+
+def fq01_render_fixture():
+    """The browser regression uses serialized engine evidence, including Decimal strings."""
+    c, m = company(key='tcs'), market()
+    base = default_run(c, m, SETTINGS)
+    zero_debt = replace(c, debt=Input.of(0, 'money', DAY, 'test'))
+    reverse = reverse_dcf(zero_debt, m, SETTINGS, Input.of(default_run(zero_debt, m, SETTINGS).value_per_share, 'money', DAY, 'test'), Input.of('0.10', 'fraction', DAY, 'test'))
+    grid = scenario_grid(c, m, SETTINGS)
+    step = next(cell for cell in grid.cells if cell.value_per_share is not None)
+    return {'baseline': {'inputs': base.inputs, 'result': float(base.value_per_share)},
+            'missing_cagr': default_run(replace(c, revenue_cagr_3y=Input.withheld('Missing historical growth.', 'fraction', 'test')), m, SETTINGS).inputs,
+            'reverse': {'inputs': reverse.inputs, 'result': float(reverse.result), 'price': float(reverse.price), 'delivered': float(reverse.delivered)},
+            'cell': {'growth': float(step.growth), 'ebit_margin': float(step.ebit_margin), 'wacc': float(step.wacc), 'value_per_share': float(step.value_per_share)},
+            'axes': {'model_version': MODEL_VERSION, 'growth': list(map(float, SETTINGS.grid_growth)),
+                     'margin': [float(Decimal(base.inputs['drivers']['margin']) + delta) for delta in SETTINGS.grid_margin_steps],
+                     'wacc': [float(Decimal(base.inputs['drivers']['wacc']) + delta) for delta in SETTINGS.grid_wacc_steps]},
+            'bounds': fq01_bound_cases(c, m)}
+
+
+def fq01_bound_cases(c, m):
+    """FQ-01 P2 (25 Dec 2026): the engine's debt-cost label at a gross yield of 0.0303 and a 0.06 spread, where binary
+    floating point sums the cap to 0.09029999999999999. Average borrowings are 5,000,000,000, so a finance cost of
+    451,500,000 is a raw cost of exactly 0.0903 (the cap) and 151,500,000 exactly 0.0303 (the floor); one rupee either
+    side is the nearest stored neighbour."""
+    floor = replace(m, gross_yield=Input.of('0.0303', 'fraction', DAY, 'test'))
+    cases = []
+    for name, cost in [('cap_below', 451_499_999), ('cap_equal', 451_500_000), ('cap_above', 451_500_001),
+                       ('floor_below', 151_499_999), ('floor_equal', 151_500_000), ('floor_above', 151_500_001)]:
+        run = default_run(replace(c, finance_cost_fy=Input.of(cost, 'money', DAY, 'test')), floor, SETTINGS)
+        cases.append({'name': name, 'bounded': run.inputs['capital']['cost_of_debt_bounded'],
+                      'inputs': run.inputs, 'result': float(run.value_per_share)})
+    return cases
+
+
+def test_web_fq01_regression_fixture_is_generated_by_the_current_engine():
+    fixture = Path(__file__).resolve().parents[2] / 'web' / 'tests' / 'fixtures' / 'fq01-engine-evidence.json'
+    assert json.loads(fixture.read_text()) == fq01_render_fixture()
 
 def test_a_changed_input_updates_the_run_in_place_and_a_new_date_replaces_the_grid():
     key = "test.valuation_b"

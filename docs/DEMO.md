@@ -9,8 +9,8 @@ Use the fallback for the state shown on the day.
 | # | Time | Click | Say | If the panel shows a held-back or delayed state |
 |---|---|---|---|---|
 | 1 | 0:00 | Open `/` (**Start here**) | “The tape across the top shows end-of-day index levels. The home page opens with what changed in the latest Fed and RBI statements.” | “Update delayed” means the site keeps showing the last data that passed its checks. |
-| 2 | 0:15 | Sidebar → **Fed vs RBI** | “Here are both central banks' policy rates, their latest decisions side by side, and the history. Each bank keeps its own colours and units.” | If an update is delayed, point to the last checked date beside the source. |
-| 3 | 0:30 | Sidebar → **FOMC: what changed** | “The cited summary calls out what changed. Scroll down for the sentence-by-sentence redline. The meeting also has tabs for minutes and market reaction.” | If the summary is held back, show the redline. “The redline is computed directly from the two statements.” |
+| 2 | 0:15 | Sidebar → **RBI and Fed** | “Here are both central banks' policy rates, their latest decisions side by side, and the history. Each bank keeps its own colours and units.” | If an update is delayed, point to the last checked date beside the source. |
+| 3 | 0:30 | Sidebar → **FOMC: what changed** | “Key changes compares the statement with the one before, sentence by sentence. Full redline shows every sentence. The cited summary is there only when it has passed its checks. The meeting also has tabs for Minutes and Market reaction.” | If there is no summary, show Key changes. “The comparison is computed directly from the two statements.” |
 | 4 | 0:50 | Under **What changed**, click the first numbered citation chip | “This opens one of the cited passages. The quote comes from the stored statement, and every number in the bullet must appear in one of its cited passages.” | If there are no citation chips, open **Statement**. “The official text is there to read while the summary is unavailable.” |
 | 5 | 1:05 | Sidebar → **Screener** (India view) | “The Nifty 50 screener dates its snapshot and labels trailing, derived and proxy figures. Each market has its own currency.” | “A field policy can hide an individual column while the rest of the screener stays usable.” |
 | 6 | 1:17 | In the screener, open **HDFC Bank Ltd.** → **Valuation** | “For a bank, the model shows what return on equity the price implies. The assumptions list their dates and sources.” | If delivered return is **Held**, point to its reason. If the model is held back, show the available inputs and their sources. For “Update delayed”, point to the last checked date. |
@@ -19,7 +19,7 @@ Use the fallback for the state shown on the day.
 
 ## Close (1:55)
 
-“The README links to the architecture and operations runbook.”
+“The README links to this demo script and to the operations runbook.”
 
 ## If asked
 

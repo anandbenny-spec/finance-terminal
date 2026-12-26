@@ -74,8 +74,9 @@ function fedItems(i: NumbersInput): NumberItem[] {
       qualifier: null,
     });
   }
-  const before = tally(prev, i.previousVotes);
-  const now = tally(cur, i.currentVotes);
+  // The vote item is shown only when both tallies are complete, so the day doesn't change the words.
+  const before = tally(prev, i.previousVotes, prev.decision_date);
+  const now = tally(cur, i.currentVotes, cur.decision_date);
   if (before.kind === "tally" && now.kind === "tally") {
     items.push({ key: "vote", label: "Vote", previous: before.short, next: now.short, change: null, changed: before.short !== now.short, qualifier: null });
   }

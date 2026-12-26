@@ -44,7 +44,7 @@ describe("votesOverTime", () => {
       vote("fomc-2020-09-16", "Robert Kaplan", null, { is_dissent: true, dissent_text: "guidance" }),
       vote("fomc-2020-09-16", "Neel Kashkari", null, { is_dissent: true, dissent_text: "guidance" }),
     ];
-    const fed = votesOverTime("Fed", decisions, votes);
+    const fed = votesOverTime("Fed", decisions, votes, "2026-01-01T12:00:00Z");
     expect(fed.rows.map((r) => r.slug)).toEqual(["fomc-2020-09-16", "fomc-2020-03-15"]);
     expect(fed.axis).toMatchObject({ min: -100, max: 100 });
     const sep = fed.rows[0];
@@ -55,7 +55,7 @@ describe("votesOverTime", () => {
     if (mar.kind !== "dots") throw new Error("expected dots");
     expect(new Set(mar.dots.map((d) => d.at))).toEqual(new Set([-100]));
     expect(mar.maxLevel).toBe(10);
-    expect(votesOverTime("RBI", decisions, votes).rows.map((r) => r.slug)).toEqual(["mpc-2025-02-07"]);
+    expect(votesOverTime("RBI", decisions, votes, "2026-01-01T12:00:00Z").rows.map((r) => r.slug)).toEqual(["mpc-2025-02-07"]);
   });
 
   it("puts the RBI's 35 and 40 bps moves where they are and a stance-only dissent hollow", () => {
@@ -65,7 +65,7 @@ describe("votesOverTime", () => {
       ...six.map((n, i) => vote("mpc-2019-12-05", n, -35, { stance_vote: i === 0 ? "against" : "accommodative", is_dissent: i === 0 })),
       ...six.map((n) => vote("mpc-2019-02-07", n, -25)),
     ];
-    const rbi = votesOverTime("RBI", decisions, votes);
+    const rbi = votesOverTime("RBI", decisions, votes, "2026-01-01T12:00:00Z");
     const by = (s: string) => rbi.rows.find((r) => r.slug === s)!;
     const may = by("mpc-2022-05-04");
     if (may.kind !== "dots") throw new Error("dots");
@@ -82,7 +82,7 @@ describe("votesOverTime", () => {
   it("shows a meeting without all its votes as words, never as an older meeting's dots", () => {
     const decisions = [meeting("mpc-2026-10-07", "RBI", "2026-10-07", 0, { minutes_due_on: "2026-10-21" }), meeting("mpc-2026-08-06", "RBI", "2026-08-06", 0)];
     const votes = six.map((n) => vote("mpc-2026-08-06", n, 0));
-    const rbi = votesOverTime("RBI", decisions, votes);
+    const rbi = votesOverTime("RBI", decisions, votes, "2026-01-01T12:00:00Z");
     const pending = rbi.rows[0];
     expect(pending.slug).toBe("mpc-2026-10-07");
     expect(pending.kind).toBe("note");
@@ -97,7 +97,7 @@ describe("votesOverTime", () => {
       vote("fomc-2025-09-17", "Ann Lee", -25), vote("fomc-2025-09-17", "Bo Ray", -50, { is_dissent: true }),
       vote("fomc-2025-07-30", "Ann Lee", 0),
     ];
-    const fed = votesOverTime("Fed", decisions, votes);
+    const fed = votesOverTime("Fed", decisions, votes, "2026-01-01T12:00:00Z");
     expect(fed.members.map((m) => m.name)).toEqual(["Ann Lee", "Bo Ray"]);
     expect(fed.meetings.map((m) => m.date)).toEqual(["2025-09-17", "2025-07-30"]);
     expect(fed.cells.get("fomc-2025-09-17")!.get("bo-ray")).toMatchObject({ vote: "−50", dissent: "preferred −50 bps" });
@@ -108,13 +108,13 @@ describe("votesOverTime", () => {
     const decisions = Array.from({ length: 100 }, (_, i) => meeting(`fomc-${i}`, "Fed", `2019-${String((i % 12) + 1).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`, 0));
     const votes = decisions.flatMap((d) => names(12).map((n) => vote(d.slug, n, 0)));
     expect(votes.length).toBeGreaterThan(1000);
-    const fed = votesOverTime("Fed", decisions, votes);
+    const fed = votesOverTime("Fed", decisions, votes, "2026-01-01T12:00:00Z");
     expect(fed.rows).toHaveLength(100);
     expect(fed.rows.every((r) => r.kind === "dots" && r.dots.length === 12)).toBe(true);
   });
 
   it("returns no rows for a bank with no held decisions", () => {
-    const out = votesOverTime("Fed", [meeting("mpc-1", "RBI", "2025-01-01", 0)], []);
+    const out = votesOverTime("Fed", [meeting("mpc-1", "RBI", "2025-01-01", 0)], [], "2026-01-01T12:00:00Z");
     expect(out.rows).toEqual([]);
     expect(out.latest).toBeNull();
   });
