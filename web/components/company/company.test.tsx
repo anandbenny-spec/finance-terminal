@@ -55,6 +55,12 @@ describe("the header", () => {
     expect(t).not.toContain("+1.67%");
     expect(t).toContain("Day's change held back");
   });
+  it("holds the day's change back across a US spin-off and names it in the note", () => {
+    const spinOff = action({ kind: "other", ex_date: "2026-10-30", factor_status: "held" });
+    const t = text(html(page({ actions: [spinOff] })));
+    expect(t).not.toContain("+1.67%");
+    expect(t).toContain("spin-off");
+  });
   it("offers the Overview, Financials, Valuation and Rate decisions tabs, the current one marked (2A-25 adds the last)", () => {
     expect(out).toContain('aria-current="page"');
     expect(out).toContain('href="/companies/tcs/financials"');
