@@ -217,6 +217,25 @@ def test_a_title_without_its_period_and_a_preferred_stance_are_read():
     assert sum(x.voted_change_bps is not None for x in v.values()) == 6
 
 
+def test_a_member_who_retained_a_view_on_the_stance_after_a_unanimous_rate_vote_dissents():
+    """The 6 Feb 2026 resolution's shape: everyone votes for the rate, the MPC keeps its stance, and one member
+    "retained his view that the stance be changed". Invented names."""
+    r = parse(mpc_new(
+        no=70, days="February 4 to 6, 2040", chair="Shri Gita Mehra",
+        members=["Dr. Hari Lal", "Shri Ivan Sen", "Prof. Jaya Ram", "Dr. Kiran Bose", "Shri Lata Nair"],
+        decision="voted unanimously to keep the policy repo rate under the liquidity adjustment facility (LAF) unchanged "
+                 "at 5.25 per cent. Consequently, the standing deposit facility (SDF) rate remains at 5.00 per cent and "
+                 "the marginal standing facility (MSF) rate and the Bank Rate at 5.50 per cent.",
+        stance="continue with the neutral stance.",
+        rationale=[("The MPC also agreed to retain the neutral stance. However, Prof. Jaya Ram retained his view that the "
+                    "stance be changed from neutral to accommodative.")]),
+        day="Feb 06, 2040", title=mpc_title("February 4 to 6, 2040"))
+    v = {x.name: x for x in rr.member_votes(r, 0)}
+    assert {n for n, x in v.items() if x.is_dissent} == {"Prof. Jaya Ram"}
+    assert v["Prof. Jaya Ram"].stance_vote == "accommodative" and v["Dr. Hari Lal"].stance_vote == "neutral"
+    assert len(v) == 6 and all(x.voted_change_bps == 0 for x in v.values())
+
+
 def test_a_resolution_that_names_nobody_leaves_unanimous_votes_to_the_roster():
     r = parse(mpc_old(
         decision="keep the policy repo rate under the liquidity adjustment facility (LAF) unchanged at 6.5 per cent.",
@@ -333,6 +352,10 @@ def test_every_saved_resolution_passes_and_the_spot_checks_hold():
         if d.year >= 2019:
             assert sum(x.rate_stated for x in v.values()) == 6 and sum(x.stance_vote is not None for x in v.values()) \
                 == 6, d
+    # Feb 2026: the rate was unanimous and Prof. Ram Singh "retained his view" on another stance (missed until 26 Dec 2026).
+    feb26 = by[date(2026, 2, 6)][2]
+    assert {n: x.stance_vote for n, x in feb26.items() if x.is_dissent} == {"Singh": "accommodative"}
+    assert sum(x.voted_change_bps == 0 for x in feb26.values()) == 6
     aug24 = by[date(2024, 8, 8)][2]
     assert sorted((n, x.voted_change_bps) for n, x in aug24.items() if x.voted_change_bps != 0) == \
         [("Goyal", -25), ("Varma", -25)]
