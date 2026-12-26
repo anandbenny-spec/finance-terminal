@@ -78,6 +78,24 @@ describe("dayChange", () => {
     expect(dayChange(company(), [action({ kind: "dividend", ex_date: "2026-10-30" })]).kind).toBe("value");
     expect(dayChange(company(), [action({ kind: "split", ex_date: "2026-10-29" })]).kind).toBe("value");
   });
+  it("is held when a demerger or rights issue went ex between the two sessions (Grok's audit 1, finding 3)", () => {
+    // closes of 1,000 then 700 with a demerger ex on the second day: the -30% is the demerged business leaving the price
+    const fell = company({ previous_close: 1000, last_close: 700 });
+    expect(dayChange(fell, [action({ kind: "demerger", ex_date: "2026-10-30" })]).kind).toBe("held");
+    expect(dayChange(fell, [action({ kind: "rights", ex_date: "2026-10-30" })]).kind).toBe("held");
+    expect(dayChange(fell, [action({ kind: "demerger", ex_date: "2026-10-30", status: "withdrawn" })]).kind).toBe("value");
+    expect(dayChange(fell, [action({ kind: "rights", ex_date: "2026-10-29" })]).kind).toBe("value");
+  });
+  it("is held when a US spin-off went ex between the two sessions: kind \"other\" with a factor (review of #667, finding 2)", () => {
+    // 3M on 1 Apr 2024 and Honeywell on 29 Jun 2026 are stored this way; India's "other" rows have no factor
+    const fell = company({ market: "US", currency: "USD", previous_close: 1000, last_close: 886 });
+    const other = (over: Partial<ReturnType<typeof action>>) => dayChange(fell, [action({ kind: "other", ex_date: "2026-10-30", ...over })]).kind;
+    expect(other({ factor_status: "held" })).toBe("held");
+    expect(other({ factor_status: "applied" })).toBe("held");
+    expect(other({ factor_status: "none" })).toBe("value");
+    expect(other({ factor_status: "held", status: "withdrawn" })).toBe("value");
+    expect(other({ factor_status: "held", ex_date: "2026-10-29" })).toBe("value");
+  });
   it("is absent without two closes", () => {
     expect(dayChange(company({ previous_close: null }), []).kind).toBe("none");
     expect(dayChange(company({ last_close_date: null }), []).kind).toBe("none");

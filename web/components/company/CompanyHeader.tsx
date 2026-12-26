@@ -1,8 +1,8 @@
 // The company page's header (2A-19; Spec 02A §8): what this company is and where its price stands. Name, NSE symbol, ISIN
 // and BSE code, the curated peer group (a Qualifier: curated), the indexes it belongs to, and the last close with its date
 // and the day's change (a market move: sign and triangle, via Delta). The day's change is the two closes `api.companies`
-// returns; it is held back when a split, bonus or consolidation went ex between those two sessions. Source and freshness
-// sit in the page header's meta row. A US company (US-06, #405; Spec 02A.1 §7) shows its ticker, listing exchange and SEC CIK
+// returns; it is held back when a split, bonus, consolidation, demerger, spin-off or rights issue went ex between those
+// two sessions. Source and freshness sit in the page header's meta row. A US company (US-06, #405; Spec 02A.1 §7) shows its ticker, listing exchange and SEC CIK
 // where an Indian one shows the NSE symbol, ISIN and BSE code; its close is in dollars.
 import type { ReactNode } from "react";
 import { Delta } from "@/components/data/Delta";
@@ -79,7 +79,7 @@ export function CompanyHeader({ company, day, indexNames }: { company: CompanyRo
                 <Delta change={changeOf(formatFractionChange(day.ratio, 2))} /> <span className="text-ink-2">on the day</span>
               </span>
             ) : day.kind === "held" ? (
-              <StateNote kind="held">Day&apos;s change held back: a share action went ex between the two sessions.</StateNote>
+              <StateNote kind="held">Day&apos;s change held back: a split, bonus, consolidation, demerger, spin-off or rights issue went ex between the two sessions.</StateNote>
             ) : undefined
           }
           asOf={company.last_close_date ? `Close on ${formatDate(company.last_close_date)}` : "No close published yet"}
