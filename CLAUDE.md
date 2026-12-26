@@ -7,7 +7,9 @@ docs (§8) and in the module's sub-prompt ("Prompt - NN …"), which Anand paste
 **Precedence:** this file and the sub-prompt are the instructions; the planning docs hold the decisions they
 point to. If they disagree, or a task seems to need breaking a rule here, stop and ask Anand (§7).
 Each session starts by reading this file, its sub-prompt and the Brief (the single source of truth: its header,
-plus the sections the sub-prompt names).
+plus the sections the sub-prompt names). **Where the work stands now** is the project doc "Current state - what is
+done, what waits, safe order" (replaced, not added to, as things move); unattended work is in the night queue #649
+and Grok's queue #653, and each queue's own rules hold for its jobs.
 
 ## 1. Invariants (never traded for speed)
 
@@ -18,7 +20,8 @@ labelled or absent.
 - **No number the database didn't return.** Pages render figures from `api` views (command-bar answers from
   the guarded `semantic` query), never hard-coded; the specimen's numbers are samples. AI text may hold only
   numbers from its cited passage or the returned rows (`numbers_grounded` also allows the row count, a literal
-  in the guarded query and tenors such as "10-year"). The command bar never answers from general knowledge.
+  in the guarded query and tenors such as "10-year"). The command bar (live since 17 Nov 2026, #590) never answers
+  from general knowledge.
 - **No uncited AI claim.** A summary bullet without a verified citation into our stored text is dropped,
   and the database refuses to publish an uncited output (Arch 01 §1.4). Never work around either check.
 - A load whose blocking checks fail rolls back: the last good data stays, the health page flags it, and
@@ -115,8 +118,8 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
 - **The core is frozen** (20 Oct 2026). Any change is a **new migration**, with its reason recorded in the
   planning doc that adds it. Never edit an applied migration.
 - **Numbers are sequential:** the next is one past the highest in `supabase/migrations/` on `main` and the highest
-  claimed on tracker #30. Two lanes build at once (Anand, 24 Oct 2026, 23:46 IST), so claim the number there first
-  (the tracker's rule) and push migrations to the projects in number order. **0012 is module 1's
+  claimed on tracker #30. More than one session can build at once, so claim the number there first (the tracker's
+  rule) and push migrations to the projects in number order. **0012 is module 1's
   seeds** (Spec 01 §1.3: rows and comments, no structural change). Each migration ships with tests that
   `run_all.sh` runs.
 - New tables: RLS on, explicit policies, explicit grants (never rely on defaults). New `api` views:
@@ -188,7 +191,7 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
 - Navigation lists live modules only; one shortcut (⌘K / Ctrl K). WCAG 2.2 AA; no sideways page scroll at 320 px.
 - **The look (Anand, 28–29 Oct 2026; Design 01 §1.1, §1.17, §4.1, §5.5):** the terminal look for the frame and data
   views, a calmer reading layout for what people read; dark mode all black, header bars and outlines carrying the panel
-  edges (a light theme later, as a switch); `/` leads with What changed; the sidebar stays in view and new destinations
+  edges (dark is the default; the light theme is a switch in the top bar, `ThemeSwitch`); `/` leads with What changed; the sidebar stays in view and new destinations
   follow `web/lib/shell/nav.ts`'s shape (#147); long tables stop at about 12 rows and scroll in their panel (#145).
 - Build from Design 01 §4's components, with `web/design/specimen.html` as the visual reference. A new visual
   pattern is a question for Anand.
@@ -207,7 +210,8 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   evaluation shows Haiku falls short, plus text-to-SQL's one retry after a guard rejection or database error
   (Brief §4.3). No `temperature`, `top_p` or `top_k`; no assistant prefill (JSON comes
   through structured outputs). Keep each request under 100,000 tokens; never resend an unchanged input
-  (`ops.ai_request`); the $15 monthly switch (`ai_monthly_budget_usd`) stays on.
+  (`ops.ai_request`); the monthly switch
+  (`ai_monthly_budget_usd`; production $5 from 1 Dec 2026) stays on.
 - **Every raw file goes through `ft/storage.py`**, and every fetch through the shared HTTP client (pacing,
   retries honouring `Retry-After`, conditional requests; Arch 02 §1.5).
 - **One module per session.** A module may take several sessions; start each fresh from this file, the
@@ -230,33 +234,25 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   engine). **Sonnet:** everything else (build jobs with a written done-when check, runs and checks, bookkeeping,
   status questions); no label means Sonnet. At the start, a session whose task suits the other model tells Anand
   and names the command (`/model opus` or `/model sonnet`). A Sonnet session that hits an Opus case adds
-  `model:opus` to the job; a build chain also adds `needs-anand` and stops (step 6 of its prompt). Build chains
-  skip `model:opus` jobs.
-- **The 18 Nov cutoff (Anand, 30 Oct 2026; Plan 04, tracker #30).** Claude Max ends on 18 Nov 2026 and no subscription
-  follows, so the site must be recruiter-ready by then and keep running with no Claude session, scheduled task or API
-  credit. Three modules, one per weekly window (the plan limit resets on Mondays, 20:30 IST): (a) Fed vs RBI, polished
-  to its link; (b) the Nifty 50 screener with valuation, rate sensitivity and the accuracy page; (c) the earnings-call
-  analyzer for each company's latest call, plus guidance against delivery (back in scope, Anand, 2 Nov 2026, 15:03 IST;
-  Plan 04b; scoring (#177) merged 4 Nov). Jobs labelled `after-18-nov` aren't built before then,
-  except those Anand pulled forward (8 Nov 2026, 00:26 IST; #30): a pulled-forward feature ships hidden (a `site.*`
-  field key with no `core.field_policy` row; his flip is inserting the row), and a daytime session for a launch job may
-  ignore a pulled-forward job's claim when it checks whether its lane is busy. Nothing the live site needs may depend
-  on Claude: every AI feature degrades to a labelled state without a key or credits (#197).
-- **Credit pools and who runs what (Anand, 30 Oct 2026).** The weekly plan funds the build chains (Anand, 5 Nov 2026:
-  they never used the cloud-session credit, which ended 5 Nov);
-  the plan's $100 of API credit (until 21 Nov) funds the Batch API and **headless runs**: Anand starts
-  `ops/headless/run-job.sh <issue>` on his Mac (`claude --bare -p`, Sonnet, a dollar cap, its own clone in
-  `~/Projects/finance-terminal/headless`, never his `app/`). A headless run takes only jobs labelled `headless`
-  (self-contained cards: it can't read the claude.ai project), follows this file like any session, and stops with
-  `needs-anand` when a card isn't enough. The weekly plan is for Opus jobs, the Mac's jobs and work with Anand.
+  `model:opus` to the job; an unattended job follows its queue's model rule (#649).
+- **After 18 Nov 2026 (Plan 06; tracker #30).** Claude Max ended on 18 Nov 2026 and the build goes on in the Pro
+  months (Plan 06 §0.1: one module finished before the next; the plan limit resets on Mondays, 20:30 IST). The
+  November plan's lanes, build chains, caps and freeze are disabled (Anand, 24 Dec 2026, on #30). A job labelled
+  `after-18-nov` still waits for Anand to release it (he released #490 part 1 and #621's code on 24 Dec 2026), except
+  the jobs listed on #649, which its rule 3 exempts. A feature built ahead of its release ships hidden (a `site.*` field
+  key with no `core.field_policy` row; his flip is inserting the row). Nothing the live site needs may depend on
+  Claude: every AI feature degrades to a labelled state without a key or credits (#197).
+- **Credit and who runs what.** The October and November pools have ended (the cloud-session credit on 5 Nov, the
+  plan's $100 of API credit on 21 Nov). What the site's AI runs on since then is Anand's decision (Plan 06 §0.1,
+  Plan 08); Supabase and Vercel stay on their free tiers (Anand, 14 Nov 2026). Headless runs (`ops/headless/run-job.sh
+  <issue>`) start only when Anand starts them on his Mac, in their own clone, never his `app/`, and take only jobs
+  labelled `headless`.
 - **Fresh sessions at break points (Anand, 23 Oct 2026; it saves his plan's usage).** When a sub-prompt job's
   done-when check passes, or the thread grows long, write a short handoff in that job's GitHub issue (done, next,
   open questions, files touched), then tell Anand it's a good point to start a fresh session from this file,
-  the sub-prompt and that issue. **The next session's opening prompt is `/next-job`** (Anand, 24 Oct 2026: his
-  skill that takes the next job in tracker #30's order; one session per lane), plus anything he must do first.
-  Write a full prompt only when a job needs instructions its issue doesn't hold. Planning sessions, which have no job
-  issue, write their handoff as a project doc named "Handoff - <date> (<topic>)". A weekly drift check (Process 01;
-  register #192) checks that decisions reached this file, the Brief, #30 and the checklist.
+  the sub-prompt and that issue. What runs next is in the "Current state" doc, #649 and #653 (above), not here.
+  Planning sessions, which have no job issue, write their handoff as a project doc named "Handoff - <date> (<topic>)".
+  The weekly drift check (Process 01; register #192) is disabled with the other November tasks (24 Dec 2026, #30).
 - **CI runs the full suite (Anand, 23 Oct 2026).** In a session, run the tests the change touches; `ci.yml`
   runs ruff, every SQL script and pytest on each push (and on `workflow_dispatch`, which Claude may start).
   Read the result from the run's annotations: each failing test and the counts are annotated, and Claude's
@@ -277,7 +273,8 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   holding anything §7 or the sub-prompt's stop conditions name waits for Anand, and so does one he's asked to see
   first. A merged migration still needs his `supabase db push` (say so). Anand reviews merged work when he
   chooses and reverts what he doesn't want. Claude never pushes to `main` directly, merges a pull request that
-  isn't its own or whose checks failed or are still running, force-pushes or rewrites `main`'s history. On the
+  isn't its own (Grok's work excepted, only as #653's "Merging" section allows: Anand, 25 Dec 2026) or whose checks
+  failed or are still running, force-pushes or rewrites `main`'s history. On the
   Mac (Anand's clone) Claude still runs no git command that writes, `git status` included; read-only `git log`,
   `git show` and `git --no-optional-locks diff` are fine.
 - **Flag a conflict with a decided rule instead of changing it.** Decisions are dated in the docs, and Anand
@@ -292,20 +289,16 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   run in Claude's workspace (on a local Postgres with pgvector) or in CI. Anything that touches a live source or
   the real project runs on GitHub's runners or in Anand's Terminal on the Mac, and Claude reads the results from
   the run status, the Mac folder or what Anand pastes. Supabase's free plan counts egress per organisation (5 GB a
-  cycle; dev's ends 21 Nov 2026), so production lives in its own organisation (Anand, 9 Nov 2026) and a run that
-  re-reads the raw bucket states its egress cost on its issue; dev runs that read the bucket wait until 21 Nov (#30).
+  cycle), so production lives in its own organisation (Anand, 9 Nov 2026) and a run that re-reads the raw bucket
+  states its egress cost on its issue.
 - **Runs Claude may start (Anand, 22 Oct 2026; widened 24 Oct 2026, 23:46 IST).** Claude may open, update and
   close GitHub issues, and start `ci` and the manual check workflows against the **dev** project. It may also
   start **dev runs that spend no AI credits** (`daily`, `refresh`, `backfill`, `watch`, each with `target=dev`)
   without asking, and records each one on its issue (the run link, what it ran, the result). `policy.ai_batch` is
   the one task that spends: a `refresh` or `backfill` of it, a `daily` while any document still lacks its AI
-  outputs (check through the read-only dev connector first) and a decision-day `watch` are AI runs. **Dev AI runs**
-  draw on one **$25 pool** of AI-run spend, dev and production together, counted from 8 Nov 2026, 00:00 IST until
-  the API credit expires on 21 Nov 2026 (Anand, 8 Nov 2026, after 15:32 IST; tracker #30). Price each run first from
-  `ai_prices.yaml`, record its cost on its issue and the pool's running total on #30, and ask Anand before a run that
-  would pass the pool. It replaces the per-module dev caps (D1's $2 for module 1, #24; 2B's $3, then $5,
-  Spec 02B §0 decision 4). One exception (Anand, 9 Nov 2026, 17:37 IST): #178's Opus summary round is outside the pool,
-  §7's $5 stop and the $15 switch (#30); set the $15 switch back before 18 Nov. **Production:** a run is approved only
+  outputs (check through the read-only dev connector first) and a decision-day `watch` are AI runs. **Dev AI runs:**
+  the pool they drew on ($25, raised to $35 on 15 Nov; Anand; tracker #30) ended with the API credit on 21 Nov 2026, so no dev AI
+  run is approved without Anand's OK. Price each run first from `ai_prices.yaml` and record its cost on its issue. **Production:** a run is approved only
   where Anand's dated
   approval is on its job card or tracker #30: module 1's early-link backfills (#84, #16), 2A's data backfills and first
   runs (#122, #132), 2B's backfills with its AI backfill and weekly AI runs (#184), one D4 drill after #135. Each run
@@ -357,13 +350,14 @@ never rebuild a rule from memory.
 | Arch 03 / 03a | Architecture - 03 AI layer · 03a AI layer prototypes | wrapper, citations, guard, retrieval, evaluation |
 | Arch 04 / 04a | Architecture - 04 Storage, repo layout, Python and lock file · 04a Repo skeleton | storage, CI, one-time setup, secrets |
 | Design 01 / 01b | Design - 01 Design system · 01b Changes of 1 Nov 2026 (tape, white accent, favicon, neutral triangle) | tokens, formatting, components, layouts; read 01b with 01, and 01b holds where they differ (Anand, 1 Nov 2026) |
-| Spec NN | Spec - 01 Fed vs RBI policy tracker · 02A Equity screener and valuation (Nifty 50) · 02B Earnings calls and guidance (Nifty 50) · 02B.1 Changes of 4 Nov 2026 (role-held calls, option C) | inputs, rules, outputs, UI, done when; from module 2 on, the build prompt (§9); 02B.1 holds where it differs from 02B and Plan 04b |
+| Spec NN | Spec - 01 Fed vs RBI policy tracker · 02A Equity screener and valuation (Nifty 50) · 02A.1 US slice (Dow 30) · 02B Earnings calls and guidance (Nifty 50) · 02B.1 Changes of 4 Nov 2026 (role-held calls, option C) · 03 IPO tracker · 07 Command bar | inputs, rules, outputs, UI, done when; from module 2 on, the build prompt (§9); 02B.1 holds where it differs from 02B and Plan 04b |
 | Prompt NN | Prompt - 01 Fed vs RBI sub-prompt (one per module; from module 2 on, the build prompt is part of the spec: Spec 02A, 02B) | the module's build order and stop conditions |
-| Plan NN | Plan - 01 Pass 2 ECB and BoE · 02 Module 2 scope, releases and reuse · 03 Module 1 longer history · 04 Ship by 18 Nov · 04a Changes of 1 Nov 2026 (lane C, renumbered migration, week 3) · 04b Guidance against delivery for 18 Nov (2 Nov 2026) | later work's scope, order and reuse; 04: the 18 Nov plan, with 04a's and 04b's changes (where they differ, 04b holds until 18 Nov) |
+| Plan NN | Plan - 01 Pass 2 ECB and BoE · 02 Module 2 scope, releases and reuse · 03 Module 1 longer history · 04 Ship by 18 Nov · 04a Changes of 1 Nov 2026 (lane C, renumbered migration, week 3) · 04b Guidance against delivery for 18 Nov (2 Nov 2026) · 05 US slice (Dow 30) and dropped disclosures for 18 Nov · 06 After 18 Nov (Pro months) · 08 Free hosted open models for the site's AI | later work's scope, order and reuse; 04 to 05 are the 18 Nov plan, kept as the record; 06 is the plan since |
 | Setup NN | Setup - 01 Supabase projects · Setup - 02 Cloud environment | one-time setup steps |
 | Review 01 | Review - 01 Argon external review triage | the 22 Oct fixes and why |
 | Data Audit NN | Data Audit - 00 Process and status · 01 … 08 | source evidence; closed audit docs are frozen records |
 | Process 01 · Audit NN | Process - 01 Drift check · Audit - 01 Drift check (29 Oct 2026) | the weekly drift check and its findings |
+| Current state | Current state - what is done, what waits, safe order | where the work stands now; read it before the handoffs |
 | Handoff | Handoff - <date> (<topic>) | planning sessions' handoffs (build jobs hand off on their issues) |
 
 On the Mac, `~/Projects/finance-terminal/` holds `app/` (this repo), `data-audit/` (the audit kits: read-only
