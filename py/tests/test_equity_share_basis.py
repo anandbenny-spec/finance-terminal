@@ -233,6 +233,27 @@ def test_a_bonus_the_day_before_the_dividend_is_already_in_its_amount():
     assert india([], t, "50", acts)[("dividend_yield", "market", t)].value == Decimal("0.2")
 
 
+def test_a_us_split_on_the_dividend_s_own_ex_date_holds_the_yield():
+    """Yahoo's amounts are unscaled only for splits after the dividend's date (us_prices.parse_chart), so which share a
+    same-day amount is per isn't known: held, for a split and a reverse split. A split on another day doesn't hold it,
+    and India's same-day rule is unchanged (above)."""
+    t = D(2026, 6, 30)
+    ex = D(2026, 5, 4)
+    div = mx.Action("us-x-dividend-2026-05-04", "dividend", ex, dps=Decimal(10))
+    split = mx.Action("us-x-split-2026-05-04", "split", ex, factor=Decimal("0.2"), status="applied")
+    cons = replace(split, slug="us-x-consolidation-2026-05-04", kind="consolidation", factor=Decimal(10))
+    for same_day in (split, cons, replace(split, factor=None, status="held")):
+        y = us(us_rows(), t, [div, same_day])[("dividend_yield", "market", t)]
+        assert y.value is None, same_day
+        assert y.held == um.SAME_DAY_SPLIT_HELD, same_day
+    for ex_split in (ex - timedelta(days=1), ex + timedelta(days=1)):
+        y = us(us_rows(), t, [div, replace(split, ex_date=ex_split)])[("dividend_yield", "market", t)]
+        assert y.value is not None and y.held is None, ex_split
+    old = replace(div, ex_date=D(2025, 5, 4))                            # outside the trailing year: not in the yield
+    y = us(us_rows(), t, [old, replace(split, ex_date=old.ex_date), div])[("dividend_yield", "market", t)]
+    assert y.value == Decimal("0.125")
+
+
 def test_the_share_count_still_takes_only_actions_after_the_filing_s_period_end():
     """Finding 2's fix is the dividend's alone: a bonus on the period end is already in the filed count."""
     t = D(2026, 4, 30)
