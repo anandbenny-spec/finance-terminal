@@ -24,6 +24,7 @@ export async function readFeedDecisions(): Promise<Read<{ decisions: PolicyMeeti
   if (!db) return failed("NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY isn't set");
   try {
     const now = new Date();
+    // eslint-disable-next-line no-restricted-syntax -- the UTC day as the read's upper bound: no Fed or RBI decision is announced before its own date begins in UTC
     const to = now.toISOString().slice(0, 10);
     const from = `${now.getUTCFullYear() - YEARS_BACK}${to.slice(4)}`;
     const decisions = await readDecisions(db, { from, to });
