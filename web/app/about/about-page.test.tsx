@@ -1,11 +1,13 @@
 // /about (#86): the data ownership statement comes first, RBI is named and never linked, and the page promises
-// only what is true for this link (no cookies, no analytics, the command bar not live). Also the root redirect.
+// only what is true for this link (no cookies, no analytics). The command bar paragraph waits on a read, so a
+// static render shows the pending line. Also the root redirect.
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import nextConfig from "../../next.config";
 import AboutPage from "./page";
+import { CommandBarLogged, LOGGED_PENDING, LoggedView, NOT_LIVE } from "@/components/cmdbar/AboutLogged";
 
 const markup = renderToStaticMarkup(<AboutPage />);
 const text = markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
@@ -36,11 +38,35 @@ describe("/about", () => {
   it("states what is logged for this link and nothing about stored questions", () => {
     expect(text).toContain("no cookies for visitors");
     expect(text).toContain("runs no analytics");
-    expect(text).toContain("command bar is not live on this link");
+    expect(text).toContain(LOGGED_PENDING);
+    expect(text).not.toContain("command bar is not live on this link");
   });
 
   it("shows no figures: no digit in the body except in index and release names", () => {
     expect(text.replace(/&amp;/g, "&").replace(/Nifty 50|S&P 500|Nasdaq-100|10-year|H\.10|H\.15/g, "")).not.toMatch(/\d/);
+  });
+});
+
+describe("the command bar paragraph's three states", () => {
+  const plain = (node: Parameters<typeof renderToStaticMarkup>[0]) =>
+    renderToStaticMarkup(node).replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+
+  it("loading: the pending line, which claims neither that the bar is off nor that questions are stored", () => {
+    const out = plain(<CommandBarLogged />);
+    expect(out).toBe(LOGGED_PENDING);
+    expect(out).not.toContain("not live");
+    expect(out).not.toContain("Questions asked in the command bar are logged");
+  });
+
+  it("hidden: the paragraph About had before, word for word", () => {
+    expect(plain(<LoggedView shown={false} />)).toBe(NOT_LIVE);
+  });
+
+  it("shown: what the bar logs, and not the hidden paragraph", () => {
+    const out = plain(<LoggedView shown />);
+    expect(out).toContain("Questions asked in the command bar are logged");
+    expect(out).not.toContain(NOT_LIVE);
+    expect(out).not.toContain(LOGGED_PENDING);
   });
 });
 
