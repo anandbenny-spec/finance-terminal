@@ -84,7 +84,7 @@ describe("a US company's dates resolved to its filed ends", () => {
 const HD_INPUTS = {
   ...OPERATING_INPUTS,
   company: Object.fromEntries(
-    Object.entries(OPERATING_INPUTS.company).map(([k, v]) => [k, { ...v, as_of: k === "revenue_ttm" ? "2026-07-31" : ["market_cap", "beta", "shares"].includes(k) ? "2026-11-13" : "2026-01-31" }]),
+    Object.entries(OPERATING_INPUTS.company).map(([k, v]) => [k, typeof v === "object" ? { ...v, as_of: k === "revenue_ttm" ? "2026-07-31" : ["market_cap", "beta", "shares"].includes(k) ? "2026-11-13" : "2026-01-31" } : v]),
   ),
   price: { ...OPERATING_INPUTS.price, as_of: "2026-11-13" },
 };
@@ -116,6 +116,16 @@ describe("the valuation assumptions' dates", () => {
     expect(asOf(withFiledDates(lender, filedDates([]))).delivered).toBeNull();
     expect(asOf(withFiledDates(rows, filedDates([]))).revenue).toBeNull();
   });
+  it("dates the baseline historical growth and growth used to the filed financial year", () => {
+    const baseline = run("dcf_default", { market: "US", currency: "USD", inputs: {
+      ...HD_INPUTS,
+      growth: { used: "0.0812", revenue_cagr_3y: "0.0812", clamped: false },
+      company: { ...HD_INPUTS.company, revenue_cagr_3y: { value: "0.0812", unit: "fraction", as_of: "2026-01-31", source: "Revenue growth over the last three financial years" } },
+    } });
+    const baselineRows = assumptionRows(baseline, "US");
+    expect(asOf(withFiledDates(baselineRows, filedDates(HD)))).toMatchObject({ "growth-history": "2026-02-01", "growth-used": "2026-02-01" });
+    expect(asOf(withFiledDates(baselineRows, filedDates([])))).toMatchObject({ "growth-history": null, "growth-used": null });
+  });
 });
 
 describe("Home Depot's pages", () => {
@@ -133,7 +143,11 @@ describe("Home Depot's pages", () => {
   ];
   const hdPage = (over: Parameters<typeof page>[0]) => page({ company: company(HOME_DEPOT), indexNames: { "dow-jones": "Dow Jones Industrial Average" }, today: "2026-11-15", ...over });
   const overview = (filed?: FiledEnd[]) => html(hdPage({ overview: { prices: [], metrics, peers: [], filed } }));
-  const POLICIES: FieldPolicyRow[] = [{ field_key: "equity.implied_growth", status: "labelled", label: "model-implied" }];
+  const POLICIES: FieldPolicyRow[] = [
+    { field_key: "equity.beta", status: "labelled", label: "derived" },
+    { field_key: "equity.implied_growth", status: "labelled", label: "model-implied" },
+    { field_key: "equity.cost_of_debt", status: "labelled", label: "derived" },
+  ];
   const HD_RUN = run("reverse_dcf", { ...US, slug: "us-hd", name: "Home Depot", inputs: HD_INPUTS });
   const valuation = (filed?: FiledEnd[]) => html(hdPage({ tab: "valuation", overview: null, valuation: { runs: [HD_RUN], scenarios: [], policies: POLICIES, imf: null, series: null, filed } }));
 
@@ -157,7 +171,7 @@ describe("Home Depot's pages", () => {
     expect(t).toContain("EBIT margin, last three financial years 24.12% 01 Feb 2026");
     expect(t).toContain("Tax rate, years 1 to 5 25.11% 01 Feb 2026");
     expect(t).toContain("Sales to capital 1.80× 01 Feb 2026");
-    expect(t).toContain("Cost of debt, before tax 7.31% 01 Feb 2026");
+    expect(t).toContain("Cost of debt, before tax 7.06% 01 Feb 2026");
     expect(t).toContain("Latest close $3,456.70 13 Nov 2026");
     expect(t).not.toMatch(/31 Jul 2026|31 Jan 2026/);
     const none = text(valuation([]));

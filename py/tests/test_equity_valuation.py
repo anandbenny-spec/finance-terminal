@@ -244,7 +244,35 @@ def test_wacc_at_or_below_terminal_growth_is_na():
         per_share(replace(prepare(company(), market(), SETTINGS)[0], wacc=Decimal("0.06")), Decimal("0.1"))
 
 
-@pytest.mark.parametrize("name", ["revenue_ttm", "ebit_3fy", "opening_capital_3fy", "debt", "cash_and_investments",
+def test_zero_wacc_with_negative_terminal_growth_is_unavailable_without_losing_valid_grid_cells():
+    c = company(debt=i(0))
+    m = market(risk_free=i("-0.01", "fraction"), erp=i("0.01", "fraction"))
+    run = default_run(c, m, SETTINGS)
+    assert run.status == "not_applicable" and run.value_per_share is None
+    assert run.reason == dcf_module.NONPOSITIVE_WACC
+    d, _, _ = prepare(c, m, SETTINGS, check_wacc=False)
+    assert d.wacc == 0 and d.terminal_growth == Decimal("-0.01")
+    for evaluate in (per_share, project):
+        with pytest.raises(NotApplicable, match="cost of capital is zero"):
+            evaluate(d, Decimal("0.12"))
+    grid = scenario_grid(c, m, SETTINGS)
+    zero = [cell for cell in grid.cells if cell.wacc == 0]
+    assert zero and all(cell.value_per_share is None and cell.reason == dcf_module.NONPOSITIVE_WACC for cell in zero)
+    assert any(cell.wacc > 0 and cell.value_per_share is not None for cell in grid.cells)
+
+
+def test_negative_wacc_above_negative_terminal_growth_is_unavailable():
+    c = company(debt=i(0))
+    m = market(risk_free=i("-0.01", "fraction"), erp=i("0.005", "fraction"))
+    run = default_run(c, m, SETTINGS)
+    assert run.status == "not_applicable" and run.value_per_share is None
+    assert run.reason == dcf_module.NONPOSITIVE_WACC
+    grid = scenario_grid(c, m, SETTINGS)
+    assert any(cell.wacc > 0 and cell.value_per_share is not None for cell in grid.cells)
+    assert all(cell.value_per_share is None for cell in grid.cells if cell.wacc <= 0)
+
+
+@pytest.mark.parametrize("name", ["revenue_ttm", "ebit_ttm", "opening_capital_3fy", "debt", "cash_and_investments",
                                   "nci", "shares", "market_cap", "beta", "finance_cost_fy", "tax_3fy"])
 def test_any_held_input_makes_the_model_na_with_that_input_s_own_reason(name):
     why = f"Held for the test: {name}."
@@ -456,3 +484,23 @@ def test_edgar_rules_succession_multi_class_shares_and_tag_fallbacks():
         "RevenueFromContractWithCustomerExcludingAssessedTax"                   # red flag 10: the current tag
     assert all(f.form.split("/")[0] in E.PERIODIC_FORMS for fs in aapl.facts.values() for f in fs)
     assert E.company("AAPL").finance_cost_fy.as_of == D(2023, 9, 30)          # Apple's last year tagging interest
+
+
+def test_same_price_date_revision_can_change_value_without_changing_growth_margin_or_wacc():
+    """FQ-01: stored grid coordinates and price date are not a computation identity."""
+    original = company(revenue_cagr_3y=i(SETTINGS.grid_growth[3], "fraction"))
+    revised = replace(original, shares=i(12 * CR, "shares"))
+    m = market()
+    runs = [default_run(c, m, SETTINGS) for c in (original, revised)]
+    grids = [scenario_grid(c, m, SETTINGS) for c in (original, revised)]
+    assert original.shares.as_of == revised.shares.as_of == AS_OF
+    for field in ("margin", "wacc"):
+        assert runs[0].inputs["drivers"][field] == runs[1].inputs["drivers"][field]
+    assert runs[0].inputs["growth"]["used"] == runs[1].inputs["growth"]["used"]
+    for run, grid in zip(runs, grids, strict=True):
+        matching = [c for c in grid.cells if c.growth == Decimal(run.inputs["growth"]["used"])
+                    and c.ebit_margin == Decimal(run.inputs["drivers"]["margin"])
+                    and c.wacc == Decimal(run.inputs["drivers"]["wacc"])]
+        assert len(matching) == 1
+        assert matching[0].value_per_share == run.value_per_share
+    assert runs[0].value_per_share != runs[1].value_per_share
