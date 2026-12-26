@@ -24,7 +24,7 @@ import { TakeTourButton } from "@/components/shell/GuidedTour";
 import { VotesPanel } from "@/components/policy/VotesPanel";
 import { Button } from "@/components/ui/button";
 import { DAILY_TASKS, FEEDS, type TaskKey } from "@/lib/feeds";
-import { formatDate, formatReleaseTime } from "@/lib/format";
+import { dateInZone, formatDate, formatReleaseTime } from "@/lib/format";
 import { buildChangeStrips, stripScale } from "@/lib/policy/changestrip";
 import { decisionLine, meetingTabHref, tally } from "@/lib/policy/decisions";
 import { pressReleaseLabel } from "@/lib/policy/document";
@@ -106,7 +106,7 @@ function ChangesPanel({ bank, latest, changes, policies, now, footer }: { bank: 
   if (!m || changes.kind === "no-decision") return shell(note("unavailable", "No decision is published yet."));
 
   const line = decisionLine(m);
-  const t = latest.ok ? tally(m, latest.votes) : null;
+  const t = latest.ok ? tally(m, latest.votes, dateInZone(now, ZONE[bank])) : null;
   const head = (
     <div className="flex flex-col gap-2">
       {line ? <DecisionLine text={line} /> : note("unavailable", "The decision's rate isn't published yet.")}
@@ -201,6 +201,7 @@ export function FrontView({ front }: { front: Front }) {
         bank={bank}
         m={latest.meeting}
         votes={latest.votes}
+        today={dateInZone(o.readAt, ZONE[bank])}
         title={title}
         titleId={id}
         qualifier={<span className="text-meta text-ink-3">{formatDate(latest.meeting.decision_date)}</span>}

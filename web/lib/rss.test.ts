@@ -24,39 +24,41 @@ const BUILT = new Date("2026-11-02T10:00:00Z");
 
 describe("feedItems", () => {
   it("lists both banks, newest first", () => {
-    const items = feedItems([meeting({}), rbi(), meeting({ slug: "fomc-2026-07-29", decision_date: "2026-07-29" })], [], ORIGIN);
+    const items = feedItems([meeting({}), rbi(), meeting({ slug: "fomc-2026-07-29", decision_date: "2026-07-29" })], [], ORIGIN, BUILT);
     expect(items.map((i) => i.title)).toEqual(["RBI: Held at 5.25%", "Fed: Cut 25 bps to 3.25–3.50%", "Fed: Cut 25 bps to 3.25–3.50%"]);
     expect(items.map((i) => i.guid)).toEqual(["finance-terminal:policy:mpc-2026-10-07", "finance-terminal:policy:fomc-2026-09-17", "finance-terminal:policy:fomc-2026-07-29"]);
   });
 
   it("carries at most 20 items", () => {
     const many = Array.from({ length: 30 }, (_, i) => meeting({ slug: `fomc-${i}`, decision_date: `2026-01-${String(i + 1).padStart(2, "0")}` }));
-    const items = feedItems(many, [], ORIGIN);
+    const items = feedItems(many, [], ORIGIN, BUILT);
     expect(items).toHaveLength(FEED_ITEMS);
     expect(items[0].guid).toBe("finance-terminal:policy:fomc-29");
   });
 
   it("leaves out a meeting with no decision line, and still fills 20 from the rest", () => {
     const rows = [meeting({ slug: "no-change", decision_date: "2026-12-01", policy_rate_change_bps: null }), ...Array.from({ length: 20 }, (_, i) => meeting({ slug: `m${i}`, decision_date: `2026-02-${String(i + 1).padStart(2, "0")}` }))];
-    const items = feedItems(rows, [], ORIGIN);
+    const items = feedItems(rows, [], ORIGIN, BUILT);
     expect(items).toHaveLength(20);
     expect(items.some((i) => i.guid.endsWith("no-change"))).toBe(false);
   });
 
   it("links to the meeting's What changed tab, absolute", () => {
-    const [item] = feedItems([meeting({})], [], ORIGIN);
+    const [item] = feedItems([meeting({})], [], ORIGIN, BUILT);
     expect(item.link).toBe("https://finance-terminal.example/policy/fed/2026-09-17/changes");
   });
 
   it("describes the Fed vote with its dissenters, and no more", () => {
     const votes = [vote("fomc-2026-09-17", "A", -25), vote("fomc-2026-09-17", "B", -25), vote("fomc-2026-09-17", "C", -50, { is_dissent: true })];
-    const [item] = feedItems([meeting({})], votes, ORIGIN);
+    const [item] = feedItems([meeting({})], votes, ORIGIN, BUILT);
     expect(item.description).toBe("Decided 17 Sep 2026. Vote 2–1 · Dissent: C (preferred −50 bps)");
   });
 
   it("gives an RBI meeting before its minutes the pending note", () => {
-    const [item] = feedItems([rbi()], [], ORIGIN);
-    expect(item.description).toBe("Decided 7 Oct 2026. Each member's vote is published in the minutes, due 21 Oct 2026.");
+    const [item] = feedItems([rbi()], [], ORIGIN, BUILT);
+    expect(item.description).toBe("Decided 7 Oct 2026. The minutes were due on 21 Oct 2026. Each member's vote isn't on the site yet.");
+    const [onTime] = feedItems([rbi()], [], ORIGIN, new Date("2026-10-21T12:00:00Z"));
+    expect(onTime.description).toBe("Decided 7 Oct 2026. Each member's vote is published in the minutes, due 21 Oct 2026.");
   });
 
   it("writes the RBI rate vote only: no stance count, no stance dissent, no stance label", () => {
@@ -74,8 +76,8 @@ describe("feedItems", () => {
   });
 
   it("keeps the guid when the origin changes", () => {
-    const a = feedItems([meeting({})], [], ORIGIN)[0];
-    const b = feedItems([meeting({})], [], new URL("https://other.example"))[0];
+    const a = feedItems([meeting({})], [], ORIGIN, BUILT)[0];
+    const b = feedItems([meeting({})], [], new URL("https://other.example"), BUILT)[0];
     expect(a.guid).toBe(b.guid);
     expect(a.guid).toBe(guidOf("fomc-2026-09-17"));
     expect(a.link).not.toBe(b.link);

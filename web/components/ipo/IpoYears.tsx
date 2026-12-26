@@ -362,6 +362,7 @@ export function IpoYears({
       align: "right" as const,
       alignTop: true,
       wrapHeader: true,
+      wrapCell: true,
       sortValue: (row: IpoYearsRow) => yearSortValue(row, year, measure),
       cell: (row: IpoYearsRow) => <YearFigure cell={yearCell(row, year, measure)} />,
     }));
@@ -399,7 +400,6 @@ export function IpoYears({
         header: "First-day close",
         align: "right",
         alignTop: true,
-        wrapHeader: true,
         sortValue: (row) => row.listing_close,
         cell: (row) => <Price value={row.listing_close} />,
       },

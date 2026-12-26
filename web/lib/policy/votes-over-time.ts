@@ -9,7 +9,7 @@
 // - A meeting whose per-member votes aren't all stored (the RBI's before its minutes; a Fed tally statement) shows
 //   the tally's own words and no dots. It never borrows an older meeting's votes.
 // - The member × meeting grid takes its cells from `voteRows` (the meeting page's table), so the wording is the same.
-import { dissentLine, meetingHref, tally } from "@/lib/policy/decisions";
+import { bankDay, dissentLine, meetingHref, tally } from "@/lib/policy/decisions";
 import { voteRows, votesAbsentNote, type VoteRow } from "@/lib/policy/meeting";
 import { axisFor, dotPlot, type Dot } from "@/lib/policy/votedots";
 import type { FieldPolicyRow, PolicyMeetingRow, PolicyVoteRow } from "@/lib/queries/api";
@@ -48,9 +48,9 @@ export type BankVotes = {
   latest: string | null;
 };
 
-function note(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[]): StripRow {
+function note(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[], today: string): StripRow {
   const base = { slug: m.slug, href: meetingHref(m.bank as Bank, m.decision_date), date: m.decision_date, decision: m.policy_rate_change_bps };
-  const t = tally(m, votes);
+  const t = tally(m, votes, today);
   if (t.kind === "pending") {
     return { kind: "note", ...base, text: t.dissents?.length ? `${dissentLine(t.dissents)}. ${t.note}` : t.note };
   }
@@ -59,7 +59,7 @@ function note(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[]): StripRow {
 }
 
 /** One bank's strips and grid from every held rate decision and every stored vote. Nothing is guessed or filled in. */
-export function votesOverTime(bank: Bank, decisions: readonly PolicyMeetingRow[], votes: readonly PolicyVoteRow[]): BankVotes {
+export function votesOverTime(bank: Bank, decisions: readonly PolicyMeetingRow[], votes: readonly PolicyVoteRow[], readAt: string): BankVotes {
   const bySlug = new Map<string, PolicyVoteRow[]>();
   for (const v of votes) bySlug.set(v.meeting_slug, [...(bySlug.get(v.meeting_slug) ?? []), v]);
   const held = decisions
@@ -75,12 +75,13 @@ export function votesOverTime(bank: Bank, decisions: readonly PolicyMeetingRow[]
   for (const m of held) {
     const own = bySlug.get(m.slug) ?? [];
     const href = meetingHref(bank, m.decision_date);
-    const plot = tally(m, own).kind === "tally" ? dotPlot(m, own) : null;
+    const today = bankDay(readAt, bank);
+    const plot = tally(m, own, today).kind === "tally" ? dotPlot(m, own) : null;
     if (plot) {
       rows.push({ kind: "dots", slug: m.slug, href, date: m.decision_date, decision: plot.decision, dots: plot.dots, maxLevel: plot.maxLevel, summary: plot.summary });
       reach.push(plot.decision, ...plot.dots.map((d) => d.at));
     } else {
-      rows.push(note(m, own));
+      rows.push(note(m, own, today));
     }
     if (own.length > 0) {
       meetings.push({ slug: m.slug, href, date: m.decision_date });

@@ -195,7 +195,7 @@ async function Overview({ ctx }: { ctx: Ctx }) {
           )}
         </Panel>
 
-        <VotesPanel bank={bank} m={m} votes={page.votes.ok ? page.votes.rows : null} footer={decisionFoot} />
+        <VotesPanel bank={bank} m={m} votes={page.votes.ok ? page.votes.rows : null} today={page.today} footer={decisionFoot} />
 
         <Panel title="Rates set at this meeting" titleId="panel-rates" subtitle="What did each rate become, and by how much did it move?" market={market} variant="flush" footer={decisionFoot}>
           {rates === null ? (
@@ -594,7 +594,7 @@ export function OtherMeetings({ bank, tab, previous, next }: { bank: Bank; tab: 
 function Header({ ctx, tab, tabs }: { ctx: Ctx; tab: TabId; tabs: ReactNode }) {
   const { bank, m, page } = ctx;
   const line = m.status === "held" && m.is_rate_decision ? decisionLine(m) : null;
-  const t = m.status === "held" && page.votes.ok ? tally(m, page.votes.rows) : null;
+  const t = m.status === "held" && page.votes.ok ? tally(m, page.votes.rows, page.today) : null;
   // A special meeting (MPC no. 39) released no decision, so it has no release line.
   const release = m.status === "held" && m.is_rate_decision && m.kind !== "special" ? releaseLine(m) : null;
   const decisionDoc = ctx.docs.get(DOC_TYPES[bank].decision) ?? null;

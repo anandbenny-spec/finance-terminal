@@ -2,8 +2,8 @@
 // date and source, the grid's centre and the cell a choice names, and the IMF context. No valuation maths is tested
 // here because none runs in the browser: the cell read is the stored row, whatever its value.
 import { describe, expect, it } from "vitest";
-import { IMF_CPI, IMF_GDP, assumptionRows, visitorText, cellOf, gridCentre, gridOptions, imfContext, leadKind, leadOf, num, runOf, storedInput } from "@/lib/equity/valuation";
-import { OPERATING_INPUTS, forecast, grid, lenderRun, run } from "@/tests/valuation-rows";
+import { IMF_CPI, IMF_GDP, assumptionRows, baselineChoice, baselineValue, visitorText, cellOf, gridCentre, gridOptions, imfContext, leadKind, leadOf, num, runOf, storedInput } from "@/lib/equity/valuation";
+import { OPERATING_INPUTS, baselineRun, forecast, grid, lenderRun, run } from "@/tests/valuation-rows";
 
 describe("reading stored decimals", () => {
   it("reads strings and numbers, and nothing else", () => {
@@ -11,6 +11,9 @@ describe("reading stored decimals", () => {
     expect(num(2)).toBe(2);
     expect(num("")).toBeNull();
     expect(num("x")).toBeNull();
+    expect(num("0x1")).toBeNull();
+    expect(num("1e-999")).toBeNull();
+    expect(num(".0")).toBe(0);
     expect(num(null)).toBeNull();
     expect(storedInput({ value: "1.5", unit: "beta", as_of: "2026-10-30", source: "s" })).toMatchObject({ value: 1.5, unit: "beta", asOf: "2026-10-30", source: "s", held: null });
     expect(storedInput({ value: null, unit: "money", as_of: null, source: "s", held: "Not filed." })?.held).toBe("Not filed.");
@@ -42,7 +45,8 @@ describe("assumptionRows", () => {
     expect(rows.map((r) => r.id)).toEqual(["price", "revenue", "margin", "tax-near", "tax-far", "s2c", "rf", "erp", "beta", "ke", "kd", "weights", "wacc", "gt", "shares"]);
     for (const r of rows) {
       expect(r.source, r.id).not.toBe("");
-      expect(r.asOf, r.id).not.toBeNull();
+      if (r.id === "ke" || r.id === "wacc") expect(r.asOf, r.id).toBeNull();
+      else expect(r.asOf, r.id).not.toBeNull();
     }
     expect(byId("price")).toMatchObject({ value: 3456.7, asOf: "2026-10-30", kind: "price" });
     expect(byId("revenue")).toMatchObject({ value: 2.5e12, asOf: "2026-06-30" });
@@ -77,20 +81,53 @@ describe("assumptionRows", () => {
 describe("the scenario grid", () => {
   const rows = grid();
   it("offers the distinct values the grid holds", () => {
-    expect(gridOptions(rows)).toEqual({ growth: [0.05, 0.075, 0.1], margin: [0.2112, 0.2412, 0.2712], wacc: [0.0921, 0.1021, 0.1121] });
+    expect(gridOptions(rows)).toEqual({ growth: [0.05, 0.075, 0.1], margin: [0.2112, 0.2412, 0.2712], wacc: [0.10668682784, 0.11668682784, 0.12668682784] });
   });
   it("starts at the 3-year margin, the model's WACC and the growth step nearest the default run's", () => {
-    const def = run("dcf_default", { inputs: { growth: { used: "0.0812" }, drivers: { margin: "0.2412", wacc: "0.1021" } } });
-    expect(gridCentre(gridOptions(rows), def)).toEqual({ growth: 0.075, margin: 0.2412, wacc: 0.1021 });
+    const def = run("dcf_default", { inputs: { growth: { used: "0.0812" }, drivers: { margin: "0.2412", wacc: "0.11668682784" } } });
+    expect(gridCentre(gridOptions(rows), def)).toEqual({ growth: 0.075, margin: 0.2412, wacc: 0.11668682784 });
   });
   it("starts at the middle value when there is no default run, and nowhere when the grid is empty", () => {
-    expect(gridCentre(gridOptions(rows), null)).toEqual({ growth: 0.075, margin: 0.2412, wacc: 0.1021 });
+    expect(gridCentre(gridOptions(rows), null)).toEqual({ growth: 0.075, margin: 0.2412, wacc: 0.11668682784 });
     expect(gridCentre(gridOptions([]), null)).toBeNull();
   });
   it("reads the stored cell a choice names, not a computed one, and null for a skipped combination", () => {
-    expect(cellOf(rows, { growth: 0.075, margin: 0.2412, wacc: 0.1021 })?.value_per_share).toBe(1111);
-    expect(cellOf(rows, { growth: 0.1, margin: 0.2112, wacc: 0.0921 })?.value_per_share).toBe(1200);
-    expect(cellOf(rows, { growth: 0.2, margin: 0.2112, wacc: 0.0921 })).toBeNull();
+    expect(cellOf(rows, { growth: 0.075, margin: 0.2412, wacc: 0.11668682784 })?.value_per_share).toBe(1111);
+    expect(cellOf(rows, { growth: 0.1, margin: 0.2112, wacc: 0.10668682784 })?.value_per_share).toBe(1200);
+    expect(cellOf(rows, { growth: 0.2, margin: 0.2112, wacc: 0.10668682784 })).toBeNull();
+  });
+});
+
+describe("stored DCF baseline", () => {
+  it("uses the published per-share result and exact drivers, independently of the closest grid cell", () => {
+    const baseline = baselineRun();
+    expect(baselineValue(baseline)).toBe(1345.67);
+    expect(baselineChoice(baseline)).toEqual({ growth: 0.0812, margin: 0.2412, wacc: 0.11668682784 });
+    const centre = gridCentre(gridOptions(grid()), baseline)!;
+    expect(centre.growth).toBe(0.075);
+    expect(cellOf(grid(), centre)?.value_per_share).toBe(1111);
+    const rows = assumptionRows(baseline);
+    expect(rows.find((r) => r.id === "growth-used")).toMatchObject({ value: 0.0812, asOf: "2026-03-31" });
+    expect(rows.find((r) => r.id === "gt")).toMatchObject({ value: 0.0531 });
+    expect(rows.find((r) => r.id === "price")).toBeUndefined();
+  });
+  it("reads the actual projected growth, with the historical figure and stored clamp", () => {
+    const baseline = baselineRun();
+    const clamped = baselineRun({ inputs: { ...baseline.inputs, growth: { revenue_cagr_3y: "0.0812", used: "0.05", clamped: true }, settings: { ...OPERATING_INPUTS.settings, growth_clamp: ["-0.05", "0.05"] } } });
+    const rows = assumptionRows(clamped);
+    expect(rows.find((r) => r.id === "growth-history")?.value).toBe(0.0812);
+    expect(rows.find((r) => r.id === "growth-used")).toMatchObject({ value: 0.05, note: "Historical growth limited to the model's range (−5.00% to 5.00%)." });
+    expect(gridCentre(gridOptions(grid()), clamped)?.growth).toBe(0.05);
+  });
+  it("holds unavailable results and never recovers one from projection JSON", () => {
+    for (const run of [null, baselineRun({ state: "held" }), baselineRun({ status: null }), baselineRun({ status: "not_applicable" }), baselineRun({ result: null })]) {
+      expect(baselineValue(run)).toBeNull();
+      expect(baselineChoice(run)).toBeNull();
+    }
+    const projected = (per_share: string) => ({ ...baselineRun().inputs, projection: { per_share } });
+    expect(baselineValue(baselineRun({ result: 0, inputs: projected("0.0049") }))).toBe(0);
+    expect(baselineValue(baselineRun({ result: -12.34, inputs: projected("-12.3449") }))).toBe(-12.34);
+    expect(baselineChoice(baselineRun({ inputs: null }))).toBeNull();
   });
 });
 
@@ -152,4 +189,17 @@ describe("visitorText (Review 05, finding 3): stored sources in visitor words", 
     }
     expect(assumptionRows(dirty).find((r) => r.id === "price")?.source).toBe("the latest close (Source: NSE)");
   });
+});
+
+it("does not date composite costs of capital to a single risk-free observation or book date", () => {
+  for (const run of [baselineRun(), lenderRun()]) {
+    const rows = assumptionRows(run);
+    expect(rows.find((r) => r.id === "ke")?.asOf).toBeNull();
+    if (run.kind === "dcf_default") expect(rows.find((r) => r.id === "wacc")?.asOf).toBeNull();
+  }
+});
+it("names US baseline cash according to the engine's cash-only definition", () => {
+  const def = baselineRun();
+  const inputs = { ...OPERATING_INPUTS, ...def.inputs, company: { ...OPERATING_INPUTS.company, cash_and_investments: { value: "12345", unit: "money", source: "SEC EDGAR", as_of: "2026-09-30" } } };
+  expect(assumptionRows(baselineRun({ market: "US", currency: "USD", inputs }), "US").find((r) => r.id === "cash")?.label).toBe("Cash and cash equivalents (excludes marketable securities)");
 });

@@ -174,7 +174,7 @@ export default async function PolicyPage() {
           <PanelGrid>
             {history ? (
               (["Fed", "RBI"] as const).map((bank) => {
-                const data = votesOverTime(bank, history.decisions, history.votes);
+                const data = votesOverTime(bank, history.decisions, history.votes, o.readAt);
                 return (
                   <VotesOverTimePanel
                     key={bank}
@@ -226,7 +226,7 @@ export default async function PolicyPage() {
         <PanelGrid>
           {o.history.ok ? (
             <HistoryPanel
-              rows={historyRows(o.history.decisions, o.history.votes)}
+              rows={historyRows(o.history.decisions, o.history.votes, o.readAt)}
               stanceLabel={stanceLabel}
               footer={foot([fedSource, rbiSource], FEEDS.policyHistory, latestOf(...o.history.decisions.map((d) => d.decision_date)))}
               refresh={FEEDS.policyHistory}
@@ -236,7 +236,7 @@ export default async function PolicyPage() {
           )}
           {o.history.ok && o.reactions.ok ? (
             <ReactionsPanel
-              rows={reactionRows(historyRows(o.history.decisions, o.history.votes), o.reactions.rows, o.reactions.series)}
+              rows={reactionRows(historyRows(o.history.decisions, o.history.votes, o.readAt), o.reactions.rows, o.reactions.series)}
               footer={foot(
                 reactionSources(o.reactions.series),
                 FEEDS.policyReactions,

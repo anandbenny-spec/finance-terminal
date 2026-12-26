@@ -92,7 +92,7 @@ describe("PolicyCard", () => {
     expect(t).toContain("Hike 25 bps to 5.50%");
     expect(t).toContain("Resolution 10:00 IST");
     expect(t).toContain("Stance Calibrated tightening AI-extracted");
-    expect(t).toContain("Each member's vote is published in the minutes, due 21 Oct 2026.");
+    expect(t).toContain("The minutes were due on 21 Oct 2026. Each member's vote isn't on the site yet.");
     expect(t).toContain("MPC meeting no. 61, 7 Oct 2026");
     expect(out).not.toContain("rbi.org.in");
     expect(t).not.toContain("Official");
@@ -153,7 +153,7 @@ describe("PolicyCard", () => {
 });
 
 describe("VotesPanel while the minutes are out (#159)", () => {
-  const panel = (m: PolicyMeetingRow, votes: PolicyVoteRow[] | null) => html(<VotesPanel bank="Fed" m={m} votes={votes} footer="Source: Federal Reserve Board" />);
+  const panel = (m: PolicyMeetingRow, votes: PolicyVoteRow[] | null) => html(<VotesPanel bank="Fed" m={m} votes={votes} today="2026-10-24" footer="Source: Federal Reserve Board" />);
 
   it("shows the dissenters and the copy, draws no dots and no count", () => {
     const out = panel(OCT, [vote(OCT.slug, "Lisa D. Cook", 25, true), vote(OCT.slug, "Beth M. Hammack", 25, true)]);
@@ -181,7 +181,7 @@ describe("VotesPanel while the minutes are out (#159)", () => {
 
 describe("HistoryPanel", () => {
   it("lists every decision with its filters, linking each row to its meeting page", () => {
-    const rows = historyRows([FED, RBI], fedLatest.votes);
+    const rows = historyRows([FED, RBI], fedLatest.votes, NOW);
     const out = html(<HistoryPanel rows={rows} stanceLabel="AI-extracted" footer="Sources" />);
     const t = text(out);
     expect(t).toContain("Every decision since 2019");
@@ -197,7 +197,7 @@ describe("HistoryPanel", () => {
   });
 
   it("shows a neutral triangle on a hike and a cut, none on a hold, and no green or red", () => {
-    const rows = historyRows([FED, RBI, OCT], fedLatest.votes);
+    const rows = historyRows([FED, RBI, OCT], fedLatest.votes, NOW);
     const out = html(<HistoryPanel rows={rows} stanceLabel="AI-extracted" footer="Sources" />);
     expect(out.match(/<svg[^>]*size-1\.5/g)).toHaveLength(2);
     expect(out).toContain("up 25 basis points");
@@ -219,7 +219,7 @@ describe("ReactionsPanel (Pass 1b, #70)", () => {
   });
 
   it("shows each decision's moves as signed deltas, says they're derived, and waits for the rest", () => {
-    const rows = reactionRows(historyRows([FED, RBI], []), [move("fred.DGS2", -9, "bps"), move("yf.^GSPC", 0.4213, "pct")], series);
+    const rows = reactionRows(historyRows([FED, RBI], [], NOW), [move("fred.DGS2", -9, "bps"), move("yf.^GSPC", 0.4213, "pct")], series);
     const out = html(<ReactionsPanel rows={rows} footer="Sources" />);
     const t = text(out);
     expect(t).toContain("Decision-day moves");
