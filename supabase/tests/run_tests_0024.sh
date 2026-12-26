@@ -135,11 +135,70 @@ from (values
 join core.entity e on e.slug = v.ent join equity.company c on c.entity_id = e.id;
 -- valuation runs
 insert into equity.valuation_run (entity_id, kind, as_of, status, reason, price, result, delivered, delivered_reason, inputs, model_version)
-select e.id, v.k, v.d::date, v.st, v.rs, 120, v.res, v.dl, null, v.inp::jsonb, 'eq24'
+select e.id, v.k, v.d::date, v.st, v.rs, 120, v.res, v.dl, null, v.inp::jsonb, case when v.k = 'dcf_default' then 'dcf-1' else 'eq24' end
 from (values
   ('eq24-a','reverse_dcf','2025-12-01','solved',null,0.30,0.30,'{"delivered_years":1}'),
   ('eq24-a','reverse_dcf','2026-01-04','solved',null,0.12,0.08,'{"cost_of_debt":{"value":0.08},"beta":{"value":1.1},"wacc":{"value":0.11},"delivered_years":5}'),
-  ('eq24-a','dcf_default','2026-01-04','solved',null,150,null,'{"wacc":{"value":0.11}}'),
+  ('eq24-a','dcf_default','2026-01-04','solved',null,19.98,null,'{
+      "company": {
+        "revenue_ttm": {"value": "100", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "ebit_ttm": {"value": "20", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "revenue_3fy": {"value": "300", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "ebit_3fy": {"value": "60", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "tax_3fy": {"value": "15", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "pbt_3fy": {"value": "60", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "opening_capital_3fy": {"value": "150", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "cash_and_investments": {"value": "0", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "debt": {"value": "0", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "nci": {"value": "0", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "shares": {"value": "10", "unit": "shares", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "market_cap": {"value": "100", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "beta": {"value": "1.23", "unit": "beta", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "finance_cost_fy": {"value": "1", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "debt_opening_fy": {"value": "10", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "debt_closing_fy": {"value": "10", "unit": "money", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "revenue_cagr_3y": {"value": "0.12", "unit": "fraction", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "market": "IN",
+        "currency": "INR",
+        "family": "operating",
+        "key": "eq24-a"
+      },
+      "market": {
+        "market": "IN",
+        "currency": "INR",
+        "risk_free": {"value": "0.05", "unit": "fraction", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "erp": {"value": "0.06", "unit": "fraction", "as_of": "2026-01-04", "source": "Synthetic filed input"},
+        "marginal_tax": {"value": "0.25", "unit": "fraction", "as_of": "2026-01-04", "source": "Synthetic filed input"}
+      },
+      "drivers": {
+        "revenue0": "100",
+        "margin": "0.20",
+        "tax_effective": "0.25",
+        "tax_marginal": "0.25",
+        "sales_to_capital": "2",
+        "wacc": "0.1238",
+        "terminal_growth": "0.05",
+        "cash": "0",
+        "debt": "0",
+        "nci": "0",
+        "shares": "10"
+      },
+      "growth": {
+        "used": "0.12",
+        "revenue_cagr_3y": "0.12",
+        "clamped": false
+      },
+      "settings": {
+        "growth_clamp": ["-0.05", "0.25"],
+        "kd_spread": "0.06", "max_effective_tax": "0.5",
+        "grid_growth": ["0.10"], "grid_margin_steps": ["0"], "grid_wacc_steps": ["-0.0138", "-0.0038"]
+      },
+      "capital": {
+        "wacc": "0.1238", "cost_of_equity": "0.1238",
+        "weight_equity": "1", "weight_debt": "0"
+      },
+      "projection": {"per_share": "19.9827997657726452300444149"}
+    }'),
   ('eq24-b','reverse_dcf','2026-01-04','no_solution','At its return on capital, faster growth lowers the model''s value.',null,null,'{}'),
   ('eq24-c','reverse_dcf','2026-01-04','solved',null,0.07,0.06,'{"delivered_years":5}'),
   ('eq24-ins','reverse_dcf','2026-01-04','not_applicable','N/A: book value does not capture an insurer''s value.',null,null,'{}'),
@@ -148,7 +207,8 @@ from (values
 ) v(ent, k, d, st, rs, res, dl, inp) join core.entity e on e.slug = v.ent;
 insert into equity.valuation_scenario (run_id, growth, ebit_margin, wacc, value_per_share)
 select r.id, 0.10, 0.20, w.wacc, w.v from equity.valuation_run r,
-  (values (0.11::numeric, 140::numeric), (0.12::numeric, null::numeric)) w(wacc, v) where r.kind = 'dcf_default';
+  (values (0.11::numeric, 21.58::numeric), (0.12::numeric, null::numeric)) w(wacc, v) where r.kind = 'dcf_default';
+-- 19.98 and 21.58 are dcf-1's own values for these synthetic operands (ft.equity.valuation.dcf): 0060's views replay them.
 SQL
 SETUP_OK=$(as_pg "select count(*) from equity.company c join core.entity e on e.id = c.entity_id where e.slug like 'eq24%'")
 check "A00 the test rows were created (10 companies)" "$SETUP_OK" '^10$'
@@ -239,14 +299,14 @@ check "A28 company_valuation: all three kinds read as held (nulls, no inputs) wh
   '^dcf_default=held/null/true reverse_dcf=held/null/true$'
 check "A29 …the reverse DCF returns its result, delivered and the latest as-of once equity.implied_growth is flipped; the older run is not read" \
   "$(flip anon "$(SHOW equity.implied_growth)" "select state||'|'||result||'|'||delivered||'|'||as_of||'|'||result_label from api.company_valuation where slug = 'eq24-a' and kind = 'reverse_dcf'")" '^value\|0\.12\|0\.08\|2026-01-04\|model-implied$'
-check "A30 …a hidden cost of debt removes that input only; a hidden beta removes the beta input only" \
+check "A30 …a hidden cost of debt or beta holds dependent reverse DCF evidence" \
   "$(flip anon "$(SHOW equity.implied_growth); $(HIDE equity.cost_of_debt)" "select string_agg(k, ',' order by k) from api.company_valuation v, jsonb_object_keys(v.inputs) k where slug = 'eq24-a' and kind = 'reverse_dcf'")/$(flip anon "$(SHOW equity.implied_growth); $(HIDE equity.beta)" "select string_agg(k, ',' order by k) from api.company_valuation v, jsonb_object_keys(v.inputs) k where slug = 'eq24-a' and kind = 'reverse_dcf'")/$(flip anon "$(SHOW equity.implied_growth)" "select string_agg(k, ',' order by k) from api.company_valuation v, jsonb_object_keys(v.inputs) k where slug = 'eq24-a' and kind = 'reverse_dcf'")" \
-  '^beta,delivered_years,wacc/cost_of_debt,delivered_years,wacc/beta,cost_of_debt,delivered_years,wacc$'
+  '^//beta,cost_of_debt,delivered_years,wacc$'
 check "A31 …the default DCF value follows equity.dcf_scenario" \
-  "$(flip anon "$(SHOW equity.dcf_scenario)" "select state||'|'||result from api.company_valuation where slug = 'eq24-a' and kind = 'dcf_default'")" '^value\|150$'
+  "$(flip anon "$(SHOW equity.dcf_scenario)" "select state||'|'||result from api.company_valuation where slug = 'eq24-a' and kind = 'dcf_default'")" '^value\|19\.98$'
 check "A32 valuation_scenarios: the grid reads null and held while equity.dcf_scenario is hidden; shown after the flip, a grid point with no value is not_applicable" \
   "$(as_role anon "select string_agg(state||'/'||coalesce(growth::text,'null')||'/'||coalesce(value_per_share::text,'null'), ' ' order by wacc nulls last) from api.valuation_scenarios where slug = 'eq24-a'")|$(flip anon "$(SHOW equity.dcf_scenario)" "select string_agg(state||'/'||growth||'/'||coalesce(value_per_share::text,'null'), ' ' order by wacc) from api.valuation_scenarios where slug = 'eq24-a'")" \
-  '^held/null/null held/null/null\|value/0\.10*/140(\.0+)? not_applicable/0\.10*/null$'
+  '^held/null/null held/null/null\|value/0\.10*/21\.58 not_applicable/0\.10*/null$'
 check "A33 priced-in tables are never mixed: no company is in both; insurers and no-solution rows sit in the operating table as held / not_applicable" \
   "$(as_pg "select count(*) from api.priced_in_operating o join api.priced_in_lenders l on l.slug = o.slug")|$(as_role anon "select string_agg(slug||'='||state, ' ' order by slug) from api.priced_in_operating")|$(as_role anon "select string_agg(slug||'='||state, ' ' order by slug) from api.priced_in_lenders")" \
   '^0\|eq24-a=held eq24-b=held eq24-c=held eq24-ins=held\|eq24-l=held eq24-m=held$'
@@ -261,9 +321,9 @@ check "A35 priced-in lenders: implied ROE minus delivered ROE after the flip, ra
 check "A36 Damodaran suppressed: the valuation views empty (the runs vanish), the bottom-up beta and the model-implied columns read null in every view, everything else stays" \
   "$(flip anon "update core.source set is_suppressed = true where key = 'damodaran'; $(SHOW equity.implied_growth); $(SHOW equity.implied_roe); $(SHOW equity.dcf_scenario)" "select (select count(*) from api.company_valuation)||'|'||(select count(*) from api.valuation_scenarios)||'|'||(select count(*) from api.priced_in_operating)||'|'||(select count(*) from api.priced_in_lenders)||'|'||(select coalesce(implied_growth::text,'null')||'/'||coalesce(beta::text,'null')||'/'||pe_ttm from api.screener where slug = 'eq24-a')||'|'||(select state||'/'||coalesce(value::text,'null') from api.company_metrics where slug = 'eq24-a' and metric_key = 'beta_bottom_up')||'|'||(select coalesce(value::text,'null') from api.company_metrics where slug = 'eq24-a' and metric_key = 'beta_regression')")" \
   '^0\|0\|0\|0\|null/null/10\|held/null\|1\.0+$'
-check "A37 NSE suppressed: no NSE-derived row in any of the 11 other new api views; api.companies keeps its 9 identity rows with the price and chips empty" \
-  "$(flip anon "update core.source set is_suppressed = true where key = 'nse'" "select (select count(*) from api.index_members)+(select count(*) from api.company_prices)+(select count(*) from api.company_financials)+(select count(*) from api.company_metrics)+(select count(*) from api.company_corporate_actions)+(select count(*) from api.screener)+(select count(*) from api.peer_comps)+(select count(*) from api.company_valuation)+(select count(*) from api.valuation_scenarios)+(select count(*) from api.priced_in_operating)+(select count(*) from api.priced_in_lenders)||'|'||(select count(*)||'/'||count(last_close)||'/'||count(index_slugs) from api.companies where slug like 'eq24-%')")" \
-  '^0\|9/0/0$'
+check "A37 NSE suppressed: no NSE-derived row in the 11 other views; the unrelated US screener row and 9 entity identities remain" \
+  "$(flip anon "update core.source set is_suppressed = true where key = 'nse'" "select (select count(*) from api.index_members)+(select count(*) from api.company_prices)+(select count(*) from api.company_financials)+(select count(*) from api.company_metrics)+(select count(*) from api.company_corporate_actions)+(select count(*) from api.screener where market='IN')+(select count(*) from api.peer_comps)+(select count(*) from api.company_valuation)+(select count(*) from api.valuation_scenarios)+(select count(*) from api.priced_in_operating)+(select count(*) from api.priced_in_lenders)||'|'||(select count(*) from api.screener where market='US')||'|'||(select count(*)||'/'||count(last_close)||'/'||count(index_slugs) from api.companies where slug like 'eq24-%')")" \
+  '^0\|1\|9/0/0$'
 check "A38 suppressing the BSE source changes nothing here (the test companies are NSE-priced)" \
   "$(flip anon "update core.source set is_suppressed = true where key = 'bse'" "select count(*) from api.company_prices where slug like 'eq24-%'")" '^7$'
 
@@ -281,8 +341,8 @@ check "A41 semantic.company_financials: the revised figure only, in INR, with th
   "$(as_role sql_reader "select count(*)||'|'||max(revenue)||'|'||max(currency)||'|'||max(ebit_derived) from semantic.company_financials where company = 'Eq24 Alpha Ltd'")/$(flip sql_reader "$(HIDE equity.ebit_derived)" "select coalesce(max(ebit_derived)::text,'null') from semantic.company_financials where company = 'Eq24 Alpha Ltd'")" '^1\|1100\|INR\|500/null$'
 check "A42 semantic.company_valuations: the model-implied columns are null while hidden and return when flipped (same CASE as the api views)" \
   "$(as_role sql_reader "select coalesce(implied_growth::text,'null')||'|'||pe_ttm from semantic.company_valuations where company = 'Eq24 Alpha Ltd'")/$(flip sql_reader "$(SHOW equity.implied_growth)" "select implied_growth||'|'||growth_gap from semantic.company_valuations where company = 'Eq24 Alpha Ltd'")" '^null\|10/0\.12\|0\.04$'
-check "A43 semantic views: suppressing nse empties the valuation and financial views; the company list stays" \
-  "$(flip sql_reader "update core.source set is_suppressed = true where key = 'nse'" "select (select count(*) from semantic.company_valuations)||'|'||(select count(*) from semantic.company_financials)||'|'||(select count(*) from semantic.companies where company like 'Eq24%')")" '^0\|0\|9$'
+check "A43 semantic views: suppressing NSE hides Indian valuation and financial rows; the US valuation row and company list stay" \
+  "$(flip sql_reader "update core.source set is_suppressed = true where key = 'nse'" "select (select count(*) from semantic.company_valuations where market='IN')||'|'||(select count(*) from semantic.company_valuations where market='US')||'|'||(select count(*) from semantic.company_financials)||'|'||(select count(*) from semantic.companies where company like 'Eq24%')")" '^0\|1\|0\|9$'
 check "A44 every semantic view and column has a comment" \
   "$(as_pg "select (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'semantic' and c.relkind = 'v' and c.relname in ('companies','company_financials','company_valuations') and obj_description(c.oid, 'pg_class') is null)
             ||'|'||(select count(*) from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace

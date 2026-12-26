@@ -3,7 +3,7 @@
 // isn't live, so no visitor questions are stored), the sources module 1 uses with their source lines, and how an
 // owner's objection is handled. Static text: it shows no figures, so the accuracy rule has nothing to check here.
 // RBI is named, never linked (CLAUDE.md §1). The command bar's paragraph in "What is logged" is CommandBarLogged (K-12, #589):
-// the "not live" paragraph until `site.command_bar` is published, then what the bar logs (Spec 07 §7).
+// a pending line until the read finishes, then the "not live" paragraph or what the bar logs (Spec 07 §7).
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";

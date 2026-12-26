@@ -5,6 +5,7 @@ S3-protocol server (moto), the clock is the test's. Meetings are synthetic (`mpc
 two fictional 2022 meetings either side of the SDF's start, 2045-46), and the task sees only each test's own meetings
 (`scope`), with its own roster file and baseline cut-off."""
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -776,6 +777,63 @@ def test_the_minutes_table_replaces_a_vote_it_contradicts_and_fills_one_the_reso
 
 
 @pytest.mark.db
+def test_a_no_the_minutes_wrote_with_no_figure_takes_the_resolutions_preference_on_a_backfill(s3, roster, monkeypatch):
+    """4 Dec 2026 (#669): the old parser read no rate vote for one member, so his row came from the minutes' "No" with
+    no figure, and reading both documents again left it so."""
+    base, dec = date(2039, 10, 6), date(2039, 12, 4)
+    slugs = [meeting(d) for d in (base, dec)]
+    split = (f"{named(SIX[:5])} voted to increase the policy repo rate by 50 basis points. {SIX[5]} voted to increase "
+             "the policy repo rate by 25 basis points.")
+    hike = old("increase the policy repo rate under the liquidity adjustment facility (LAF) by 50 basis points from 5.65 "
+               "per cent to 6.15 per cent with immediate effect.",
+               "Consequently, the standing deposit facility (SDF) rate stands adjusted to 5.90 per cent and the marginal "
+               "standing facility (MSF) rate and the Bank Rate to 6.40 per cent.",
+               "The MPC also decided to continue with the accommodative stance.", [split])
+    dec_minutes = minutes(dec, ["The MPC decided to increase the policy repo rate by 50 basis points to 6.15 per cent.",
+                                "The MPC also decided to continue with the accommodative stance.", split],
+                          [(n, "Yes") for n in SIX[:5]] + [(SIX[5], "No")],
+                          heading="Voting on the Resolution to increase the policy repo rate to 6.15 per cent")
+    pages = {rbi_calendar.ANNUAL_POLICY: annual((base, 86101), (dec, 86201), years={"2039-2040": "2040"},
+                                                minutes=((dec, 86202),)),
+             PR + "86101": resolution(base, hold_body("5.65", "5.40", "5.90", [UNANIMOUS])),
+             PR + "86201": resolution(dec, hike), PR + "86202": dec_minutes}
+    sites, who = Sites(pages), slug_of(SIX[5])
+    t = task(roster, slugs, date(2039, 11, 1))
+    now = datetime(2040, 1, 10, tzinfo=UTC)
+
+    read = rbi_resolution.member_votes
+
+    def misses_him(r, decision_bps, roster_names=()):
+        return [replace(v, voted_change_bps=None, rate_stated=False, is_dissent=False, dissent_text=None)
+                if v.name == SIX[5] else v for v in read(r, decision_bps, roster_names)]
+
+    with monkeypatch.context() as old_parser:
+        old_parser.setattr(rbi_resolution, "member_votes", misses_him)
+        code, r = go(sites, t, "backfill", now)
+    assert (code, r["status"]) == (0, "success"), r["error"]
+    assert votes(slugs[1])[who] == (None, "accommodative", True, f"{SIX[5]} | No")
+    assert vote_docs(slugs[1])[who] == "mpc_minutes"
+
+    code, r = go(sites, t, "backfill", now)
+    assert (code, r["status"]) == (0, "success"), r["error"]
+    bps, stance, dissent, text = votes(slugs[1])[who]
+    assert (bps, stance, dissent) == (25, "accommodative", True)
+    assert "by 25 basis points" in text
+    assert vote_docs(slugs[1])[who] == "mpc_resolution"
+    cited = q("""select substr(x.full_text, v.char_start + 1, v.char_end - v.char_start)
+                   from policy.vote v join core.event e on e.id = v.meeting_event_id
+                   join policy.member p on p.id = v.member_id
+                   join lateral (select string_agg(c.body, '' order by c.chunk_no) as full_text from core.chunk c
+                                  where c.document_id = v.document_id) x on true
+                  where e.slug = %s and p.slug = %s""", slugs[1], who)[0][0]
+    assert "by 25 basis points" in cited
+    assert r["checks"]["minutes_changed_vote"]["passed"]
+
+    code, r = go(sites, t, "backfill", now)
+    assert (code, r["status"], r["rows"]) == (0, "success", 0), r["error"]
+
+
+@pytest.mark.db
 def test_minutes_that_fail_their_checks_roll_back_alone_with_an_alert_that_resolves_once_fixed(s3, roster):
     base, feb, apr = date(2042, 12, 5), date(2043, 2, 6), date(2043, 4, 8)
     slugs = [meeting(d) for d in (base, feb, apr)]
@@ -1093,8 +1151,9 @@ def test_a_backfill_over_the_saved_pages_loads_every_resolution_and_minutes_from
     assert r["checks"]["minutes_roster"]["passed"] and r["checks"]["minutes_resolution_copy"]["passed"]
     counts = json_counts(r)
     # Resolution-vs-minutes differences: zero (Spec 01 §5.1), in the table and in the resolutions' copies.
+    # 45 dissents since 26 Dec 2026: the 45th is Prof. Ram Singh's on the stance, 6 Feb 2026, which the parser had missed.
     assert counts | {"roster": 21} == {"targets": 49, "loaded": 49, "waiting": 0, "failed": 0, "rates": 196,
-                                       "votes": 294, "rate_votes": 294, "dissents": 44, "projections": 419,
+                                       "votes": 294, "rate_votes": 294, "dissents": 45, "projections": 419,
                                        "from_rss": 0, "roster": 21, "minutes": 48, "minutes_failed": 0,
                                        "minutes_votes": 0, "minutes_differ": 0, "d4": True,
                                        "statements": 48, "statements_failed": 0, "transcripts": 44,

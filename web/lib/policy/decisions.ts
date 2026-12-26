@@ -15,6 +15,7 @@ import type { PolicyMeetingRow, PolicyVoteRow } from "@/lib/queries/api";
 import type { Bank } from "@/lib/queries/policy";
 import {
   NOT_AVAILABLE,
+  dateInZone,
   formatAxisChange,
   formatAxisNumber,
   formatAxisRange,
@@ -144,7 +145,7 @@ function preferred(bps: number): string {
   return bps === 0 ? "preferred to hold" : `preferred ${formatBpsChange(bps)}`;
 }
 
-function fedTally(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[]): Tally {
+function fedTally(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[], today: string): Tally {
   const against = votes.filter((v) => v.is_dissent);
   const dissents = against.map(
     (v) => `${v.member_name} (${v.voted_change_bps === null ? "dissented, not on the rate" : preferred(v.voted_change_bps)})`,
@@ -153,8 +154,8 @@ function fedTally(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[]): Tally {
   // due on a day the calendar gives, name everyone else. A meeting with no minutes date (a 2018 baseline, whose votes
   // are never stored) has nothing to wait for, so it stays absent.
   if (votes.length === against.length) {
-    if (against.length > 0) return { kind: "pending", note: minutesNote(m), dissents };
-    return m.minutes_due_on ? { kind: "pending", note: minutesNote(m) } : { kind: "absent" };
+    if (against.length > 0) return { kind: "pending", note: minutesNote(m, today), dissents };
+    return m.minutes_due_on ? { kind: "pending", note: minutesNote(m, today) } : { kind: "absent" };
   }
   const tally = formatTally(votes.length - against.length, against.length);
   const line = `Vote ${tally}${dissents.length ? ` · ${dissentLine(dissents)}` : ""}`;
@@ -170,11 +171,18 @@ function adoptedStance(votes: readonly PolicyVoteRow[]): string | null {
   return null;
 }
 
-function minutesNote(m: PolicyMeetingRow): string {
-  // Spec 01 §4.5, "RBI votes not yet assignable (D4)".
-  return m.minutes_due_on
-    ? `Each member's vote is published in the minutes, due ${formatDate(m.minutes_due_on)}.`
-    : "Each member's vote is published in the minutes.";
+/** The day in the bank's own zone, from the instant the rows were read. Never the visitor's clock. */
+export function bankDay(readAt: string, bank: string): string {
+  return dateInZone(readAt, bank === "Fed" ? "America/New_York" : "Asia/Kolkata");
+}
+
+function minutesNote(m: PolicyMeetingRow, today: string): string {
+  // Spec 01 §4.5, "RBI votes not yet assignable (D4)". Up to and on the due day the words stay as they are.
+  // After it, the minutes are late and the votes still aren't stored.
+  if (!m.minutes_due_on) return "Each member's vote is published in the minutes.";
+  const due = formatDate(m.minutes_due_on);
+  if (today > m.minutes_due_on) return `The minutes were due on ${due}. Each member's vote isn't on the site yet.`;
+  return `Each member's vote is published in the minutes, due ${due}.`;
 }
 
 /** A pending tally's dissenters as the line writes them: "Dissent: Lisa D. Cook (preferred +25 bps), Beth M. Hammack (…)". */
@@ -192,10 +200,10 @@ export function votedAgainstRate(v: PolicyVoteRow): boolean {
   return v.voted_change_bps === null && v.is_dissent && /\bvoted against the (?:policy )?(?:repo )?rate\b/i.test(v.dissent_text ?? "");
 }
 
-function rbiTally(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[]): Tally {
+function rbiTally(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[], today: string): Tally {
   const decision = m.policy_rate_change_bps;
   if (votes.length < MPC_MEMBERS || votes.some((v) => v.voted_change_bps === null && !votedAgainstRate(v))) {
-    return { kind: "pending", note: minutesNote(m) };
+    return { kind: "pending", note: minutesNote(m, today) };
   }
   if (votes.length !== MPC_MEMBERS || decision === null) return { kind: "absent" };
   const rateFor = votes.filter((v) => v.voted_change_bps === decision).length;
@@ -221,10 +229,10 @@ function rbiTally(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[]): Tally {
   return { kind: "tally", line, short, dissents };
 }
 
-/** The meeting's tally line from its votes (only that meeting's rows). */
-export function tally(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[]): Tally {
+/** The meeting's tally line from its votes (only that meeting's rows). `today` is the bank's own calendar day. */
+export function tally(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[], today: string): Tally {
   const own = votes.filter((v) => v.meeting_slug === m.slug);
-  return m.bank === "Fed" ? fedTally(m, own) : rbiTally(m, own);
+  return m.bank === "Fed" ? fedTally(m, own, today) : rbiTally(m, own, today);
 }
 
 /**
@@ -233,8 +241,8 @@ export function tally(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[]): Tal
  * carries no stance (the stance is AI-extracted behind a field policy). A pending tally returns its note (and a Fed
  * statement's named dissenters); an absent one returns null: absent, not guessed.
  */
-export function rateVoteLine(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[]): string | null {
-  const t = tally(m, votes);
+export function rateVoteLine(m: PolicyMeetingRow, votes: readonly PolicyVoteRow[], today: string): string | null {
+  const t = tally(m, votes, today);
   if (t.kind === "absent") return null;
   if (t.kind === "pending") return t.dissents?.length ? `${dissentLine(t.dissents)}. ${t.note}` : t.note;
   if (m.bank === "Fed") return t.line;
@@ -265,13 +273,13 @@ export type HistoryRow = {
 };
 
 /** One row per decision, newest first, for the history table (Spec 01 §4.2, "Every decision since 2019"). */
-export function historyRows(decisions: readonly PolicyMeetingRow[], votes: readonly PolicyVoteRow[]): HistoryRow[] {
+export function historyRows(decisions: readonly PolicyMeetingRow[], votes: readonly PolicyVoteRow[], readAt: string): HistoryRow[] {
   const bySlug = new Map<string, PolicyVoteRow[]>();
   for (const v of votes) bySlug.set(v.meeting_slug, [...(bySlug.get(v.meeting_slug) ?? []), v]);
   return decisions
     .map((m): HistoryRow => {
       const bank = m.bank as Bank;
-      const t = tally(m, bySlug.get(m.slug) ?? []);
+      const t = tally(m, bySlug.get(m.slug) ?? [], bankDay(readAt, bank));
       return {
         slug: m.slug,
         href: meetingHref(bank, m.decision_date),

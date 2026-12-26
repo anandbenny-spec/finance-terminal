@@ -2,7 +2,8 @@
 
 // DataTable (Design 01 §1.6, §4.4): the only file that imports TanStack Table (pinned at v8.21; v9 postdates the
 // build model's training), so an upgrade touches this file alone. A sticky header on raised (meta 500, ink-2, units
-// in the header), 32 px rows (28 dense), data size, hairline dividers, hover raised. Numbers right-aligned, text
+// in the header), 32 px rows (28 dense; h-8, not min-height, because a browser ignores min-height on a table cell
+// and h-8 already grows for a second line), data size, hairline dividers, hover raised. Numbers right-aligned, text
 // left. Sorting shown by an icon and aria-sort. A row that links has a real anchor in its first cell. Below md the
 // table scrolls sideways inside its panel, with the first column sticky. Cells arrive formatted (lib/format.ts):
 // this component never formats a number.
@@ -36,7 +37,7 @@ export type Column<Row> = {
   cell: (row: Row) => ReactNode;
   /** Numbers right-aligned (Design 01 §4.4). */
   align?: "left" | "right";
-  /** A value to sort by; columns without one don't sort. */
+  /** A value to sort by; columns without one don't sort. A null, undefined or missing value sorts last. */
   sortValue?: (row: Row) => string | number | null;
   /** Let the header text run over two lines (a long header must not push the table past its panel; #303). */
   wrapHeader?: boolean;
@@ -77,7 +78,13 @@ export function DataTable<Row>({
       columns.map((c) => ({
         id: c.id,
         header: c.header,
-        accessorFn: (row: Row) => c.sortValue?.(row) ?? null,
+        accessorFn: (row: Row) => {
+          const value = c.sortValue?.(row);
+          // sortUndefined: "last" only sees undefined, and that check runs before a descending sort flips the order.
+          // A null has to come back as undefined, or the empty cell sorts among the numbers in either direction.
+          if (value === null || value === undefined) return undefined;
+          return value;
+        },
         enableSorting: Boolean(c.sortValue),
         sortUndefined: "last",
         cell: (ctx) => c.cell(ctx.row.original),

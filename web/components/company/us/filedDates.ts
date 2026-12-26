@@ -72,10 +72,15 @@ export function metricDate(dates: FiledDates, row: Pick<CompanyMetricRow, "perio
 export const ASSUMPTION_STATEMENT: Readonly<Record<string, StatementKind>> = {
   revenue: "quarter",
   margin: "year",
+  "growth-history": "year",
+  "growth-used": "year",
   "tax-near": "year",
   s2c: "year",
   kd: "year",
   delivered: "year",
+  cash: "instant",
+  debt: "instant",
+  nci: "instant",
 };
 
 /** The assumptions table's rows with each statement date as filed (no date where no filed row matches). */

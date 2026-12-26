@@ -16,6 +16,7 @@ function valueOf(r: AssumptionRow, currency: Currency, market: Market): string {
   if (r.value === null) return NOT_AVAILABLE;
   switch (r.kind) {
     case "fraction":
+      if (!Number.isFinite(r.value * 100) || (r.value2 != null && (!Number.isFinite(r.value2 * 100) || r.value < 0 || r.value > 1 || r.value2 < 0 || r.value2 > 1))) return NOT_AVAILABLE;
       return r.value2 !== undefined && r.value2 !== null ? `${formatFraction(r.value)} equity, ${formatFraction(r.value2)} debt` : formatFraction(r.value, 2);
     case "price":
       return formatPrice(r.value, currency);

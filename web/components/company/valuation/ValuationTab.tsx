@@ -1,6 +1,6 @@
 // The Valuation tab (2A-20; Spec 02A §8, Brief §11): what growth today's price implies, never a verdict. It leads with the
 // reverse DCF (a lender's implied return on equity), then the IMF's outlook for India, every assumption with its date and
-// source, and "Set your own scenario" over the stored grid. Every model-implied part goes through Gated (hidden until
+// source, the stored DCF baseline, and "Set your own scenario" over the stored grid. Every model-implied part goes through Gated (hidden until
 // 2A-26's checks); nothing is computed here; the latest close is shown only in the assumptions table, never beside a
 // scenario value. Server-rendered; the two client pieces are the tables and the selects.
 // A US company (US-06, #405; Spec 02A.1 §5.4, §7): the same tab in dollars, its inputs' sources the US slice's own (SEC EDGAR
@@ -19,9 +19,9 @@ import { Stat, StatRow } from "@/components/data/Stat";
 import { StateNote } from "@/components/data/StateNote";
 import { Foot } from "@/components/policy/PanelFoot";
 import { DAMODARAN, SEC_EDGAR, YAHOO, sourceLineFor } from "@/lib/equity/company";
-import { GATE, assumptionRows, gridCentre, gridOptions, imfContext, leadKind, leadOf, runOf, type Lead } from "@/lib/equity/valuation";
+import { GATE, assumptionRows, baselineChoice, baselineValue, calendarDate, cellKey, cellOf, gridCentre, gridOptions, gridRevision, gridTerminal, linkedGridEvidenceMatch, imfContext, leadKind, leadOf, publishedAssumptions, runOf, scenarioValue, valuationDependenciesShown, visitorText, type Lead } from "@/lib/equity/valuation";
 import { FEEDS, PREVIEW_FEEDS } from "@/lib/feeds";
-import { NOT_AVAILABLE, formatCount, formatDate, formatFraction, formatFractionPoints } from "@/lib/format";
+import { NOT_AVAILABLE, formatCount, formatDate, formatFraction, formatFractionPoints, formatPrice } from "@/lib/format";
 import { IN_10Y, US_10Y } from "@/lib/policy/longrates";
 import type { TaskFreshnessRow } from "@/lib/queries/api";
 import type { CompanyPageData } from "@/lib/queries/company";
@@ -33,7 +33,7 @@ const HELD = "Model-implied figures are held back until their checks pass.";
 function LeadBody({ lead, lender }: { lead: Lead; lender: boolean }) {
   const explain = lender
     ? "This is the return on equity at which the bank's price to book would be justified, given its cost of equity. It describes what the price implies, not what will happen."
-    : "This is the revenue growth a year, over the first five years, that the model needs for its value to equal the latest close, holding every other assumption below. It describes what the price implies, not what will happen.";
+    : "This is the revenue growth a year, over the first five years, that the model needs for its value to equal the latest close, holding the other reverse DCF assumptions fixed. It describes what the price implies, not what will happen.";
   if (lead.status === "not_applicable" || lead.status === "no_solution" || lead.status === null) {
     return (
       <div className="p-3">
@@ -73,9 +73,17 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
   const now = data.readAt;
   const kind = leadKind(company.valuation_family);
   const lender = kind === "implied_roe";
-  const run = runOf(valuation.runs, kind);
-  const def = runOf(valuation.runs, "dcf_default");
-  const lead = run ? leadOf(run) : null;
+  const operating = company.valuation_family === "operating";
+  const belongs = (r: { slug: string; market: string; currency: string }) => r.slug === company.slug && r.market === company.market && r.currency === company.currency;
+  const runs = valuation.runs.filter(belongs);
+  const leadRun = runOf(runs, kind);
+  const run = leadRun && leadRun.valuation_family === company.valuation_family &&
+    (lender || operating || leadRun.status === "not_applicable") ? leadRun : null;
+  const def = operating ? runOf(runs.filter((r) => r.valuation_family === "operating"), "dcf_default") : null;
+  const notApplicable = <div className="p-3"><StateNote kind="unavailable">Operating DCF is not applicable to this valuation family.{lender ? " A lender's debt is its raw material, so an operating-cash-flow model doesn't apply." : ""}</StateNote></div>;
+  const gridIdentityMismatch = valuation.scenarios.some((r) => !belongs(r));
+  const leadDependencyHeld = (operating || lender) && !valuationDependenciesShown(run, valuation.policies, lender);
+  const lead = run && !leadDependencyHeld && !(run.state === "held" && run.status === "solved") ? leadOf(run) : null;
   const us = company.market === "US";
   // The company's own data sources: NSE for India; SEC EDGAR (filings) and Yahoo Finance (prices) for the US.
   const own = us ? [SEC_EDGAR, YAHOO] : [sourceLineFor(company.price_source_key)];
@@ -91,8 +99,45 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
   );
 
   const imf = valuation.imf ? imfContext(valuation.imf, data.today) : null;
+  const gridHeld = valuation.scenarios.length > 0 && valuation.scenarios.every((r) => r.state === "held");
+  const dcfHeld = def?.state === "held" || gridHeld || !valuationDependenciesShown(def, valuation.policies);
+  // The page can be newer than the database's views: it deploys on merge, and the migration is pushed by hand. Until then a
+  // row carries no revision key or axes, which also means the database hasn't replayed its value (FQ-01 re-review, 26 Dec 2026).
+  const baselineUnchecked = !dcfHeld && def?.status === "solved" && def.state === "value" && !def.revision_key;
+  const gridUnchecked = valuation.scenarios.some((r) => r.state !== "held" && !r.scenario_axes);
+  const baseline = dcfHeld || baselineUnchecked ? null : baselineValue(def);
+  const baselineReason = dcfHeld
+    ? (def?.state === "held" ? visitorText(def.reason) ?? HELD : HELD)
+    : baselineUnchecked ? "The stored baseline can't be checked against its scenario grid yet. Update delayed."
+    : visitorText(def?.reason ?? null) ?? (def?.status === "solved" ? "Stored baseline evidence is unavailable or inconsistent." : "No baseline DCF value has been published for this company yet.");
+  const gridDate = calendarDate(valuation.scenarios[0]?.as_of);
+  const mixedGridDates = valuation.scenarios.some((r) => r.as_of !== gridDate);
+  const matchingDate = def !== null && def.as_of === gridDate && !mixedGridDates;
+  const revision = gridRevision(valuation.scenarios);
+  const mixedGridRevisions = revision === null && valuation.scenarios.some((r) => r.revision_key != null);
+  const matchingRevision = revision !== null && def?.revision_key === revision && matchingDate;
+  const gridDependencyHeld = !valuationDependenciesShown(null, valuation.policies) &&
+    !(matchingRevision && valuationDependenciesShown(def, valuation.policies));
+  const invalidMatchingBaseline = matchingRevision && def?.status === "solved" && def.state === "value" && baseline === null;
+  const choice = baselineChoice(def);
+  const exactCell = matchingRevision && choice ? cellOf(valuation.scenarios, choice) : null;
+  const terminal = gridTerminal(valuation.scenarios);
+  const contradictoryEvidence = matchingRevision && def?.inputs != null && !linkedGridEvidenceMatch(def, valuation.scenarios, terminal);
+  const inconsistentValue = exactCell !== null && scenarioValue(exactCell, terminal) !== baseline;
+  const coordinates = valuation.scenarios.filter((r) => r.growth !== null && r.ebit_margin !== null && r.wacc !== null);
+  const duplicateCells = new Set(coordinates.map((r) => cellKey(r.growth, r.ebit_margin, r.wacc))).size !== coordinates.length;
+  const startingRun = matchingRevision && !dcfHeld && !gridDependencyHeld && !invalidMatchingBaseline && !inconsistentValue && terminal && !contradictoryEvidence ? def : null;
   const options = gridOptions(valuation.scenarios);
-  const centre = gridCentre(options, def);
+  const centre = gridCentre(options, startingRun);
+  const assumptionTable = (r: NonNullable<typeof run>, caption: string) => {
+    const rows = publishedAssumptions(assumptionRows(r, company.market), valuation.policies);
+    return <AssumptionsTable
+      rows={us ? withFiledDates(rows, filedDates(valuation.filed ?? [])) : rows}
+      currency={company.currency}
+      market={company.market}
+      caption={`${company.name}: ${caption}, with value, date and source`}
+    />;
+  };
 
   return (
     <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-12">
@@ -104,7 +149,7 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
         footer={foot([...own, DAMODARAN], run?.as_of ?? null)}
       >
         <Gated policies={valuation.policies} field={GATE[kind]} heldBackNote={HELD} showLabel={false}>
-          {lead ? <LeadBody lead={lead} lender={lender} /> : none}
+          {leadDependencyHeld ? <div className="p-3"><StateNote kind="held">{HELD}</StateNote></div> : lead ? <LeadBody lead={lead} lender={lender} /> : !lender && !operating ? notApplicable : none}
         </Gated>
       </Panel>
 
@@ -127,42 +172,82 @@ export function ValuationTab({ data, freshness }: { data: Ok; freshness: TaskFre
       )}
 
       <Panel
-        title="Assumptions"
+        title={lender ? "Implied return on equity assumptions" : "Reverse DCF assumptions"}
         titleId="panel-assumptions"
-        subtitle="Every input the model used, with its date and source."
+        subtitle="Published inputs the model used, with their dates and sources."
         variant="flush"
         footer={foot([...own, DAMODARAN, attribution(us ? US_10Y : IN_10Y)], run?.as_of ?? null)}
       >
         <Gated policies={valuation.policies} field={GATE[kind]} heldBackNote={HELD} showLabel={false}>
-          {run ? (
-            <AssumptionsTable
-              rows={us ? withFiledDates(assumptionRows(run, company.market), filedDates(valuation.filed ?? [])) : assumptionRows(run, company.market)}
-              currency={company.currency}
-              market={company.market}
-              caption={`${company.name}: each input to the ${lender ? "implied return on equity" : "reverse DCF"}, with its value, date and source`}
-            />
-          ) : (
-            none
-          )}
+          {leadDependencyHeld ? <div className="p-3"><StateNote kind="held">{HELD}</StateNote></div> : run && (operating || lender) && !(run.state === "held" && run.status === "solved") && run.status !== null ? (
+            assumptionTable(run, `each input to the ${lender ? "implied return on equity" : "reverse DCF"}`)
+          ) : !operating && !lender ? notApplicable : none}
         </Gated>
+      </Panel>
+
+      <Panel
+        title="Stored DCF baseline"
+        titleId="panel-baseline"
+        subtitle="The stored model value and assumptions. The price date and individual input observation dates can differ. Percentages are rounded for display."
+        variant="flush"
+        footer={foot([...own, DAMODARAN, attribution(us ? US_10Y : IN_10Y)], calendarDate(def?.as_of))}
+      >
+        {!operating ? notApplicable : <Gated policies={valuation.policies} field={GATE.dcf_default} heldBackNote={HELD} showLabel={false}>
+          {def && baseline !== null ? (
+            <>
+              <Stat label="Model-implied baseline value" value={formatPrice(baseline, company.currency)} unit="per share" asOf={`Baseline price date ${formatDate(def.as_of)}`} />
+              {assumptionTable(def, "stored baseline DCF assumptions")}
+            </>
+          ) : (
+            <div className="p-3">
+              <StateNote kind={dcfHeld ? "held" : baselineUnchecked ? "delayed" : "unavailable"}>
+                {baselineReason}
+              </StateNote>
+            </div>
+          )}
+        </Gated>}
       </Panel>
 
       <Panel
         title="Set your own scenario"
         titleId="panel-scenario"
-        subtitle="Choose revenue growth, EBIT margin and the cost of capital; the value is read from the stored grid."
+        subtitle="Choose revenue growth, EBIT margin and the cost of capital from the stored sensitivity grid. Grid steps can differ from the exact baseline assumptions."
         variant="flush"
-        footer={foot([...own, DAMODARAN], valuation.scenarios[0]?.as_of ?? null)}
+        footer={foot([...own, DAMODARAN, attribution(us ? US_10Y : IN_10Y)], !operating || mixedGridDates || gridIdentityMismatch || mixedGridRevisions ? null : gridDate)}
       >
-        <Gated policies={valuation.policies} field={GATE.dcf_default} heldBackNote={HELD} showLabel={false}>
-          {centre ? (
-            <ScenarioControls rows={valuation.scenarios} options={options} initial={centre} currency={company.currency} />
+        {!operating ? notApplicable : <Gated policies={valuation.policies} field={GATE.dcf_default} heldBackNote={HELD} showLabel={false}>
+          {dcfHeld || gridDependencyHeld || invalidMatchingBaseline || mixedGridDates || mixedGridRevisions || gridIdentityMismatch || inconsistentValue || contradictoryEvidence || duplicateCells ? (
+            <div className="p-3">
+              <StateNote kind={dcfHeld || gridDependencyHeld ? "held" : "delayed"}>{dcfHeld || gridDependencyHeld ? HELD : mixedGridDates ? "The scenario grid contains different run dates. Update delayed." : "The scenario grid has inconsistent stored revision or valuation evidence. Update delayed."}</StateNote>
+            </div>
+          ) : gridUnchecked || (!centre && valuation.scenarios.length > 0) ? (
+            <div className="p-3">
+              <StateNote kind="delayed">The stored scenario grid can&apos;t be checked against its assumptions yet. Update delayed.</StateNote>
+            </div>
+          ) : centre ? (
+            <>
+              {def && !matchingDate && <div className="px-3 pt-3"><StateNote kind="delayed">The baseline and scenario grid have different stored dates.</StateNote></div>}
+              {def && matchingDate && !matchingRevision && <div className="px-3 pt-3"><StateNote kind="delayed">The stored revisions may differ; we cannot verify that the baseline and grid belong to the same computation.</StateNote></div>}
+              <ScenarioControls
+                key={`${company.slug}|${gridDate}|${revision ?? "unverified"}|${centre.growth}|${centre.margin}|${centre.wacc}`}
+                rows={valuation.scenarios.map((r) => ({
+                  slug: r.slug, name: r.name, market: r.market, currency: r.currency, as_of: r.as_of,
+                  growth: r.growth, ebit_margin: r.ebit_margin, wacc: r.wacc,
+                  value_per_share: scenarioValue(r, terminal), state: r.state, reason: r.reason, label: r.label,
+                }))}
+                options={options}
+                initial={centre}
+                currency={company.currency}
+                baseline={baselineChoice(startingRun)}
+                terminal={terminal}
+              />
+            </>
           ) : (
             <div className="p-3">
-              <StateNote kind="unavailable">{def?.reason ?? (lender ? "A lender isn't valued with a cash-flow scenario." : "No scenario grid is stored for this company yet.")}</StateNote>
+              <StateNote kind="unavailable">{visitorText(def?.reason ?? null) ?? "No scenario grid is stored for this company yet."}</StateNote>
             </div>
           )}
-        </Gated>
+        </Gated>}
       </Panel>
     </div>
   );
