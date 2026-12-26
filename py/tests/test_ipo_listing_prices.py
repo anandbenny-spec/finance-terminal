@@ -1,0 +1,298 @@
+"""ipo.listing_prices and ipo.benchmark (IPO-04, #688): run through the runner on invented replies. Every company,
+symbol, ISIN, price and index close here is made up; nothing in this file is an NSE or NSE Indices file (CLAUDE.md
+§4). Symbols start ZQ so the rows can be wiped."""
+import io
+import json
+import zipfile
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from urllib.parse import urlsplit
+
+import boto3
+import httpx
+import psycopg
+import pytest
+from conftest import dsn
+from moto.server import ThreadedMotoServer
+
+from ft import calendars
+from ft.jobs.fetch import HttpClient
+from ft.jobs.runner import run
+from ft.jobs.tasks import ipo_benchmark as ib
+from ft.jobs.tasks import ipo_listing_prices as lp
+
+JOB, ADMIN = dsn("job_writer"), dsn("postgres")
+PORT, BUCKET = 5599, "ipo-prices-raw"
+ENDPOINT = f"http://127.0.0.1:{PORT}"
+PRICES, BENCH = "test.ipo_listing_prices", "test.ipo_benchmark"
+NOW = datetime(2026, 12, 26, 6, 0, tzinfo=UTC)
+D = date
+DEC = Decimal
+CAL = "xnse"
+
+
+# ---------------------------------------------------------------------------------------------- pure rules
+def test_the_kept_sessions_are_274_daily_then_each_weeks_last_and_six_before_each_anniversary():
+    listed = D(2019, 3, 4)
+    kept = lp.kept_sessions(listed, D(2026, 11, 20))
+    days = calendars.sessions(CAL, listed, D(2026, 11, 20))
+    assert list(kept)[:274] == days[:274] and not any(kept[d] for d in days[:274])
+    later = [d for d in kept if d > days[273]]
+    weekly = [d for d in later if kept[d]]
+    assert weekly and all(lp.kept_sessions(listed, d + timedelta(days=7)).get(d) for d in weekly[:3])
+    for d in weekly:                                    # the last session of its week: the next session is a later week
+        nxt = calendars.next_session(CAL, d)
+        assert nxt.isocalendar()[:2] != d.isocalendar()[:2]
+    for k in (2, 3, 4, 5):
+        a = [d for d in days if d <= D(2019 + k, 3, 4)][-6:]
+        assert all(d in kept for d in a)
+    assert lp.anniversary(D(2020, 2, 29), 2) == D(2022, 2, 28)
+    assert lp.kept_sessions(listed, D(2019, 3, 1)) == {}
+
+
+def test_a_week_still_running_has_no_weekly_session_yet():
+    listed = D(2019, 3, 4)
+    days = calendars.sessions(CAL, listed, D(2026, 11, 20))
+    wed = next(d for d in days[300:] if d.weekday() == 2 and calendars.next_session(CAL, d).weekday() == 3)
+    assert lp.kept_sessions(listed, wed).get(wed) is not True              # Thursday and Friday are still to come
+    fri = next(d for d in days if d > wed and d.weekday() == 4)
+    assert lp.kept_sessions(listed, fri)[fri] is True
+
+
+# ---------------------------------------------------------------------------------------------- invented files
+HEADER = "SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,TOTALTRADES,ISIN,\n"
+ISSUES = {   # symbol: (company, isin stored on the issue, isin in the files, listed, final price)
+    "ZQALPHA": ("Zq Alpha Limited", "INE9ZQA01011", "INE9ZQA01011", D(2019, 3, 5), DEC("100")),
+    "ZQBETA": ("Zq Beta Limited", None, "INE9ZQB01019", D(2019, 3, 11), DEC("200")),
+    "ZQGAMMA": ("Zq Gamma Limited", "INE9ZQG01018", "INE9ZQG01018", D(2019, 3, 18), DEC("300")),
+}
+
+
+def bhav(d: date, skip=(), prev=None) -> bytes:
+    lines = [HEADER]
+    for sym, (_, _, isin, listed, price) in ISSUES.items():
+        if d < listed or sym in skip:
+            continue
+        n = len(calendars.sessions(CAL, listed, d)) - 1
+        close = price + n
+        pc = (prev or {}).get(sym, price if n == 0 else close - 1)
+        lines.append(f"{sym},EQ,{close},{close + 2},{close - 2},{close},{close},{pc},1000,100000,"
+                     f"{d:%d-%b-%Y}".upper() + f",50,{isin},\n")
+    lines.append(f"ZQOTHER,EQ,10,11,9,10,10,10,5,50,{d:%d-%b-%Y},2,INE9ZQZ01015,\n".upper())
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(f"cm{d:%d%b%Y}bhav.csv".upper(), "".join(lines))
+    return out.getvalue()
+
+
+class Source:
+    def __init__(self):
+        self.skip: dict[date, tuple[str, ...]] = {}
+        self.missing: set[date] = set()
+        self.prev: dict[date, dict[str, Decimal]] = {}
+        self.history_shift = DEC(0)
+        self.calls: list[str] = []
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        u = urlsplit(str(req.url))
+        self.calls.append(u.path)
+        if "/content/historical/EQUITIES/" in u.path:
+            d = datetime.strptime(u.path.rsplit("/", 1)[1][2:11], "%d%b%Y").date()
+            if d in self.missing or not calendars.is_session(CAL, d):
+                return httpx.Response(404)
+            return httpx.Response(200, content=bhav(d, self.skip.get(d, ()), self.prev.get(d)))
+        if u.path.endswith("getHistoricaldatatabletoString"):
+            cinfo = json.loads(req.content)["cinfo"]
+            y = int(cinfo.split("startDate':'")[1][7:11])
+            rows = [{"INDEX_NAME": "NIFTY IPO", "HistoricalDate": f"{d:%d %b %Y}", "OPEN": "1", "CLOSE": str(close(d))}
+                    for d in history_days(y)]
+            return httpx.Response(200, json=list(reversed(rows)))
+        if "ind_close_all_" in u.path:
+            d = datetime.strptime(u.path.rsplit("_", 1)[1][:8], "%d%m%Y").date()
+            return httpx.Response(200, text=(
+                "Index Name,Index Date,Open Index Value,Closing Index Value\n"
+                f"Nifty 50,{d:%d-%m-%Y},1,2\nNifty IPO,{d:%d-%m-%Y},1,{close(d) + self.history_shift}\n"))
+        return httpx.Response(404)
+
+
+def close(d: date) -> Decimal:
+    return DEC("1000.00") + DEC(d.toordinal() % 500) / 4
+
+
+def history_days(y: int) -> list[date]:
+    last = D(2026, 12, 24)                               # NOW's last closed session
+    if y in calendars.covered_years(CAL):
+        return calendars.sessions(CAL, D(y, 1, 1), min(D(y, 12, 31), last))
+    return [D(y, 1, 1) + timedelta(days=i) for i in range(366) if (D(y, 1, 1) + timedelta(days=i)).year == y
+            and (D(y, 1, 1) + timedelta(days=i)).weekday() < 5]
+
+
+# ---------------------------------------------------------------------------------------------- harness
+@pytest.fixture(scope="module")
+def s3():
+    with psycopg.connect(JOB, autocommit=True) as c:
+        for k in (PRICES, BENCH):
+            c.execute("""insert into ops.task (key, module, description, workflows, min_interval, overdue_after, enabled)
+                         values (%s, 'test', 'ipo prices test', '{weekly,daily}', '16 hours', '10 days', false)
+                         on conflict (key) do nothing""", (k,))
+    srv = ThreadedMotoServer(ip_address="127.0.0.1", port=PORT)
+    srv.start()
+    boto3.client("s3", endpoint_url=ENDPOINT, region_name="us-east-1", aws_access_key_id="test",
+                 aws_secret_access_key="test").create_bucket(Bucket=BUCKET)
+    yield
+    srv.stop()
+
+
+def storage():
+    from ft.storage import Storage
+    return Storage(ENDPOINT, BUCKET, "test", "test", region="us-east-1")
+
+
+def q(sql, *a):
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        cur = c.execute(sql, a or None)
+        return cur.fetchall() if cur.description else []
+
+
+def wipe():
+    q("delete from ipo.price where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+    q("delete from ipo.issue where symbol like 'ZQ%%'")
+    q("delete from ipo.benchmark")
+    q("delete from ops.http_cache where url like %s or url like %s or url like %s",
+      "%/historical/EQUITIES/%", "%niftyindices%", "%ind_close_all%")
+
+
+def forget():
+    q("delete from ops.http_cache where url like %s or url like %s or url like %s",
+      "%/historical/EQUITIES/%", "%niftyindices%", "%ind_close_all%")
+
+
+@pytest.fixture(autouse=True)
+def clean(request):
+    if "db" in request.keywords:
+        wipe()
+        for sym, (name, isin, _, listed, price) in ISSUES.items():
+            q("""insert into ipo.issue (slug, company, symbol, isin, status, opened, closed, listed_on, final_price)
+                 values (%s, %s, %s, %s, 'listed', %s, %s, %s, %s)""",
+              sym.lower(), name, sym, isin, listed - timedelta(days=7), listed - timedelta(days=5), listed, price)
+        yield
+        wipe()
+    else:
+        yield
+
+
+def task(cls, key):
+    class T(cls):
+        pass
+    T.key = key
+    t = T()
+    t.workflows = ("weekly", "daily", "backfill")
+    return t
+
+
+def go(src, cls, key, since=None, until=None, workflow="backfill"):
+    http = HttpClient(transport=httpx.MockTransport(src), sleep=lambda s: None, clock=lambda: NOW)
+    run(JOB, workflow, [task(cls, key)], only=key, force=True, http=http, storage=storage, clock=lambda: NOW,
+        since=since, until=until)
+    return q("select status, rows_written, checks, error from ops.task_run where task_key = %s order by id desc limit 1",
+             key)[0]
+
+
+def checks(tr):
+    return {c["name"]: c for c in tr[2]}
+
+
+def prices():
+    return q("""select i.symbol, p.trade_date, p.close, p.prev_close, p.is_weekly from ipo.price p
+                join ipo.issue i on i.id = p.issue_id where i.symbol like 'ZQ%%' order by 1, 2""")
+
+
+SAMPLE = {"since": D(2019, 1, 1), "until": D(2019, 4, 30)}
+
+
+# ---------------------------------------------------------------------------------------------- ipo.listing_prices
+@pytest.mark.db
+def test_a_backfill_stores_each_issues_sessions_fills_a_missing_isin_and_a_second_run_writes_nothing(s3):
+    src = Source()
+    src.prev[D(2019, 3, 18)] = {"ZQGAMMA": DEC("330")}             # listed elsewhere first: PREV_CLOSE 330, price 300
+    tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    assert tr[0] == "success", tr[3] or tr[2]
+    got = prices()
+    per = {s: [r for r in got if r[0] == s] for s in ISSUES}
+    for sym, (_, _, _, listed, price) in ISSUES.items():
+        days = calendars.sessions(CAL, listed, SAMPLE["until"])
+        assert [r[1] for r in per[sym]] == days
+        assert per[sym][0][2] == price and per[sym][-1][2] == price + len(days) - 1
+    assert tr[1] == sum(len(v) for v in per.values())
+    assert q("select isin from ipo.issue where symbol = 'ZQBETA'")[0][0] == "INE9ZQB01019"
+    c = checks(tr)
+    assert c["listing_day_rows"]["passed"] and "3 of 3" in c["listing_day_rows"]["detail"]
+    assert not c["prev_close"]["passed"] and "ZQGAMMA" in c["prev_close"]["detail"]
+    assert "ZQALPHA" not in c["prev_close"]["detail"]
+    assert not c["isin_filled"]["passed"] and "ZQBETA INE9ZQB01019" in c["isin_filled"]["detail"]
+    assert "ZQOTHER" not in str(got)
+    src.calls.clear()
+    again = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    assert again[0] == "success" and again[1] == 0 and prices() == got
+    assert not src.calls                                               # the second run read the stored files
+
+
+@pytest.mark.db
+def test_a_missing_file_or_a_missing_listing_day_row_rolls_the_load_back(s3):
+    src = Source()
+    src.missing.add(D(2019, 4, 2))                                     # the check is broken: a session's file is gone
+    tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    assert tr[0] == "checks_failed" and "2019-04-02" in checks(tr)["files_read"]["detail"] and prices() == []
+    forget()                                                           # the failed run's files stay stored
+    src = Source()
+    src.skip[D(2019, 3, 11)] = ("ZQBETA",)                            # 2 of 3 with a listing-day row: under 98%
+    tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    assert tr[0] == "checks_failed" and "ZQBETA (2019-03-11)" in checks(tr)["listing_day_rows"]["detail"]
+    assert prices() == []
+
+
+@pytest.mark.db
+def test_a_scheduled_run_reads_only_stored_files_and_only_sessions_after_the_latest_price(s3, monkeypatch):
+    monkeypatch.setattr(lp, "newest_stored_session", lambda db: SAMPLE["until"])    # other tests' files are stored too
+    src = Source()
+    go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    before = len(prices())
+    src.calls.clear()
+    tr = go(src, lp.IpoListingPrices, PRICES, workflow="daily")
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert tr[1] == 0 and len(prices()) == before and not src.calls     # nothing newer stored, no request made
+
+
+@pytest.mark.db
+def test_an_issue_listed_before_the_calendar_starts_is_named_and_skipped(s3):
+    q("""insert into ipo.issue (slug, company, symbol, status, opened, closed, listed_on, final_price)
+         values ('zqold', 'Zq Old Limited', 'ZQOLD', 'listed', '2018-05-01', '2018-05-03', '2018-05-10', 50)""")
+    tr = go(Source(), lp.IpoListingPrices, PRICES, since=D(2018, 1, 1), until=D(2019, 4, 30))
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert "ZQOLD (listed 2018-05-10)" in checks(tr)["outside_calendar"]["detail"]
+
+
+# ---------------------------------------------------------------------------------------------- ipo.benchmark
+@pytest.mark.db
+def test_the_first_benchmark_load_reads_the_history_and_checks_it_against_the_daily_files(s3):
+    src = Source()
+    tr = go(src, ib.IpoBenchmark, BENCH)
+    assert tr[0] == "success", tr[3] or tr[2]
+    rows = q("select trade_date, close, back_calculated from ipo.benchmark order by 1")
+    assert rows[0][0] == D(2017, 1, 2) and rows[-1][0] == D(2026, 12, 24)
+    assert all(b == (d < D(2024, 7, 19)) for d, _, b in rows)
+    c = checks(tr)
+    assert c["history_matches_daily"]["passed"] and "5 dates in both" in c["history_matches_daily"]["detail"]
+    assert c["sessions_covered"]["passed"]
+    assert sum(1 for p in src.calls if p.endswith("getHistoricaldatatabletoString")) == 10    # 2017 to 2026
+    again = go(src, ib.IpoBenchmark, BENCH, workflow="weekly")
+    assert again[0] == "success" and again[1] == 0
+
+
+@pytest.mark.db
+def test_a_daily_close_more_than_005_percent_from_the_history_rolls_the_benchmark_back(s3):
+    src = Source()
+    src.history_shift = DEC("2.00")                                     # about 0.15% on a close near 1,100
+    tr = go(src, ib.IpoBenchmark, BENCH)
+    assert tr[0] == "checks_failed" and "differ by more than 0.05%" in checks(tr)["history_matches_daily"]["detail"]
+    assert q("select count(*) from ipo.benchmark")[0][0] == 0
