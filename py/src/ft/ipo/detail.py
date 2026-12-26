@@ -22,10 +22,11 @@ together with an "and" or brackets directly before it. Face value is removed bef
 share". "fresh issue", "offer for sale", "offer of sale" and the word "ofs" then split what remains. A repeated mark
 keeps the first part that has an amount. "[.]" is not a number. Units are million, millions and mn (1000000),
 billion and billions (1000000000), crore, crores and cr (10000000), and lakh, lakhs, lac and lacs (100000). A
-currency sign before a number makes it rupees, even when "equity shares" follows its unit. A number with a unit and
-no currency sign, followed by "shares", is shares, unless it comes to 1000000000 or more, when it is no amount. A
-rupee amount with no unit and below 10000000 is not the size of an issue: it is skipped and the next amount in the
-part is read. A unit after a figure, with no currency sign and not followed by "shares", is rupees.
+currency sign before a number with a unit makes it rupees, even when "equity shares" follows the unit. A currency
+sign, a number with no unit, and then "shares" or "equity shares" is a share count: the sign is a slip. A number
+with a unit and no currency sign, followed by "shares", is shares, unless it comes to 1000000000 or more, when it is
+no amount. A rupee amount with no unit and below 10000000 is not the size of an issue: it is skipped and the next
+amount in the part is read. A unit after a figure, with no currency sign and not followed by "shares", is rupees.
 
 A price written "<price> to <price>" uses the number directly before "to" and the one after it, whatever stands in
 front of them. If either end cannot be read, both are absent, never one end alone. A single price is both ends. A
@@ -88,7 +89,8 @@ _UNIT_OF = {
 # Rs, Rs., Rs. Rs., Re, ₹ or INR. The number is not inside the prefix, so "Rs." is not a decimal point.
 _CURRENCY = r"(?:(?:(?:rs|re)\.?\s*){1,2}|₹\s*|inr\s*)"
 _SHARE = re.compile(rf"(?<![\d,]){_NUM}(?:\s+{_UNIT})?\s+(?:equity\s+)?shares\b")
-# A currency sign makes the figure rupees even when "equity shares" follows the unit.
+# A currency sign with a unit makes the figure rupees even when "equity shares" follows. With no unit, then
+# "shares", the sign is a slip and the figure is a share count.
 _RUPEE_CUR = re.compile(rf"{_CURRENCY}{_NUM}(?:\s+{_UNIT})?")
 _RUPEE_UNIT = re.compile(rf"(?<![\d,]){_NUM}\s+{_UNIT}(?!\s+(?:equity\s+)?shares\b)")
 _FACE = re.compile(
@@ -413,12 +415,13 @@ def _currency_precedes(text: str, start: int) -> bool:
 
 
 def _share_hits(part: str):
-    """Share-shaped figures with no currency sign. A unit of 1000000000 or more is no amount, and its span stays
-    blocked so the same figure is not read as rupees."""
+    """Share-shaped figures. A currency sign with no unit, then "shares", is still a share count: the sign is a slip.
+    A currency sign with a unit stays rupees, so that figure is not yielded and the rupee reader can take it. A unit
+    of 1000000000 or more is no amount, and its span stays blocked so the same figure is not read as rupees."""
     for match in _SHARE.finditer(part):
-        if _currency_precedes(part, match.start("num")):
-            continue
         unit = match.group("unit")
+        if unit is not None and _currency_precedes(part, match.start("num")):
+            continue
         value = _scaled(match.group("num"), unit)
         if unit is not None and value >= _SHARE_CAP:
             value = None
@@ -433,9 +436,10 @@ def _first_shares(part: str) -> Decimal | None:
 
 
 def _first_rupees(part: str) -> Decimal | None:
-    """The earliest rupee figure. A currency sign wins even when "equity shares" follows the unit. A unit with no
-    currency sign, followed by "shares", is shares and is not read here. A currency amount with no unit below
-    10000000 is skipped, and the next figure in the part is used."""
+    """The earliest rupee figure. A currency sign with a unit wins even when "equity shares" follows. A currency sign
+    with no unit, then "shares", is shares and is blocked here. A unit with no currency sign, followed by "shares",
+    is shares and is not read here. A currency amount with no unit below 10000000 is skipped, and the next figure in
+    the part is used."""
     blocked = [match.span() for match, _ in _share_hits(part)]
     found = []
     for priority, pattern in ((0, _RUPEE_CUR), (1, _RUPEE_UNIT)):

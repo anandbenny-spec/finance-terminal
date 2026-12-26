@@ -499,6 +499,37 @@ def test_a_currency_sign_keeps_the_figure_in_rupees():
     assert big.fresh == Amount(None, D("6000000000"))
 
 
+def test_a_currency_sign_with_no_unit_before_shares_is_a_share_count():
+    """The sign in front of a bare share count is a slip. The same sign in front of a unit stays rupees."""
+    text = ("Initial Public Offer of Offer for Sale up to Rs. 60,00,000 Equity Shares (including Employee "
+            "Reservation Portion aggregating up to Rs.10 million and Anchor Investor portion of 20,00,000 "
+            "Equity Shares)")
+    assert parse_issue_size(text) == IssueSize("ofs_only", None, Amount(D("6000000"), None), None)
+    kept = parse_issue_size("Fresh Issue of up to Rs. 6000 million Equity Shares")
+    assert kept == IssueSize("fresh_only", Amount(None, D("6000000000")), None, None)
+    # A later rupee figure in the same part is still read. The blocked share count does not swallow it.
+    later = parse_issue_size("Fresh Issue of Rs. 60,00,000 Equity Shares aggregating up to Rs. 20 million")
+    assert later.fresh == Amount(D("6000000"), D("20000000"))
+
+
+def test_a_currency_sign_on_a_share_count_at_the_rupee_floor_is_still_shares():
+    """10000000 is not below the rupee floor, so reading the sign as rupees would keep it."""
+    got = parse_issue_size("Fresh Issue of up to Rs. 1,00,00,000 Equity Shares")
+    assert got.fresh == Amount(D("10000000"), None)
+    above = parse_issue_size("Fresh Issue of up to Rs. 2,00,00,000 shares")
+    assert above.fresh == Amount(D("20000000"), None)
+
+
+@pytest.mark.parametrize("sign", ["Rs.", "Rs", "Re.", "Re", "₹", "INR", "Rs. Rs."])
+def test_each_currency_sign_before_a_bare_share_count_is_shares(sign):
+    bare = parse_issue_size(f"Fresh Issue of {sign} 60,00,000 Equity Shares")
+    assert bare.fresh == Amount(D("6000000"), None), sign
+    word = parse_issue_size(f"Fresh Issue of {sign} 60,00,000 shares")
+    assert word.fresh == Amount(D("6000000"), None), sign
+    unit = parse_issue_size(f"Fresh Issue of {sign} 6000 million Equity Shares")
+    assert unit.fresh == Amount(None, D("6000000000")), sign
+
+
 def test_a_share_count_of_a_billion_or_more_is_no_amount():
     assert parse_issue_size("Offer for Sale of 1500 million Equity Shares").ofs is None
     assert parse_issue_size("Offer for Sale of 1000 million Equity Shares").ofs is None
