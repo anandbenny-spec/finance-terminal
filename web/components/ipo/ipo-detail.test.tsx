@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { IpoDetail, type IpoFoot } from "@/components/ipo/IpoDetail";
 import { IpoPriceChart } from "@/components/ipo/IpoPriceChart";
 import { EN_DASH } from "@/lib/format";
-import { NIFTY_IPO_AFTER, ONE_DAY_BOOK, RELATIVE_NOTE, SPLIT_NOTE } from "@/lib/ipo/detail";
+import { NIFTY_IPO_AFTER, ONE_DAY_BOOK, ONE_DAY_NOT_FINAL, RELATIVE_NOTE, SPLIT_NOTE } from "@/lib/ipo/detail";
 import type { IpoDetailRow, IpoPriceRow, IpoReturnRow, IpoSubscriptionRow } from "@/lib/queries/api";
 import { bannedWordsIn } from "@/tests/banned-words";
 
@@ -332,6 +332,22 @@ describe("subscription", () => {
     );
     expect(body).toContain("Final figures. Day-by-day figures exist only for issues tracked while open.");
     expect(body).not.toContain("Not final yet");
+  });
+
+  it("with one day where only some categories are final, says the book is not final yet", () => {
+    const body = text(
+      render(
+        { book_state: "live" },
+        {
+          subscription: [
+            book({ book_date: "2025-10-03", label: "Qualified Institutional Buyers(QIBs)", category: "qib", sort: 1, is_final: true, times: 3 }),
+            book({ book_date: "2025-10-03", label: retail, category: "rii", sort: 2, is_final: false, times: 1.25 }),
+          ],
+        },
+      ),
+    );
+    expect(body).toContain(ONE_DAY_NOT_FINAL);
+    expect(body).not.toContain(ONE_DAY_BOOK);
   });
 
   it("with one day that is not final, says the book is not final yet", () => {
