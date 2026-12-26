@@ -53,7 +53,9 @@ stance vote where the resolution's copy in the minutes names different stance di
 gets the table's. A "No" voter's preferred change comes from the resolution's sentence (the table doesn't give it).
 Checks (B): the page is these minutes, with six votes and six statements; the vote is on this decision (its move and
 the rate it names); a majority voted for the decision; every member is on the roster. A row the minutes write is
-never overwritten from the resolution again (part 1's rule).
+never overwritten from the resolution again (part 1's rule), with one exception: a "No" they wrote with no figure,
+because no preference was read from the resolution then, becomes the resolution's row once it states one and the
+minutes agree (4 Dec 2026: #669).
 
 **The Governor's statement and the press-conference transcript** (part 3; rbi_statements, rbi_calendar): the statement
 the decision's Annual Policy group lists (released with the resolution: never in watch, which ends once the resolution
@@ -1068,6 +1070,7 @@ class RbiDocuments(Task):
             copy_stance = cv.stance_vote if cv else None
             changed_stance = copy is not None and dissent(res_stance) != dissent(copy_stance)
             if rate_from == "resolution" and not changed_stance:
+                n += self._fill_vote(tx, m, ids[who], rv, res)
                 continue                                 # the minutes agree: the resolution's row stands
             if changed_rate or changed_stance:
                 o.differ.append(who)
@@ -1099,6 +1102,23 @@ class RbiDocuments(Task):
         o.from_minutes = written
         o.votes = tx.execute("select count(*) from policy.vote where meeting_event_id = %s", (m.event_id,)).fetchone()[0]
         return n
+
+    def _fill_vote(self, tx, m: Meeting, member_id: int, rv: Vote, res: Resolution) -> int:
+        """A "No" the minutes wrote with no figure, replaced by the resolution's row now that it states one. The part 1
+        step skips any row the minutes wrote, so nothing else fills it. The row cites the stored resolution whose text
+        this is (the span is into it); with none stored, it stands."""
+        if rv.voted_change_bps is None:
+            return 0
+        row = tx.execute(
+            """select r.id from policy.vote v join core.document d on d.id = v.document_id
+                 join core.document r on r.event_id = v.meeting_event_id and r.doc_type = %s and r.text_sha256 = %s
+                where v.meeting_event_id = %s and v.member_id = %s and v.voted_change_bps is null and d.doc_type = %s
+                order by r.version_no desc limit 1""",
+            (DOC_TYPE, res.text.sha256, m.event_id, member_id, MINUTES_TYPE)).fetchone()
+        if row is None:
+            return 0
+        return self._write_vote(tx, m.event_id, member_id, rv.voted_change_bps, rv.stance_vote, rv.is_dissent,
+                                rv.dissent_text, row[0], rv.span)
 
     # ------------------------------------------------------------------ Governor's statements and transcripts (part 3)
     def _companion(self, tx, f: Fetched, kind: str, slug: str, roster: members.Roster) -> DocOutcome:
