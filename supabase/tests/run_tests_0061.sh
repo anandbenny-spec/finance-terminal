@@ -22,7 +22,7 @@ values ('exipoa', 'Example IPO A Limited', 'EXIPOA', 'INE000X01011', 'listed', '
         '{NSE,BSE}', 200, 210, 210, 70, 10, 'no_text', null, null, null, null, null, null, true, null, null, null, null);
 insert into ipo.subscription_book (issue_id, book_date, state, reason, as_on, raw_file_id)
 select id, closed, case slug when 'exipoa' then 'ok' else 'broken' end,
-       case slug when 'exipob' then 'offered does not add up to the total' end, closed + time '17:00' at time zone 'Asia/Kolkata',
+       case slug when 'exipob' then 'offered does not add up to the total' end, (closed + time '17:00') at time zone 'Asia/Kolkata',
        (select min(id) from core.raw_file) from ipo.issue;
 insert into ipo.subscription (issue_id, book_date, category, as_on, is_final, sort, label, offered, bid, times)
 select id, '2025-10-03', c, '2025-10-03 17:00+05:30', true, s, l, 1000, 3000, 3
