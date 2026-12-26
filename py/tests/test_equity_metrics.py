@@ -451,6 +451,20 @@ def test_a_good_count_after_swapped_filings_is_used_and_a_wrong_middle_filing_do
     assert trent.value == good
 
 
+def test_a_misfiled_face_value_at_the_start_of_the_record_does_not_hold_the_later_filings():
+    """Hindustan Unilever's shape: the first filing's face value is wrong (216), it comes back once, and every later
+    filing says 1. The newest count is used, and a newest filing that is itself misfiled is still held."""
+    first = ("2160000000", "216")          # 10,000,000 shares
+    good = ("2160000000", "1")             # 2,160,000,000 shares
+    rows = _share_ends(first, good, first, good, good, good)
+    assert _shares_today(rows).value == Decimal(2160000000)
+    wrong = _shares_today(_share_ends(first, good, first, good, good, first))
+    assert wrong.value is None and wrong.held == mx.SHARES_HELD
+    # nothing but misfiled filings: no count to compare with, and still nothing to show
+    only = _shares_today(_share_ends(first, first))
+    assert only.value is None and only.held == mx.SHARES_HELD
+
+
 def test_a_split_that_changes_the_face_value_is_used_and_a_confirmed_jump_is_used_again():
     """Cases e and f: a 1:5 split takes the face value from 10 to 2 and multiplies the shares by five. A jump of more
     than twice with the face value unchanged and no share action is held at the first filing and used once the next

@@ -29,9 +29,8 @@ material against EBIT over the same period (`py/config/equity/metrics.yaml`).
 **Lines a filing gets wrong are held, not shown** (decided by Claude, standing delegation, 31 Oct 2026, #117's dev
 run; each only holds figures back): profit to owners when owners + NCI isn't the period's profit (`owners_disagree`);
 total segment assets filed as zero or less; and the newest filing's share count when it disagrees more than twice
-either way with both of the two filings before it, after the share actions between them (`_shares_agree`). A filing
-whose face value doesn't follow the last filing whose face value did, after split and consolidation factors, cannot
-vouch for a later count: paid-up capital and face value filed the wrong way round stay wrong together.
+either way with both of the two filings before it, after the share actions between them, or carries a face value no
+Indian share has (`_shares_agree`).
 """
 from __future__ import annotations
 
@@ -693,95 +692,16 @@ def _factor_span(d: Data, after: date, upto: date, held: str) -> tuple[Decimal, 
 
 SHARES_BAND = (Decimal("0.5"), Decimal(2))       # newest filed shares ÷ an earlier filing's, after the share actions
 SHARES_HELD = "The latest filing's share count doesn't agree with the company's earlier filings."
+# The rupee face values listed Indian shares carry. All but 26 of dev's 6,146 filed rows carry 1, 2, 5 or 10, and those 26
+# are misfiled (159.87, 216, 994.11, 15,86,949: 26 Dec 2026). A real one that isn't here is held, never guessed.
+FACE_VALUES = frozenset(map(Decimal, (1, 2, 5, 10, 100)))
 
 
-def _best_share_rows(rows: list[Fin], upto: date) -> dict[date, Fin]:
-    """The best row at each period end on or before `upto`: consolidated, then the quarter's, then the latest filed."""
-    def rank(g: Fin) -> tuple:
-        return g.basis == "consolidated", g.kind == "quarter", g.order
-
-    best: dict[date, Fin] = {}
-    for g in rows:
-        if g.end <= upto and (g.end not in best or rank(g) > rank(best[g.end])):
-            best[g.end] = g
-    return best
-
-
-def _share_span(d: Data, after: date, upto: date) -> tuple[Decimal, bool]:
-    """The product of applied split, bonus and consolidation factors with ex-dates in (after, upto], and whether every
-    such action is applied with a factor. An action under review makes the two filings not comparable."""
-    span = [a for a in d.actions if a.kind in SHARE_KINDS and after < a.ex_date <= upto]
-    if any(a.status != "applied" or a.factor is None for a in span):
-        return Decimal(1), False
-    prod = Decimal(1)
-    for a in span:
-        prod *= a.factor
-    return prod, True
-
-
-def _face_span(d: Data, after: date, upto: date) -> Decimal | None:
-    """The product of applied split and consolidation factors in (after, upto]. None if one is under review. A bonus
-    changes the share count and leaves the face value."""
-    prod = Decimal(1)
-    for a in d.actions:
-        if a.kind not in ("split", "consolidation") or not (after < a.ex_date <= upto):
-            continue
-        if a.status != "applied" or a.factor is None:
-            return None
-        prod *= a.factor
-    return prod
-
-
-def _faces_agree(earlier: Decimal, later: Decimal, factor: Decimal) -> bool:
-    """Whether `later` is `earlier` times the split and consolidation factor. The stored factor is rounded to 12
-    places, so the faces may differ by one part in a million."""
-    if earlier <= 0 or later <= 0 or factor <= 0:
-        return False
-    expected = earlier * factor
-    return abs(later - expected) <= expected * Decimal("0.000001")
-
-
-def _face_trusted(d: Data, best: dict[date, Fin]) -> set[date]:
-    """Period ends whose face value follows the last end that did, after split and consolidation factors. The earliest
-    end with a face value is the anchor. A filing whose face value jumped with no such action (paid-up capital and
-    face value the wrong way round) is left out, so it cannot vouch for a later filing."""
-    trusted: set[date] = set()
-    anchor: Fin | None = None
-    for end in sorted(best):
-        g = best[end]
-        face = g.values.get("face_value")
-        if face is None:
-            continue
-        if anchor is None:
-            trusted.add(end)
-            anchor = g
-            continue
-        factor = _face_span(d, anchor.end, end)
-        if factor is not None and _faces_agree(anchor.values["face_value"], face, factor):
-            trusted.add(end)
-            anchor = g
-    return trusted
-
-
-def _compare_shares(c: Calc, d: Data, f: Fin, earlier: dict[date, Fin], ends: list[date]) -> bool | None:
-    """Compare `f`'s shares with up to two earlier ends. True if either agrees, False if every comparable one
-    disagrees, None if none was comparable. Records what was compared on `c`."""
-    tried = []
-    for end in ends:
-        g = earlier[end]
-        prod, clear = _share_span(d, end, f.end)
-        if not clear:
-            continue                                     # an action under review between them: not comparable
-        r = (f.values["shares_outstanding"] * prod / g.values["shares_outstanding"]).quantize(Decimal("0.0001"))
-        tried.append({"document_id": g.document_id, "period_end": end.isoformat(),
-                      "shares": str(g.values["shares_outstanding"]), "factors": str(prod), "ratio": str(r)})
-        if SHARES_BAND[0] <= r <= SHARES_BAND[1]:
-            c.extra["shares_check"] = {"agrees_with": tried[-1]}
-            return True
-    if tried:
-        c.extra["shares_check"] = {"disagrees_with": tried}
-        return False
-    return None
+def _misfiled_face(f: Fin) -> bool:
+    """The filing's own share count (paid-up capital ÷ face value) can't be right: its face value isn't one a share
+    carries. US cover pages have no face value and are never misfiled in this sense."""
+    face = f.values.get("face_value")
+    return face is not None and face not in FACE_VALUES
 
 
 def _shares_agree(c: Calc, d: Data, rows: list[Fin], f: Fin) -> None:
@@ -792,27 +712,33 @@ def _shares_agree(c: Calc, d: Data, rows: list[Fin], f: Fin) -> None:
     filing with a share action under review between the two isn't comparable; with none comparable there is nothing
     to check. What was compared goes in the value's inputs (`shares_check`).
 
-    When the newest filing and every earlier best row carry a face value, a filing whose face value does not follow
-    the last face value that did, after split and consolidation factors, is left out of that comparison and cannot
-    vouch for a later count. Paid-up capital and face value filed the wrong way round then stay held across any
-    number of such filings. A real change of more than twice with the face value unchanged is still held at the first
-    filing and used once the next filing confirms it. Rows with no face value, as US cover pages are, keep the check
-    above."""
-    best = _best_share_rows(rows, f.end)
-    earlier = {end: g for end, g in best.items() if end < f.end}
-    use_face = f.values.get("face_value") is not None and all(g.values.get("face_value") is not None
-                                                              for g in earlier.values())
-    if use_face:
-        trusted = _face_trusted(d, best)
-        ends = [end for end in sorted(trusted, reverse=True) if end < f.end][:2]
-        agreed = _compare_shares(c, d, f, earlier, ends)
-        if f.end not in trusted or agreed is False:
-            if agreed is not False and "shares_check" not in c.extra:
-                c.extra["shares_check"] = {"disagrees_with": []}
-            raise Held(SHARES_HELD)
-        return
-    ends = sorted(earlier, reverse=True)[:2]
-    if _compare_shares(c, d, f, earlier, ends) is False:
+    An earlier filing with a face value no share carries is passed over, so any number of them in a row can't vouch for
+    each other, and a newest one that no filing vouches for is held: Bajaj Finserv's Sep 2026 filing (face value 160.02)
+    agreed with Jun 2026's (159.87), and the site showed a market cap of ₹12 cr (26 Dec 2026)."""
+    def rank(g: Fin) -> tuple:
+        return g.basis == "consolidated", g.kind == "quarter", g.order
+
+    earlier: dict[date, Fin] = {}
+    for g in rows:
+        if g.end < f.end and not _misfiled_face(g) and (g.end not in earlier or rank(g) > rank(earlier[g.end])):
+            earlier[g.end] = g
+    tried = []
+    for end in sorted(earlier, reverse=True)[:2]:
+        g = earlier[end]
+        span = [a for a in d.actions if a.kind in SHARE_KINDS and end < a.ex_date <= f.end]
+        if any(a.status != "applied" or a.factor is None for a in span):
+            continue                                     # an action under review between them: not comparable
+        prod = Decimal(1)
+        for a in span:
+            prod *= a.factor
+        r = (f.values["shares_outstanding"] * prod / g.values["shares_outstanding"]).quantize(Decimal("0.0001"))
+        tried.append({"document_id": g.document_id, "period_end": end.isoformat(),
+                      "shares": str(g.values["shares_outstanding"]), "factors": str(prod), "ratio": str(r)})
+        if SHARES_BAND[0] <= r <= SHARES_BAND[1]:
+            c.extra["shares_check"] = {"agrees_with": tried[-1]}
+            return
+    if tried or _misfiled_face(f):
+        c.extra["shares_check"] = {"disagrees_with": tried}
         raise Held(SHARES_HELD)
 
 
