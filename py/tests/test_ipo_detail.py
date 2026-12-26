@@ -682,6 +682,58 @@ def test_a_band_whose_low_is_above_its_high_is_absent():
         assert got.opened == date(2025, 10, 29) and got.lot_size == 20
 
 
+def test_a_hyphen_en_dash_or_slash_between_prices_is_not_a_band():
+    """A second number after a hyphen, an en dash or a slash leaves both ends empty. Spaces and a currency sign
+    may sit in between. "Rs.50/-" has no second number, so it stays one price."""
+    for text in (
+        "Rs. 700 - Rs. 742",
+        "Rs.700-742",
+        "Rs.700/742",
+        "Rs.700 -742",
+        "Rs.700- 742",
+        "Rs. 700 -742",
+        "Rs.700 - Rs.742",
+        "Rs.700-Rs.742",
+        "Rs.700 / 742",
+        "Rs.700/Rs.742",
+        "Rs.700–742",
+        "Rs. 700 – Rs. 742",
+        "RS. 700 - RS. 742",
+        "Rs.10.5-12.5",
+        "₹700-742",
+        "Rs. 700 - ₹742",
+        "INR 700 / INR 742",
+        "Rs. 700 - INR 742",
+        "Re.700-742",
+        "Rs.742-700",
+        "Rs. 1,234.50-1,500.25",
+        "Rs.36 to Rs.37-38",
+        "Rs.36-37 to Rs.40",
+    ):
+        got = _with(price=text)
+        assert (got.price_low, got.price_high) == (None, None), text
+        assert got.opened == date(2025, 10, 29) and got.symbol == "EXFOODS"
+
+
+def test_one_price_stays_when_no_second_number_follows_a_hyphen_or_slash():
+    for text, value in (
+        ("Rs.50", "50"),
+        ("Rs 108", "108"),
+        ("Rs.50/-", "50"),
+        ("Rs. 50/-", "50"),
+        ("Rs.50 /-", "50"),
+        ("Rs.50 / -", "50"),
+        ("Rs.50/- per Equity Share", "50"),
+        ("Rs.10.50", "10.50"),
+    ):
+        got = _with(price=text)
+        assert (got.price_low, got.price_high) == (D(value), D(value)), text
+    band = _with(price="R.933 to Rs.954")
+    assert (band.price_low, band.price_high) == (D("933"), D("954"))
+    slash = _with(price="Rs. 102/- to Rs. 108/-")
+    assert (slash.price_low, slash.price_high) == (D("102"), D("108"))
+
+
 @pytest.mark.parametrize(("period", "listing", "opened", "closed", "listed"), [
     ("29-Oct-2025 to 31-Oct-2025", "2025-11-06", date(2025, 10, 29), date(2025, 10, 31), date(2025, 11, 6)),
     ("14-OCT-2019 to 16-OCT-2019", "14-OCT-2019", date(2019, 10, 14), date(2019, 10, 16), date(2019, 10, 14)),

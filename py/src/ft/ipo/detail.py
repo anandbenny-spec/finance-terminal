@@ -29,9 +29,11 @@ no amount. A rupee amount with no unit and below 10000000 is not the size of an 
 amount in the part is read. A unit after a figure, with no currency sign and not followed by "shares", is rupees.
 
 A price written "<price> to <price>" uses the number directly before "to" and the one after it, whatever stands in
-front of them. If either end cannot be read, both are absent, never one end alone. A single price is both ends. A
-band whose low is above its high is absent. An offer period also accepts "September 29, 2020 to October 1, 2020".
-A period with one date leaves the close empty.
+front of them. If either end cannot be read, both are absent, never one end alone. A single price is both ends only
+when no second number follows it directly after a hyphen, an en dash or a slash, with or without spaces and a
+currency sign ("Rs.50/-" is still one price). A hyphen, en dash or slash between two numbers leaves both ends
+absent. A band whose low is above its high is absent. An offer period also accepts "September 29, 2020 to October 1,
+2020". A period with one date leaves the close empty.
 """
 from __future__ import annotations
 
@@ -106,6 +108,11 @@ _MARK = re.compile(r"fresh issue|offer for sale|offer of sale|\bofs\b")
 _CUR_AMT = re.compile(rf"{_CURRENCY}(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
 _PRICE_BAND = re.compile(
     r"(?P<low>\d[\d,]*(?:\.\d+)?)[^\d]*\bto\b[^\d]*(?P<high>\d[\d,]*(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+# A second number after a hyphen, an en dash or a slash is not a price. "/-" has no second number.
+_PRICE_JOIN = re.compile(
+    rf"\d[\d,]*(?:\.\d+)?\s*(?:-|–|/)\s*(?:{_CURRENCY})?\d",
     re.IGNORECASE,
 )
 _DATE_TOKEN = re.compile(
@@ -543,9 +550,12 @@ def _dates(value) -> list[date | None]:
 
 def _prices(value) -> tuple[Decimal | None, Decimal | None]:
     """(low, high). "<price> to <price>" uses the number directly before "to" and the one after it. If either end
-    cannot be read, both are None. One price is both ends. Low above high is (None, None)."""
+    cannot be read, both are None. One price is both ends only when no second number follows a hyphen, an en dash or
+    a slash. That join is (None, None). Low above high is (None, None)."""
     text = _plain(value)
     if text is None:
+        return None, None
+    if _PRICE_JOIN.search(text):
         return None, None
     if re.search(r"\bto\b", text, re.IGNORECASE):
         match = _PRICE_BAND.search(text)
