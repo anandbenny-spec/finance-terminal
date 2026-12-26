@@ -6,6 +6,7 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export PGDATABASE=${PGDATABASE:-ft}
+export PGTZ=UTC   # CI's database and dev's are in UTC: a test that needs another zone must say so, here as there (#676)
 P="psql -h ${PGHOST:-localhost} -p ${PGPORT:-5432} -U postgres -v ON_ERROR_STOP=1 -q"
 $P -d postgres -c "drop database if exists $PGDATABASE" -c "create database $PGDATABASE" >/dev/null || exit 1
 $P -d postgres -c "drop database if exists ${PGDATABASE}_pre0023" >/dev/null 2>&1   # run_tests_0023.sh's before/after copy, if a run died

@@ -36,6 +36,7 @@ async function held(query: PromiseLike<{ count: number | null; error: { message:
   return count;
 }
 
+// eslint-disable-next-line no-restricted-syntax -- a dev check: the read and the database's count use this same UTC bound
 const range = { from: POLICY_START, to: new Date().toISOString().slice(0, 10) };
 
 describe("the dev project (N2)", () => {
