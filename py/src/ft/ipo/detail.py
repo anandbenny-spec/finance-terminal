@@ -31,8 +31,9 @@ amount in the part is read. A unit after a figure, with no currency sign and not
 A price written "<price> to <price>" uses the number directly before "to" and the one after it, whatever stands in
 front of them. If either end cannot be read, both are absent, never one end alone. A single price is both ends only
 when no second number follows it directly after a hyphen, an en dash or a slash, with or without spaces and a
-currency sign ("Rs.50/-" is still one price). A hyphen, en dash or slash between two numbers leaves both ends
-absent. A band whose low is above its high is absent. An offer period also accepts "September 29, 2020 to October 1,
+currency sign ("Rs.50/-" is still one price). Two prices joined by a hyphen or an en dash, each with its own currency
+sign and nothing else, are a band ("Rs 480 - Rs 505"). Any other hyphen, en dash or slash between two numbers leaves
+both ends absent. A band whose low is above its high is absent. An offer period also accepts "September 29, 2020 to October 1,
 2020". A period with one date leaves the close empty.
 """
 from __future__ import annotations
@@ -110,7 +111,12 @@ _PRICE_BAND = re.compile(
     r"(?P<low>\d[\d,]*(?:\.\d+)?)[^\d]*\bto\b[^\d]*(?P<high>\d[\d,]*(?:\.\d+)?)",
     re.IGNORECASE,
 )
-# A second number after a hyphen, an en dash or a slash is not a price. "/-" has no second number.
+# Two prices, each with its currency sign, joined by a hyphen or an en dash: IRM Energy's band is written this way.
+_PRICE_DASH = re.compile(
+    rf"\s*{_CURRENCY}(?P<low>\d[\d,]*(?:\.\d+)?)\s*(?:-|–)\s*{_CURRENCY}(?P<high>\d[\d,]*(?:\.\d+)?)\D*",
+    re.IGNORECASE,
+)
+# Any other second number after a hyphen, an en dash or a slash is not a price. "/-" has no second number.
 _PRICE_JOIN = re.compile(
     rf"\d[\d,]*(?:\.\d+)?\s*(?:-|–|/)\s*(?:{_CURRENCY})?\d",
     re.IGNORECASE,
@@ -551,13 +557,15 @@ def _dates(value) -> list[date | None]:
 def _prices(value) -> tuple[Decimal | None, Decimal | None]:
     """(low, high). "<price> to <price>" uses the number directly before "to" and the one after it. If either end
     cannot be read, both are None. One price is both ends only when no second number follows a hyphen, an en dash or
-    a slash. That join is (None, None). Low above high is (None, None)."""
+    a slash. That join is (None, None), unless both prices carry a currency sign around a hyphen or an en dash, which is
+    a band. Low above high is (None, None)."""
     text = _plain(value)
     if text is None:
         return None, None
-    if _PRICE_JOIN.search(text):
+    dash = _PRICE_DASH.fullmatch(text)
+    if dash is None and _PRICE_JOIN.search(text):
         return None, None
-    if re.search(r"\bto\b", text, re.IGNORECASE):
+    if dash is None and re.search(r"\bto\b", text, re.IGNORECASE):
         match = _PRICE_BAND.search(text)
         if match is None:
             return None, None

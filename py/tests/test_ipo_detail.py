@@ -714,27 +714,20 @@ def test_a_band_whose_low_is_above_its_high_is_absent():
 
 
 def test_a_hyphen_en_dash_or_slash_between_prices_is_not_a_band():
-    """A second number after a hyphen, an en dash or a slash leaves both ends empty. Spaces and a currency sign
-    may sit in between. "Rs.50/-" has no second number, so it stays one price."""
+    """A second number after a hyphen, an en dash or a slash leaves both ends empty, unless both prices carry a
+    currency sign around a dash (the next test). "Rs.50/-" has no second number, so it stays one price."""
     for text in (
-        "Rs. 700 - Rs. 742",
         "Rs.700-742",
         "Rs.700/742",
         "Rs.700 -742",
         "Rs.700- 742",
         "Rs. 700 -742",
-        "Rs.700 - Rs.742",
-        "Rs.700-Rs.742",
         "Rs.700 / 742",
         "Rs.700/Rs.742",
         "Rs.700–742",
-        "Rs. 700 – Rs. 742",
-        "RS. 700 - RS. 742",
         "Rs.10.5-12.5",
         "₹700-742",
-        "Rs. 700 - ₹742",
         "INR 700 / INR 742",
-        "Rs. 700 - INR 742",
         "Re.700-742",
         "Rs.742-700",
         "Rs. 1,234.50-1,500.25",
@@ -744,6 +737,18 @@ def test_a_hyphen_en_dash_or_slash_between_prices_is_not_a_band():
         got = _with(price=text)
         assert (got.price_low, got.price_high) == (None, None), text
         assert got.opened == date(2025, 10, 29) and got.symbol == "EXFOODS"
+
+
+def test_two_prices_with_their_own_currency_signs_around_a_dash_are_a_band():
+    """Regression (26 Dec 2026): round 3 read this form as no price, and IRM Energy's real band was lost."""
+    for text in ("Rs. 700 - Rs. 742", "Rs 700 - Rs 742 ", "Rs.700-Rs.742", "Rs. 700 – Rs. 742", "RS. 700 - RS. 742",
+                 "Rs. 700 - ₹742", "Rs. 700 - INR 742", "Rs. 700 - Rs. 742 per Equity Share"):
+        got = _with(price=text)
+        assert (got.price_low, got.price_high) == (D("700"), D("742")), text
+    for text in ("Rs. 742 - Rs. 700", "Rs. 700 - Rs. 742 - Rs. 760", "Rs. 700 - Rs. 742 to Rs. 760",
+                 "Rs. 690 to Rs. 700 - Rs. 742"):
+        got = _with(price=text)
+        assert (got.price_low, got.price_high) == (None, None), text
 
 
 def test_one_price_stays_when_no_second_number_follows_a_hyphen_or_slash():
