@@ -399,6 +399,105 @@ def test_shares_pass_against_the_older_filing_when_the_previous_one_is_wrong_and
     assert free.value == 2000 and "shares_check" not in free.inputs
 
 
+def _filed_shares(i: int, end: date, paid: str, face: str, basis: str = "consolidated") -> mx.Fin:
+    """A filing whose share count is paid-up capital ÷ face value, as the parser stores it."""
+    paid_up, face_value = Decimal(paid), Decimal(face)
+    return mx.Fin(i, basis, "quarter", None, end, {
+        "paid_up_capital": paid_up, "face_value": face_value,
+        "shares_outstanding": paid_up / face_value,
+    }, {}, "ind_as")
+
+
+def _share_ends(*pairs: tuple[str, str]) -> list[mx.Fin]:
+    """Quarter ends from Dec 2025, each a (paid-up capital, face value) pair."""
+    ends = [D(2025, 12, 31), D(2026, 3, 31), D(2026, 6, 30), D(2026, 9, 30),
+            D(2026, 12, 31), D(2027, 3, 31), D(2027, 6, 30)]
+    return [_filed_shares(i, ends[i - 1], paid, face) for i, (paid, face) in enumerate(pairs, 1)]
+
+
+GOOD = ("1598700000", "1")                 # 1,598,700,000 shares
+SWAP_JUN = ("10000000", "159.87")          # fields swapped: 62,551 shares
+SWAP_SEP = ("10000000", "160.02")          # fields swapped: 62,492 shares
+T_SHARES = D(2027, 7, 30)                   # a Friday: the market figure's date is the last session
+
+
+def _shares_today(rows, t=T_SHARES, actions=None):
+    ps = prices(t, "100")
+    day = ps[-1].trade_date
+    return values("X", rows=rows, prices=ps, actions=actions or [])[
+        ("shares_today", "none", "market", day)]
+
+
+def test_a_swapped_share_count_is_held_and_cannot_vouch_for_the_next_swapped_filing():
+    """Bajaj Finserv, Jun and Sep 2026: paid-up capital and face value swapped, so the count reads about 62,551.
+    A swapped filing can't vouch for a later one, however many swapped filings stand in a row (cases a and b)."""
+    held = _shares_today(_share_ends(GOOD, GOOD, SWAP_JUN))
+    assert held.value is None and held.held == mx.SHARES_HELD
+    for n in (2, 3, 4):
+        rows = _share_ends(GOOD, GOOD, *([SWAP_JUN] * n))
+        got = _shares_today(rows)
+        assert got.value is None and got.held == mx.SHARES_HELD, n
+    two = _shares_today(_share_ends(GOOD, GOOD, SWAP_JUN, SWAP_SEP))
+    assert two.value is None and two.held == mx.SHARES_HELD
+
+
+def test_a_good_count_after_swapped_filings_is_used_and_a_wrong_middle_filing_does_not_block_it():
+    """Cases c and d: after swapped filings the next good count agrees with the good filings before them; one wrong
+    filing between two good ones still leaves the newest good count used (Trent)."""
+    good = Decimal(1598700000)
+    after = _shares_today(_share_ends(GOOD, GOOD, SWAP_JUN, SWAP_SEP, GOOD))
+    assert after.value == good
+    trent = _shares_today(_share_ends(GOOD, ("1598700000", "10"), GOOD))
+    assert trent.value == good
+
+
+def test_a_split_that_changes_the_face_value_is_used_and_a_confirmed_jump_is_used_again():
+    """Cases e and f: a 1:5 split takes the face value from 10 to 2 and multiplies the shares by five. A jump of more
+    than twice with the face value unchanged and no share action is held at the first filing and used once the next
+    filing confirms it."""
+    before = [_filed_shares(1, D(2025, 12, 31), "1000000000", "10"),
+              _filed_shares(2, D(2026, 3, 31), "1000000000", "10"),
+              _filed_shares(3, D(2026, 6, 30), "1000000000", "2")]
+    split = mx.Action("x-split-2026-05-01", "split", D(2026, 5, 1), factor=Decimal("0.2"), status="applied")
+    split_got = _shares_today(before, t=D(2026, 7, 31), actions=[split])
+    # 1,000,000,000 ÷ 2 = 500,000,000 shares after the face value went from 10 to 2
+    assert split_got.value == Decimal(500000000)
+
+    jump = _share_ends(("100", "1"), ("100", "1"), ("300", "1"))
+    first = _shares_today(jump, t=D(2026, 7, 31))
+    assert first.value is None and first.held == mx.SHARES_HELD
+    confirmed = _shares_today(_share_ends(("100", "1"), ("100", "1"), ("300", "1"), ("300", "1")), t=D(2026, 10, 30))
+    assert confirmed.value == Decimal(300)
+
+
+def test_rows_without_a_face_value_keep_today_s_share_check():
+    """Case g: US cover pages have no face value. Two wrong counts in a row still pass, as the check does today,
+    because the previous wrong count agrees with the newest."""
+    def bare(i, end, shares):
+        return mx.Fin(i, "consolidated", "quarter", None, end, {"shares_outstanding": Decimal(shares)}, {}, "ind_as")
+    rows = [bare(1, D(2025, 12, 31), "1000"), bare(2, D(2026, 3, 31), "1000"),
+            bare(3, D(2026, 6, 30), "10"), bare(4, D(2026, 9, 30), "10")]
+    got = _shares_today(rows, t=D(2026, 10, 30))
+    assert got.value == Decimal(10) and got.inputs["shares_check"]["agrees_with"]["period_end"] == "2026-06-30"
+
+
+def test_consolidated_and_standalone_counts_that_differ_hold_when_one_is_swapped():
+    """Case h: one period files a good standalone count and a swapped consolidated count. The market figure reads the
+    consolidated row, so the swapped count is the one checked, and it is held."""
+    rows = _share_ends(GOOD, GOOD) + [
+        _filed_shares(3, D(2026, 6, 30), "1598700000", "1", basis="standalone"),
+        _filed_shares(4, D(2026, 6, 30), "10000000", "159.87", basis="consolidated"),
+    ]
+    got = _shares_today(rows, t=D(2026, 7, 31))
+    assert got.value is None and got.held == mx.SHARES_HELD
+    rows_ok = _share_ends(GOOD, GOOD) + [
+        _filed_shares(3, D(2026, 6, 30), "10000000", "159.87", basis="standalone"),
+        _filed_shares(4, D(2026, 6, 30), "1598700000", "1", basis="consolidated"),
+    ]
+    ok = _shares_today(rows_ok, t=D(2026, 7, 31))
+    assert ok.value == Decimal(1598700000)
+
+
 def test_a_dividend_before_a_split_is_restated_per_today_s_share():
     t = D(2026, 6, 30)
     acts = [mx.Action("x-dividend-2025-12-01", "dividend", D(2025, 12, 1), dps=Decimal(10)),
