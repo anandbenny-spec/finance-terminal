@@ -32,6 +32,7 @@ export function slugFor(bank: Bank, date: string): string | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!m) return null;
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  // eslint-disable-next-line no-restricted-syntax -- date-only: checks that the route's date is a real one
   if (d.toISOString().slice(0, 10) !== date) return null;
   return `${PREFIX[bank]}-${date}`;
 }
