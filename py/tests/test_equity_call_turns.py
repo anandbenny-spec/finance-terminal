@@ -451,3 +451,70 @@ def test_a_lower_case_or_capitalised_word_that_is_not_followed_by_a_colon_is_no_
              f"Ravi Kumar - Chief Executive Officer: Our Management team: {ANSWER}"]
     _, _, a = call_of(lines)
     assert [t.speaker for t in a.turns] == ["Moderator", "Dev Patel", "Ravi Kumar"]
+
+
+# ---------------------------------------------------------------------------------------------- "Name, Company" analysts
+def comma_call(analyst_label="{who}, Beta Securities"):
+    """A call in the shape that hid every question (Tata Steel, Q2 FY27; #681's sibling task, 27 Dec 2026): managers
+    labelled "Name: Title - Company", the operator alone on a line, and each analyst as "Name, Company" on a line of its
+    own with the question on the next line of the same paragraph. Invented text."""
+    lines = ["Acme Limited earnings conference call", "", "Analysts", "Dev Patel, Beta Securities",
+             "Mira Shah, Gamma Capital", ""]
+    def op(text):
+        lines.extend(["Operator", text, ""])
+    def mgr(text):
+        lines.extend([f"Anita Rao: CFO - Acme Limited {text}", ""])
+    def ask(who, firm, text):
+        lines.extend([analyst_label.format(who=who).replace("Beta Securities", firm), text, ""])
+    op("Good evening and welcome to the call. Over to Anita Rao for the opening remarks.")
+    mgr(SPEECH)
+    op("Thank you. We will now begin the question and answer session. The first question is from Dev Patel of Beta Securities.")
+    ask("Dev Patel", "Beta Securities", "What is the outlook for margins in the second half?")
+    mgr(SPEECH)
+    ask("Dev Patel", "Beta Securities", "Thank you, that is clear. One more on costs, please.")
+    mgr(SPEECH)
+    op("The next question is from Mira Shah of Gamma Capital.")
+    ask("Mira Shah", "Gamma Capital", "How is demand in the south?")
+    mgr(SPEECH)
+    op("Thank you. That concludes the conference.")
+    half = len(lines) // 2
+    return ["\n".join(lines[:half]), "\n".join(lines[half:])]
+
+
+def comma_read(pages):
+    sp = call_speakers(pages)
+    labels: list = []
+    ex, _ = pdf_text_pages(pages, speaker=sp.label, labels=labels, label_raw=True)
+    return ex, labels, tuple(sorted(sp.lines))
+
+
+def test_a_name_company_line_opens_an_analysts_turn_and_leaves_the_text_as_it_was():
+    pages = comma_call()
+    ex, labels, lines = comma_read(pages)
+    assert lines == ("Dev Patel, Beta Securities", "Mira Shah, Gamma Capital")
+    before = turns.analyse(ex, labels)                    # the bug: the questions sit in the operator's and Anita's turns
+    assert [t.role for t in before.turns].count("analyst") == 0
+    a = turns.analyse(ex, labels, lines)
+    assert a.doc.text == ex.text                          # the canonical text, fixed once chunked, doesn't change
+    asks = [t for t in a.turns if t.role == "analyst"]
+    assert [t.speaker for t in asks] == ["Dev Patel", "Dev Patel", "Mira Shah"]
+    assert all(ex.text[t.char_start:t.char_end].startswith(t.speaker + ",") for t in asks)
+    for t in a.turns:                                     # no question is left inside a manager's or the operator's turn
+        if t.role != "analyst":
+            assert "outlook for margins" not in ex.text[t.char_start:t.char_end]
+            assert "demand in the south" not in ex.text[t.char_start:t.char_end]
+    assert a.unknown_share == 0 and not a.role_held
+    assert {t.speaker for t in a.turns if t.role == "management"} == {"Anita Rao"}
+    turns.check_turns(ex.text, a.turns)
+    assert inside_one_turn(chunk_text(a.doc, speakers="call", marks=a.marks), a)
+
+
+def test_a_name_company_line_counts_only_when_it_repeats_and_reads_as_a_label():
+    once = call_speakers(["Dev Patel, Beta Securities\nWhat is the outlook?", "Anita Rao: CFO - Acme Limited Thanks."])
+    assert once.lines == frozenset()                       # a line that stands alone once may be prose
+    prose = call_speakers(["Thank You, Very Much\n", "Thank You, Very Much\n", "Yes Sir, We Agree.\n", "Yes Sir, We Agree.\n",
+                           "Anita Rao, The Results Were Strong.\n", "Anita Rao, The Results Were Strong.\n"])
+    assert prose.lines == frozenset()                      # a courtesy, or a firm that ends a sentence, is no label
+    two = call_speakers(["Mr. Dev Patel, Beta Securities\nQ1", "Mr. Dev Patel, Beta Securities\nQ2"])
+    assert two.lines == frozenset({"Mr. Dev Patel, Beta Securities"})
+    assert two.label("Mr. Dev Patel, Beta Securities") is None      # never a block label: the text stays as it was

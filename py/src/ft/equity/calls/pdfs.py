@@ -190,6 +190,7 @@ class CallText:
     page_map_ok: bool
     failed_pages: list[int]                 # physical pages whose range failed the check
     labels: list = field(default_factory=list)   # per block of the text: the speaker label opening it, or None
+    line_labels: tuple[str, ...] = ()            # "Name, Company" label lines (text.CallSpeakers.lines), for the turns
 
     @property
     def page_rows(self) -> list[PageSpan]:
@@ -206,7 +207,7 @@ def call_text(info: PdfInfo) -> CallText:
                                label_raw=True)
     ex = Extracted(ex.text, ex.blocks, f"{ex.extractor_version}/{PARSER_VERSION}")
     failed = check_page_map(ex.text, spans, info.page_texts)
-    return CallText(ex, spans, not failed, failed, labels)
+    return CallText(ex, spans, not failed, failed, labels, tuple(sorted(info.speakers.lines)))
 
 
 _JOIN = re.compile(r"[\s\-]+")
