@@ -260,7 +260,7 @@ class IpoPipeline(Task):
 
     # ------------------------------------------------------------------ fetch (no transaction)
     def _page(self, ctx: Context, url: str) -> str:
-        got = ctx.fetcher.get(url, source=SOURCE, headers=HEADERS, media_type="text/html", content_date=ctx.now.date())
+        got = ctx.fetcher.get(url, source=SOURCE, headers=HEADERS, media_type="text/html", content_date=india_date(ctx.now))
         body = got.body if got.body is not None else ctx.fetcher.read(got.raw_file_id)
         return body.decode("utf-8", "replace")
 
@@ -279,7 +279,7 @@ class IpoPipeline(Task):
                 f.found = f"none of the newest {min(TRIES, len(reports))} reports' pages links a PDF"
         if f.pdf_url:
             got = ctx.fetcher.get(f.pdf_url, source=SOURCE, headers=HEADERS, media_type="application/pdf",
-                                  ext="pdf", content_date=ctx.now.date())
+                                  ext="pdf", content_date=india_date(ctx.now))
             body = got.body if got.body is not None else ctx.fetcher.read(got.raw_file_id)
             f.raw_file_id = got.raw_file_id
             if not body.startswith(b"%PDF"):
@@ -303,7 +303,7 @@ class IpoPipeline(Task):
                 n = f.rhp_pages + 1
                 got = ctx.fetcher.post(RHP_PAGE_URL, rhp_form(n), source=SOURCE, record_url=f"{RHP_URL}#page={n}",
                                        headers={**HEADERS, "X-Requested-With": "XMLHttpRequest"},
-                                       media_type="text/html", content_date=ctx.now.date())
+                                       media_type="text/html", content_date=india_date(ctx.now))
                 body = got.body if got.body is not None else ctx.fetcher.read(got.raw_file_id)
                 new = [e for e in entries(body.decode("utf-8", "replace")) if e.url not in urls]
                 if not new:
