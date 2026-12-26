@@ -602,7 +602,11 @@ def _folded(text, fold):
 def test_each_unit_in_each_case_before_shares_a_stop_a_bracket_and_the_end(unit, scale, fold):
     """A unit is the same before "shares", before a full stop, before a bracket and at the end of the text."""
     two = D(2) * D(scale)
-    for body in (f"Fresh Issue of 2 {unit} shares", f"Fresh Issue of 2 {unit} Equity Shares"):
+    for body in (
+        f"Fresh Issue of 2 {unit} shares",
+        f"Fresh Issue of 2 {unit} Equity Shares",
+        f"Fresh Issue of 2 {unit} shares.",
+    ):
         got = parse_issue_size(_folded(body, fold))
         if two >= D("1000000000"):
             assert got.fresh is None, body
@@ -610,12 +614,39 @@ def test_each_unit_in_each_case_before_shares_a_stop_a_bracket_and_the_end(unit,
             assert got.fresh == Amount(two, None), body
     for body in (
         f"Fresh Issue of 2 {unit}.",
+        f"Fresh Issue of 2 {unit},",
         f"Fresh Issue of 2 {unit})",
+        f"Fresh Issue of (2 {unit})",
         f"Fresh Issue of 2 {unit} (staff)",
         f"Fresh Issue of 2 {unit}",
     ):
         got = parse_issue_size(_folded(body, fold))
         assert got.fresh == Amount(None, two), body
+
+
+def test_a_currency_sign_and_a_unit_before_shares_stays_rupees():
+    """A unit keeps the figure in rupees when "shares" follows. 999 millions is below the share cap, so a share
+    reading would store the same number in the wrong field. 1.5 billions is past the cap, so a share reading would
+    drop it."""
+    for unit, scale in (
+        ("million", "1000000"), ("millions", "1000000"), ("mn", "1000000"),
+        ("billion", "1000000000"), ("billions", "1000000000"),
+        ("crore", "10000000"), ("crores", "10000000"), ("cr", "10000000"),
+        ("lakh", "100000"), ("lakhs", "100000"), ("lac", "100000"), ("lacs", "100000"),
+    ):
+        two = D(2) * D(scale)
+        for body in (
+            f"Fresh Issue of Rs. 2 {unit} Equity Shares",
+            f"Fresh Issue of Rs. 2 {unit}.",
+            f"Fresh Issue of Rs. 2 {unit})",
+            f"Fresh Issue of Rs. 2 {unit}",
+            f"FRESH ISSUE OF RS. 2 {unit.upper()} EQUITY SHARES",
+        ):
+            assert parse_issue_size(body).fresh == Amount(None, two), body
+    below = parse_issue_size("Fresh Issue of Rs. 999 millions Equity Shares")
+    assert below.fresh == Amount(None, D("999000000"))
+    past = parse_issue_size("Fresh Issue of Rs 1.5 billions Equity Shares")
+    assert past.fresh == Amount(None, D("1500000000"))
 
 
 def test_anchor_cuts_the_issue_size_sentence():
