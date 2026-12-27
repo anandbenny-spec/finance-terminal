@@ -143,7 +143,7 @@ def history_days(y: int) -> list[date]:
 @pytest.fixture(scope="module")
 def s3():
     with psycopg.connect(JOB, autocommit=True) as c:
-        for k in (PRICES, BENCH):
+        for k in (PRICES, BENCH, "test.ipo_corporate_actions"):
             c.execute("""insert into ops.task (key, module, description, workflows, min_interval, overdue_after, enabled)
                          values (%s, 'test', 'ipo prices test', '{weekly,daily}', '16 hours', '10 days', false)
                          on conflict (key) do nothing""", (k,))
@@ -167,6 +167,7 @@ def q(sql, *a):
 
 
 def wipe():
+    q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
     q("delete from ipo.price where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
     q("delete from ipo.issue where symbol like 'ZQ%%'")
     q("delete from ipo.benchmark")
@@ -363,3 +364,108 @@ def test_a_named_exception_passes_the_prev_close_check_and_is_named_as_one(s3, t
     tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
     c = checks(tr)["prev_close"]
     assert c["passed"] and "ZQGAMMA (330 against 300; a named exception)" in c["detail"]
+
+
+# ---------------------------------------------------------------------------------------------- ipo.corporate_actions
+CA = "test.ipo_corporate_actions"
+
+
+def action(symbol, isin, ex, subject, fv="10"):
+    return {"symbol": symbol, "series": "EQ", "isin": isin, "faceVal": fv, "subject": subject,
+            "exDate": f"{ex:%d-%b-%Y}", "recDate": f"{ex:%d-%b-%Y}", "comp": symbol}
+
+
+FILLER = [action(f"ZQF{i:03d}", f"INE9ZF{i:03d}011", D(y, 6, 2), "Dividend - Rs 1 Per Share")
+          for y in range(2019, 2027) for i in range(60)]                     # other companies' rows, every year
+
+
+class ActionSource(Source):
+    """NSE's corporate-actions API: market-wide when `market` is on, else only a per-symbol reply."""
+
+    def __init__(self, market=True):
+        super().__init__()
+        self.market = market
+        self.rows = [
+            action("ZQSPLIT", "INE9ZQS01027", D(2019, 6, 3), "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"),
+            action("ZQALPHA", "INE9ZQA01011", D(2019, 6, 10), "Bonus 1:1"),
+            action("ZQALPHA", "INE9ZQA01011", D(2019, 7, 1), "Dividend - Rs 2 Per Share"),
+            action("ZQGAMMA", "INE9ZQX01019", D(2019, 6, 17), "Bonus 1:1"),          # another company's ISIN
+            action("ZQBETA", "INE9ZQB01019", D(2019, 3, 1), "Bonus 1:1"),            # before its listing
+        ]
+        self.asked: list[dict] = []
+
+    def __call__(self, req):
+        u = urlsplit(str(req.url))
+        if u.path.endswith("/api/corporates-corporateActions"):
+            from urllib.parse import parse_qs
+            qs = {k: v[0] for k, v in parse_qs(u.query).items()}
+            self.asked.append(qs)
+            if "symbol" in qs:
+                return httpx.Response(200, json=[r for r in self.rows if r["symbol"] == qs["symbol"]])
+            if not self.market:
+                return httpx.Response(200, json=self.rows[:3])
+            a = datetime.strptime(qs["from_date"], "%d-%m-%Y").date()
+            b = datetime.strptime(qs["to_date"], "%d-%m-%Y").date()
+            got = [r for r in self.rows + FILLER if a <= datetime.strptime(r["exDate"], "%d-%b-%Y").date() <= b]
+            return httpx.Response(200, json=got)
+        if u.netloc == "www.nseindia.com" and u.path == "/":
+            return httpx.Response(200, text="<html></html>")
+        return super().__call__(req)
+
+
+def closes(prices):
+    def fake(self, f, out, iid, d, backfill):
+        sym = out.issues[iid].symbol
+        return prices.get((sym, d))
+    return fake
+
+
+@pytest.mark.db
+def test_a_market_wide_read_matches_actions_by_isin_and_checks_each_factor_against_the_closes(s3, monkeypatch):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+    prev = calendars.previous_session(CAL, D(2019, 6, 10))
+    monkeypatch.setattr(ica.IpoCorporateActions, "_close", closes({
+        ("ZQALPHA", prev): (DEC(200), DEC(200)), ("ZQALPHA", D(2019, 6, 10)): (DEC(101), DEC(102)),   # halves: applied
+        ("ZQSPLIT", calendars.previous_session(CAL, D(2019, 6, 3))): (DEC(500), DEC(500)),
+        ("ZQSPLIT", D(2019, 6, 3)): (DEC(498), DEC(499)),                     # no fall on a 1:5 split: held
+    }))
+    src = ActionSource()
+    tr = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
+    assert tr[0] == "success", tr[3] or tr[2]
+    c = checks(tr)
+    assert c["route"]["detail"].startswith("market-wide")
+    assert not any("symbol" in a for a in src.asked)                          # no per-company request
+    rows = q("""select i.symbol, a.ex_date, a.kind, a.factor, a.status from ipo.corporate_action a
+                join ipo.issue i on i.id = a.issue_id where i.symbol like 'ZQ%%' order by 1, 2""")
+    assert rows == [("ZQALPHA", D(2019, 6, 10), "bonus", DEC("0.5"), "applied"),
+                    ("ZQSPLIT", D(2019, 6, 3), "split", DEC("0.2"), "held")]
+    assert "plausibility" in c["held"]["detail"]
+    again = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
+    assert again[0] == "success" and again[1] == 0
+    q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+
+
+@pytest.mark.db
+def test_without_a_date_range_read_each_issue_is_asked_for_by_its_symbol(s3, monkeypatch):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+    monkeypatch.setattr(ica.IpoCorporateActions, "_close", closes({}))
+    src = ActionSource(market=False)
+    tr = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert checks(tr)["route"]["detail"].startswith("per issue")
+    assert sorted(a["symbol"] for a in src.asked if "symbol" in a) == sorted(s for s in ISSUES if ISSUES[s][1])
+    got = q("""select i.symbol, a.status from ipo.corporate_action a join ipo.issue i on i.id = a.issue_id
+               where i.symbol like 'ZQ%%' order by 1""")
+    assert got == [("ZQALPHA", "held"), ("ZQSPLIT", "held")]                 # no closes: held, never guessed
+    q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+
+
+def test_a_reply_reads_as_market_wide_only_with_many_companies_all_inside_the_year():
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    y = (D(2025, 1, 1), D(2025, 12, 31))
+    year = [r for r in FILLER if r["exDate"].endswith("2025")]
+    assert ica.market_wide(year, *y) is None
+    assert "companies" in ica.market_wide(year[:5], *y)
+    assert "inside" in ica.market_wide(year + [action("ZQOLD", "INE9ZQO01019", D(2024, 5, 1), "Bonus 1:1")], *y)

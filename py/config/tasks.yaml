@@ -281,3 +281,12 @@ ipo.benchmark:
   workflows: {weekly: every 6 days}
   overdue_after: 10 days
   uses_nse: true
+
+ipo.corporate_actions:
+  description: Each listed IPO's price-changing corporate actions since listing, with each factor applied or held with its reason (read once in full, then a weekly market-wide window)
+  # IPO-04 (#688, Spec 03 §5.1, §9.4): Anand, 27 Dec 2026: "once, paced and stored", after one try for a date-range
+  # read; a weekly run asks only the market-wide window of the last 60 days.
+  workflows: {weekly: every 6 days}
+  run_after: [ipo.issues]
+  overdue_after: 10 days
+  uses_nse: true
