@@ -405,6 +405,46 @@ def test_an_analysts_bullet_naming_the_analyst_must_cite_that_analysts_turn():
     assert run(lists(TEXT, analysts=[both, GOOD_ANALYSTS[1]])).ok
 
 
+def _call_replacing(old: str, new: str):
+    lines = [(new if sp == old else sp, role, text.replace(old, new)) for sp, role, text in LINES]
+    return build(lines)
+
+
+def _unnamed_claim(built, claim: str):
+    """A management bullet citing Ravi Rao's revenue sentence. Naming nobody else must leave it to the role rules."""
+    return run(lists(built.text, management=[(claim, [REVENUE])] + GOOD_MANAGEMENT[1:]), built)
+
+
+def test_ordinary_words_do_not_name_a_speaker():
+    # Invented labels and sentences: each of these bullets names nobody.
+    for old, label, claim in (
+        ("Meera Iyer", "Arvind S", "Sales grew strongly."),
+        ("Meera Iyer", "Arvind", "The company opened a new plant."),
+        ("Meera Iyer", "Mahesh Arora", "Interest in M&A stayed strong."),
+        ("Meera Iyer", "Acme Capital", "No equity capital is needed."),
+        ("Meera Iyer", "Acme Capital", "Capital: the ratio held."),
+        ("Meera Iyer", "Acme Capital", "capital said the ratio held."),
+    ):
+        built = _call_replacing(old, label)
+        got = _unnamed_claim(built, claim)
+        assert got.ok, (label, claim, got.dropped[0].problem if got.dropped else got.problems)
+
+
+def test_two_labels_for_one_person_count_as_one():
+    lines, n = [], 0
+    for sp, role, text in LINES:
+        if sp == "Meera Iyer":
+            n += 1
+            label = "Jain" if n == 1 else "Manoj Jain"
+            lines.append((label, role, text.replace("Meera Iyer", label)))
+        else:
+            lines.append((sp, role, text))
+    built = build(lines)
+    freight = "Freight costs are also lower than last year."
+    claim = [("Jain said orders grew.", [freight])] + GOOD_MANAGEMENT[1:]
+    assert run(lists(built.text, management=claim), built).ok
+
+
 def test_the_retry_note_names_what_was_dropped_and_the_retry_is_a_new_input():
     got = run(lists(TEXT, management=[(f"Management was asked: {QUESTION}", [QUESTION])] + GOOD_MANAGEMENT[1:]))
     note = got.note()
