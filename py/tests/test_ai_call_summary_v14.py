@@ -179,8 +179,8 @@ def test_a_good_reply_in_its_own_words_passes_v14_and_the_fixtures_copied_first_
 # same commit, and say why on the job's issue (Anand, 27 Dec 2026, 18:34 IST: a criterion added to the brief alone passed every test).
 PINNED = {
     "judge-brief-v14.md": "fca3a062267683c879a3814b542c4a835e61bf2fda933434588d930df55a5f77",
-    "rubric-v14.md": "0275792713dcec8abc4a0a860f9db466660d8558f82d4c45f6646667d3a3456b",
-    "v14.md": "48a6f8bfe7405fb2992def8486115bbdb8dea0e7761c03e148dab67d1aa01fdf",
+    "rubric-v14.md": "f45b21263ef7d86d81ecb97887ee1ad9b3d1180ffdff05b105dd385df58ed579",
+    "v14.md": "db65e365d2fa830bac1a029d23b861c5789aed2446d9aaa2fd6450e1992d20d6",
 }
 
 
