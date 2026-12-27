@@ -11,8 +11,9 @@ retail is the word "retail", or a label that is only "RII" or "RIIs". Rows whose
 that must add up to Total, within 0.1% on offered and on bid. The dotted rows (2.1, 2.2) are kept but not added,
 because they sit inside the whole-number parent. NSE rounds a stated times to two decimals, so it agrees when it is
 within 1% of bid / offered or within 0.005 of it, whichever is more: the book breaks only when
-abs(stated - ratio) > max(ratio * 0.01, 0.005). A missing times is bid / offered and marked derived. Only state "ok"
-carries rows. "missing" means none were kept.
+abs(stated - ratio) > max(ratio * 0.01, 0.005). A missing times is bid / offered and marked derived only when that
+figure was worked out: offered above zero and a bid present. Otherwise times stays empty and times_derived is false.
+Only state "ok" carries rows. "missing" means none were kept.
 "empty" means Total's offered is zero or null (a missing Total is a null offered). A blank figure is not added as
 zero.
 
@@ -412,9 +413,12 @@ def parse_book(active_cat) -> Book:
 
     rows = []
     for row in held:
-        if row.stated is None:
+        if row.stated is None and row.offered not in (None, 0) and row.bid is not None:
             derived = True
-            times = row.bid / row.offered if row.offered not in (None, 0) and row.bid is not None else None
+            times = row.bid / row.offered
+        elif row.stated is None:
+            derived = False
+            times = None
         else:
             derived = False
             times = row.stated

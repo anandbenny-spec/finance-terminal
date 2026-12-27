@@ -197,7 +197,39 @@ def test_a_sub_row_with_no_offer_is_kept_and_not_added():
     ]))
     assert got.state == "ok"
     assert got.rows[1].key == "nii_large"
-    assert got.rows[1].offered is None and got.rows[1].times is None and got.rows[1].times_derived is True
+    assert got.rows[1].offered is None and got.rows[1].times is None and got.rows[1].times_derived is False
+
+
+def test_zero_offered_and_no_stated_times_is_not_marked_derived():
+    """Nothing offered means bid / offered was not worked out. The database refuses times_derived with no times."""
+    got = parse_book(book([
+        cell("1", "Qualified Institutional Buyers(QIBs)", "10", "20", "2"),
+        cell("2", "Employees", "0", "0", ""),
+        cell(None, "Total", "10", "20", "2"),
+    ]))
+    assert got.state == "ok"
+    employee = got.rows[1]
+    assert employee.key == "employee"
+    assert employee.offered == D(0) and employee.bid == D(0)
+    assert employee.times is None and employee.times_derived is False
+    # A dotted row is kept even when bid is blank; times still cannot be worked out.
+    no_bid = parse_book(book([
+        cell("1", "Qualified Institutional Buyers(QIBs)", "10", "10", "1"),
+        cell("2.1", "Non Institutional Investors(Bid amount of more than Ten Lakh Rupees)", "5", "", ""),
+        cell(None, "Total", "10", "10", "1"),
+    ]))
+    assert no_bid.state == "ok"
+    assert no_bid.rows[1].bid is None and no_bid.rows[1].times is None
+    assert no_bid.rows[1].times_derived is False
+    # Bid 0 over a positive offer is a real figure: 0 times, marked derived.
+    zero_bid = parse_book(book([
+        cell("1", "Qualified Institutional Buyers(QIBs)", "10", "20", "2"),
+        cell("2", "Employees", "4", "0", ""),
+        cell(None, "Total", "14", "20", ""),
+    ]))
+    assert zero_bid.state == "ok"
+    assert zero_bid.rows[1].times == D(0) and zero_bid.rows[1].times_derived is True
+    assert zero_bid.rows[2].times == D(20) / D(14) and zero_bid.rows[2].times_derived is True
 
 
 def test_a_damaged_offered_breaks_the_book_and_is_not_a_subscription():
