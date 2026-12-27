@@ -78,23 +78,23 @@ def test_a_short_answer_that_names_its_figure_and_period_passes_from_v13_only():
 @pytest.mark.parametrize("sentence, claim", [
     ("We think 10 per cent growth should be possible.", "Management said 10 per cent growth should be possible."),          # no period
     ("Yes, mostly the standalone business in H2.", "Management said it was mostly the standalone business in the second half."),  # no figure
-    ("No, that is a one-off.", "Management said that was a one-off."),
+    ("No, the widget charge will not recur.", "Management said the widget charge would not recur."),
 ])
 def test_a_short_answer_without_its_own_figure_and_period_still_fails_under_v13(sentence, claim):
     assert first(claim, sentence, short_call(sentence), "v13").startswith("a management bullet that rests only on turns under 150")
 
 
-@pytest.mark.parametrize("passage, ok", [
+@pytest.mark.parametrize("passage, ok", [                    # made-up sentences, each searched against dev's stored transcripts
     ("volume growth of about 8% in H2, we think", True),
-    ("margins of 15% for the full year", True),
-    ("growth of 26% to 27% in FY27", True),
-    ("about 25 per cent over the next few quarters", True),
-    ("capex of 37,000 crore this year", True),
-    ("we stick to the guidance given at the start", False),
-    ("the trajectory will be upward from the next quarter", False),
-    ("we did 10% last quarter, yes", False),
-    ("Q2 was good", False),
-    ("growth in FY27 should be good", False),
+    ("a widget margin near 19% for the full year", True),
+    ("widget sales up 31% to 33% in FY29", True),
+    ("about 17 per cent over the next few quarters for widgets", True),
+    ("widget capex of 4,321 crore this year", True),
+    ("our widget plan holds as it stood in spring", False),
+    ("widget pricing should drift higher after the coming quarter", False),
+    ("we did 7% on widgets last quarter, yes", False),
+    ("Q3 was fine for widgets", False),
+    ("widget demand in FY29 should be fine", False),
 ])
 def test_own_terms_needs_a_figure_and_a_period(passage, ok):
     assert cs.own_terms(passage) is ok
