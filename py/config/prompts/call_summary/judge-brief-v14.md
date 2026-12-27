@@ -24,7 +24,7 @@ The writer was given this rubric word for word. Judge on it and on nothing else.
 ## How to give verdicts
 For each bullet, read its text and its quotes, find the quotes in the transcript, and read the passage the rubric defines: the quote's sentences with the sentence just before and just after each, in the same turn. Test the bullet against rubric lines 1 to 7 on that passage alone.
 - PASS: it meets every line.
-- FAIL: it breaks a line; name the line's number. Where it breaks several, name the first and give the others in the reason.
+- FAIL: it breaks a line; name the line's number. Where it breaks several, name the lowest-numbered and give the others in the reason.
 - BORDERLINE: only where line 7 names it (8 or 9 words copied in a row).
 - Where you can't tell whether a bullet meets a line, use the rubric's rule for doubt and decide PASS or FAIL. Then record a reading (below).
 - NOTE: something seems wrong that no rubric line covers. Don't fail the bullet for it. Describe it in one sentence, so the owner can decide whether the rubric needs a new line.

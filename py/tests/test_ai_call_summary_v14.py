@@ -91,6 +91,8 @@ def test_the_rubric_defines_the_passage_the_reader_and_doubt_once_and_borderline
     assert "the bullet fails if the reader could take away something the speaker didn't mean, and passes if not" in RUBRIC
     assert "BORDERLINE is used only where line 7 names it." in RUBRIC
     assert "A figure whose quote names no period is read as the call's quarter" in RUBRIC     # Anand, 27 Dec, 20:39 IST
+    assert "A warning in the passage that the point may fall short is kept even where the text already hedges it" in RUBRIC
+    assert "Every change, flat included, names its base" in RUBRIC and "count as one word each" in RUBRIC   # round 2's shared readings
     template = (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
     assert "can't tell whether it meets a line; name the line" not in template    # round 1's "unsure" BORDERLINE
     assert "BORDERLINE: only where line 7 names it" in template
@@ -178,9 +180,9 @@ def test_a_good_reply_in_its_own_words_passes_v14_and_the_fixtures_copied_first_
 # A change to any of them is a change to what the writer is told or the judge scores, so it is made on purpose: update the hash here in the
 # same commit, and say why on the job's issue (Anand, 27 Dec 2026, 18:34 IST: a criterion added to the brief alone passed every test).
 PINNED = {
-    "judge-brief-v14.md": "fca3a062267683c879a3814b542c4a835e61bf2fda933434588d930df55a5f77",
-    "rubric-v14.md": "f45b21263ef7d86d81ecb97887ee1ad9b3d1180ffdff05b105dd385df58ed579",
-    "v14.md": "db65e365d2fa830bac1a029d23b861c5789aed2446d9aaa2fd6450e1992d20d6",
+    "judge-brief-v14.md": "a96634842385e23fc906a177e758bb06ed130cca602f0862fbd0e26e9a71d81d",
+    "rubric-v14.md": "fe4d0fb137b50b76e54815956218ba17f2fc5846de6a6ac9d1c2f8e54b05d37d",
+    "v14.md": "5089687418977c5bad275470c0d5d272aea55815079a18add7e2c397f0fc69d4",
 }
 
 
@@ -205,5 +207,5 @@ def test_an_analysts_bullet_that_quotes_a_clear_request_passes_and_a_statement_f
 
 
 def test_a_hyphenated_term_counts_as_its_parts_as_rubric_line_7_says():
-    assert "A hyphenated term counts as its parts." in RUBRIC
+    assert "A hyphenated term counts as its parts;" in RUBRIC
     assert cs._words("widget sales rose year-on-year") == ["widget", "sales", "rose", "year", "on", "year"]
