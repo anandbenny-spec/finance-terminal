@@ -17,7 +17,7 @@ from conftest import dsn
 from moto.server import ThreadedMotoServer
 
 from ft.jobs import config
-from ft.jobs.fetch import HttpClient
+from ft.jobs.fetch import Fetcher, HttpClient
 from ft.jobs.runner import run
 from ft.jobs.tasks import ipo_subscription as sub
 from ft.jobs.tasks.ipo_subscription import IpoSubscription, Issue, Record, Sorted, detail_urls, sort_records
@@ -165,6 +165,7 @@ def clean():
         q("delete from ipo.pipeline_row")
         q("delete from ipo.issue")
         q("delete from core.raw_file where source_url like %s", "%ipo-detail?symbol=ZQ%")   # the bucket starts empty too
+        q("delete from ops.http_cache where url like %s", "%ipo-detail?symbol=ZQ%")
     wipe()
     yield
     wipe()
@@ -301,6 +302,60 @@ def test_a_later_broken_book_keeps_the_stored_ok_one_and_warns(s3, clean):
     assert code == 0 and tr[0] == "success", tr
     assert books() == [("ZQKEEP", date(2026, 12, 24), "ok", False, first)]
     assert not checks["skipped"]["passed"] and "ZQKEEP 2026-12-24 (a later broken book)" in checks["skipped"]["detail"]
+
+
+@pytest.mark.db
+def test_the_kept_book_warning_names_only_the_missing_categories(s3, clean):
+    issue("ZQLESS")
+    first = stored_record("ZQLESS", reply("ZQLESS", update="Updated as on 24-Dec-2026 17:00:00"))
+    go()
+    stored_record("ZQLESS", reply("ZQLESS", update="Updated as on 24-Dec-2026 19:00:00",
+                                  book=rows(retail="Employees")))
+    code, _tr, checks = go()
+    assert code == 0 and books() == [("ZQLESS", date(2026, 12, 24), "ok", False, first)]
+    assert "ZQLESS 2026-12-24 (a later book without retail)" in checks["skipped"]["detail"]
+
+
+def read_as_ipo_issues_does(symbol, body: dict, at: datetime) -> None:
+    """One detail request through the real fetcher, the way ipo.issues makes it: unconditional, and stored."""
+    if not q("select 1 from ops.job_run limit 1"):
+        q("insert into ops.job_run (workflow, trigger, runner) values ('daily', 'cli', 'local')")
+    tr = q("""insert into ops.task_run (job_run_id, task_key) values
+              ((select id from ops.job_run order by id desc limit 1), %s) returning id""", KEY)[0][0]
+    http = HttpClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body)),
+                      sleep=lambda s: None, clock=lambda: at)
+    with psycopg.connect(JOB, autocommit=True) as db:
+        Fetcher(http, db, storage, tr).get(sub.DETAIL_URL, source="nse", params={"symbol": symbol, "series": "EQ"},
+                                           conditional=False, media_type="application/json", ext="json")
+
+
+@pytest.mark.db
+def test_an_empty_undated_book_is_dated_once_the_same_reply_is_seen_after_the_close(s3, clean):
+    issue("ZQSTILL")
+    empty = rows()[:1] + [cell(None, "Total", "0", "0", "0")]
+    body = reply("ZQSTILL", update="Updated as on null", book=empty)
+    read_as_ipo_issues_does("ZQSTILL", body, DURING)
+    code, _tr, checks = go()
+    assert code == 0 and books() == [] and "1 with no date: ZQSTILL (empty" in checks["skipped"]["detail"]
+    # NSE's reply is byte for byte the same after the close: no new raw file, only a later sighting
+    read_as_ipo_issues_does("ZQSTILL", body, AFTER)
+    (raw, at), = q("select id, fetched_at from core.raw_file where source_url like %s", "%symbol=ZQSTILL%")
+    assert at == DURING
+    code, tr, _checks = go()
+    assert code == 0 and tr[0] == "success", tr
+    assert books() == [("ZQSTILL", date(2026, 12, 24), "empty", True, raw)]
+
+
+@pytest.mark.db
+def test_a_different_reply_after_the_close_does_not_date_the_older_one(s3, clean):
+    issue("ZQGONE")
+    empty = rows()[:1] + [cell(None, "Total", "0", "0", "0")]
+    read_as_ipo_issues_does("ZQGONE", reply("ZQGONE", update="Updated as on null", book=empty), DURING)
+    later = reply("ZQGONE")
+    del later["activeCat"]                                     # NSE now sends no book at all
+    read_as_ipo_issues_does("ZQGONE", later, AFTER)
+    code, _tr, checks = go()
+    assert code == 0 and books() == [] and "1 with no date: ZQGONE (empty" in checks["skipped"]["detail"]
 
 
 @pytest.mark.db

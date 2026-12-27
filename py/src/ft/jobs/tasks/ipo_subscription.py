@@ -17,7 +17,8 @@ Rules (Spec 03 §5.4 and #690):
 - A record belongs to an issue when its URL names the issue's symbol (series EQ or BE) and its offer period overlaps
   the issue's, as `ipo.issues` decides it. A recovered issue has no detail record. Anything else is skipped, counted.
 - The book date is the book's own "as on" day in India. An empty book with no date takes the issue's closing date
-  (Anand, 27 Dec 2026), when the record was read after that day. Any other book with no date is not stored: named.
+  (Anand, 27 Dec 2026), when the record was read after that day. A reply read again byte for byte adds no raw file,
+  so "read" is the latest sighting of those bytes (`ops.http_cache`). Any other book with no date is not stored: named.
 - Only books from the opening day to the listing day are kept. A record with no book (`missing`) stores nothing.
 - Two rows of one category hold the whole book as broken: the table keeps one row per category.
 - A later book of the same date (a later "as on", or for an undated book a later record) replaces the stored one, by
@@ -81,6 +82,7 @@ class Record:
     raw_file_id: int
     fetched_at: datetime
     reply: object
+    seen_at: datetime | None = None     # when its URL last returned these bytes, if that is later than the first fetch
 
 
 @dataclass(frozen=True)
@@ -130,7 +132,7 @@ def sort_records(issue: Issue, records: list[Record], out: Sorted) -> None:
         if book.state == "missing":
             out.no_book += 1
             continue
-        read_on = rec.fetched_at.astimezone(INDIA).date()
+        read_on = (rec.seen_at or rec.fetched_at).astimezone(INDIA).date()
         if book.as_on is not None:
             on = book.as_on.astimezone(INDIA).date()
         elif book.state == "empty" and read_on > issue.closed:
@@ -195,19 +197,21 @@ class IpoSubscription(Task):
             return out
         by_url = {u: i for i in out.issues for u in detail_urls(i.symbol)}
         files = db.execute(
-            """select f.id, f.source_url, f.fetched_at from core.raw_file f join core.source s on s.id = f.source_id
+            """select f.id, f.source_url, f.fetched_at, c.fetched_at
+                 from core.raw_file f join core.source s on s.id = f.source_id
+                 left join ops.http_cache c on c.url = f.source_url and c.sha256 = f.sha256
                 where s.key = 'nse' and f.source_url = any(%s)
                   and not exists (select 1 from ipo.subscription_book b where b.raw_file_id = f.id)
                 order by f.fetched_at, f.id""", (list(by_url),)).fetchall()
         records: dict[int, list[Record]] = {}
-        for raw_id, url, fetched_at in files:
+        for raw_id, url, fetched_at, seen_at in files:
             out.wanted += 1
             try:
                 reply = json.loads(f.read(raw_id))
             except Exception as e:  # noqa: BLE001 - an unreadable record fails the run's check, not the fetch
                 out.failed.append(f"record {raw_id}: {type(e).__name__}")
                 continue
-            records.setdefault(by_url[url].id, []).append(Record(raw_id, fetched_at, reply))
+            records.setdefault(by_url[url].id, []).append(Record(raw_id, fetched_at, reply, seen_at))
         for i in out.issues:
             sort_records(i, records.get(i.id, []), out.sorted)
         return out
@@ -234,8 +238,8 @@ class IpoSubscription(Task):
                 if st_state == "ok" and c.book.state != "ok":
                     fx.kept.append(f"{c.issue.symbol} {on} (a later {c.book.state} book)")
                     continue
-                if cats - {r.key for r in c.book.rows}:
-                    fx.kept.append(f"{c.issue.symbol} {on} (a later book without {', '.join(sorted(cats))})")
+                if missing := cats - {r.key for r in c.book.rows}:
+                    fx.kept.append(f"{c.issue.symbol} {on} (a later book without {', '.join(sorted(missing))})")
                     continue
                 self._replace(tx, c, cats, fx)
             touched.add(issue_id)
