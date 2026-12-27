@@ -12,9 +12,10 @@ the newest one, and only sessions after an issue's latest stored price. A backfi
 `--since` and `--until`, stops prices at `--until` (or the last closed session), and fetches a session's file that
 isn't stored (the 2016 to 2018 files, Spec 03 §9.3; dev's gap after `equity.prices` last ran).
 
-Rows. An issue's row is found by an ISIN it has carried; failing that by its symbol (or today's symbol), and from then
-on also by that row's ISIN: EQUITY_L gives today's ISIN, and a split since listing gives a new one (dev's first sample,
-27 Dec 2026: AFFLE, IRCTC, MAZDOCK and five more had no row by ISIN). An issue with no ISIN takes its listing-day row's. Series EQ, BE and BZ (EQ first, `bhavcopy.pick_rows`). The
+Rows. An issue's row is found by the first nine characters of its ISIN, never by its symbol (Spec 03 §3 item 12): EQUITY_L
+gives today's ISIN, and a split since listing changes only its last three characters (dev's first sample, 27 Dec 2026:
+AFFLE, IRCTC, MAZDOCK and five more had no row by the whole ISIN). An issue with no ISIN is found by its own symbol on
+its listing day only, and takes that row's ISIN; a symbol another company takes later is never read as the issue's. Series EQ, BE and BZ (EQ first, `bhavcopy.pick_rows`). The
 exchange's figures are written once (`ipo.guard_price`); `rel` and the two index lines are IPO-05's, and stay empty.
 Corporate actions (`ipo.corporate_action`) are not read here yet: Spec 03 §9.4's stop and ask, on #688.
 
@@ -22,6 +23,9 @@ Checks, B blocking, W warning:
 - (B) `files_read`: every session wanted has a usable NSE file of its own date, else the sessions are named;
 - (B) `listing_day_rows`: a listing-day row for at least 98% of the issues listed in the window, the rest named;
   an issue listed on BSE first (`bse_first`) has no NSE row that day and isn't counted (W `bse_first` names it);
+- (B) `one_row_per_issue`: no day has two rows sharing an issue's nine-character prefix (neither would be used);
+- (B) `stored_rows_found`: a stored row for a session this run read is found again by this run's matching (a rule
+  change that would have picked another row is named, not left standing);
 - (B) `sane_prices`: close > 0, high >= low, low <= close <= high;
 - (B) `unchanged`: a stored row re-read with different figures is named with both (the guard would refuse it);
 - (W) `outside_calendar`: issues listed before NSE's calendar in `ft/calendars.py` starts (2019), named and skipped;
@@ -51,6 +55,7 @@ ANNIVERSARIES = (2, 3, 4, 5)
 ANNIVERSARY_SESSIONS = 6
 LISTING_DAY_SHARE = Decimal("0.98")
 PREV_CLOSE_BAND = Decimal("0.005")
+ISSUER = 9                               # Spec 03 §3 item 12: a company is followed by its ISIN's first nine characters
 SHOWN = 12
 
 
@@ -109,8 +114,10 @@ class Issue:
     listed: date
     final_price: Decimal | None
     bse_first: bool
-    now_symbol: str | None = None
-    isins: set[str] = field(default_factory=set)    # every ISIN its rows have carried (a split gives a new one)
+    @property
+    def key(self) -> str | None:
+        """The first nine characters of the ISIN: the issuer and the security, which a split doesn't change."""
+        return self.isin[:ISSUER] if self.isin else None
 
 
 @dataclass
@@ -127,6 +134,7 @@ class Fetched:
     last: date | None = None
     changed: list[str] = field(default_factory=list)
     insane: list[str] = field(default_factory=list)
+    ambiguous: list[str] = field(default_factory=list)
 
 
 @register
@@ -153,7 +161,7 @@ class IpoListingPrices(Task):
             last = min(got, last_closed_session(ctx.now))
         out.last = last
         rows = db.execute(
-            """select id, symbol, isin, listed_on, final_price, bse_first, now_symbol from ipo.issue
+            """select id, symbol, isin, listed_on, final_price, bse_first from ipo.issue
                 where status = 'listed' and listed_on is not null and listed_on <= %s
                   and (%s::date is null or listed_on >= %s) order by listed_on, id""",
             (last, ctx.since if backfill else None, ctx.since if backfill else None)).fetchall()
@@ -161,7 +169,6 @@ class IpoListingPrices(Task):
         by_day: dict[date, list[int]] = {}
         for r in rows:
             i = Issue(*r)
-            i.isins = {i.isin} if i.isin else set()
             if i.listed.year < first_year:
                 out.outside.append(f"{i.symbol} (listed {i.listed})")
                 continue
@@ -182,16 +189,27 @@ class IpoListingPrices(Task):
             except bh.BhavError as e:
                 out.failed.append(f"{d}: {e}")
                 continue
+            by_key: dict[str, list[bh.PriceRow]] = {}
+            for r in picked.values():
+                if r.isin:
+                    by_key.setdefault(r.isin[:ISSUER], []).append(r)
             by_symbol = {r.symbol: r for r in picked.values()}
             for iid in by_day[d]:
                 i = out.issues[iid]
-                row = next((picked[x] for x in i.isins if x in picked), None)
-                if row is None:                          # a split since gave a new ISIN, or the issue has none yet:
-                    row = by_symbol.get(i.symbol) or (by_symbol.get(i.now_symbol) if i.now_symbol else None)
-                    if row is not None and row.isin:     # its symbol on the day, and that row's ISIN from then on
-                        i.isins.add(row.isin)
-                        if not i.isin and iid not in out.isin_found:
-                            out.isin_found[iid] = row.isin
+                key = i.key or (out.isin_found[iid][:ISSUER] if iid in out.isin_found else None)
+                row = None
+                if key is not None:
+                    found = by_key.get(key, [])
+                    if len(found) > 1:
+                        out.ambiguous.append(f"{i.symbol} {d}: {', '.join(sorted(r.isin for r in found))}")
+                    elif found:
+                        row = found[0]
+                elif d == i.listed:                      # no ISIN yet: its own symbol on its listing day, never later
+                    row = by_symbol.get(i.symbol)
+                    if row is not None and row.isin:
+                        out.isin_found[iid] = row.isin
+                    elif row is not None:
+                        row = None                       # a row without an ISIN can't be followed
                 if row is not None:
                     out.rows[(iid, d)] = (row, raw)
         return out
@@ -269,6 +287,16 @@ class IpoListingPrices(Task):
                          + (f"; without: {_names(without)}" if without else "")))
         out.append(Check("bse_first", not elsewhere, ("listed on BSE first, so no NSE listing-day row is looked for: "
                          + _names(elsewhere)) if elsewhere else "none listed on BSE first", blocking=False))
+        out.append(Check("one_row_per_issue", not f.ambiguous, ("two rows share an ISIN's first nine characters, so "
+                         "neither is used: " + _names(f.ambiguous)) if f.ambiguous else "one row per issue and day"))
+        lost = []
+        if f.issues:
+            for iid, d in tx.execute("select issue_id, trade_date from ipo.price where issue_id = any(%s)",
+                                     (list(f.issues),)).fetchall():
+                if d in f.wanted.get(iid, {}) and (iid, d) not in f.rows:
+                    lost.append(f"{f.issues[iid].symbol} {d}")
+        out.append(Check("stored_rows_found", not lost, ("stored rows this run's matching doesn't find again: "
+                         + _names(lost)) if lost else "every stored row in the window found again"))
         out.append(Check("sane_prices", not f.insane, _names(f.insane) if f.insane else "every row sane"))
         out.append(Check("unchanged", not f.changed, _names(f.changed) if f.changed else "no stored row differs"))
         out.append(Check("outside_calendar", not f.outside,

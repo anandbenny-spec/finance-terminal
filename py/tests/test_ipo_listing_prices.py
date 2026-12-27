@@ -69,9 +69,11 @@ ISSUES = {   # symbol: (company, isin stored on the issue, isin in the files, li
     "ZQSPLIT": ("Zq Split Limited", "INE9ZQS01027", "INE9ZQS01019", D(2019, 3, 25), DEC("400")),
 }
 SPLIT = D(2019, 4, 15)
+REUSE = {"symbol": "ZQGONE", "isin": "INE9ZQN01015", "listed": D(2019, 3, 26), "last": D(2019, 4, 5),
+         "other": "INE9ZQO01012", "other_from": D(2019, 4, 15)}  # another company takes the symbol after it left
 
 
-def bhav(d: date, skip=(), prev=None) -> bytes:
+def bhav(d: date, skip=(), prev=None, reuse=False) -> bytes:
     lines = [HEADER]
     for sym, (_, _, isin, listed, price) in ISSUES.items():
         if d < listed or sym in skip:
@@ -83,6 +85,10 @@ def bhav(d: date, skip=(), prev=None) -> bytes:
         pc = (prev or {}).get(sym, price if n == 0 else close - 1)
         lines.append(f"{sym},EQ,{close},{close + 2},{close - 2},{close},{close},{pc},1000,100000,"
                      f"{d:%d-%b-%Y}".upper() + f",50,{isin},\n")
+    if reuse and REUSE["listed"] <= d <= REUSE["last"]:
+        lines.append(f"ZQGONE,EQ,50,52,48,50,50,50,100,5000,{d:%d-%b-%Y},5,{REUSE['isin']},\n".upper())
+    if reuse and d >= REUSE["other_from"]:
+        lines.append(f"ZQGONE,EQ,900,910,890,900,900,900,100,90000,{d:%d-%b-%Y},5,{REUSE['other']},\n".upper())
     lines.append(f"ZQOTHER,EQ,10,11,9,10,10,10,5,50,{d:%d-%b-%Y},2,INE9ZQZ01015,\n".upper())
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
@@ -96,6 +102,7 @@ class Source:
         self.missing: set[date] = set()
         self.prev: dict[date, dict[str, Decimal]] = {}
         self.history_shift = DEC(0)
+        self.reuse = False
         self.calls: list[str] = []
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
@@ -105,7 +112,7 @@ class Source:
             d = datetime.strptime(u.path.rsplit("/", 1)[1][2:11], "%d%b%Y").date()
             if d in self.missing or not calendars.is_session(CAL, d):
                 return httpx.Response(404)
-            return httpx.Response(200, content=bhav(d, self.skip.get(d, ()), self.prev.get(d)))
+            return httpx.Response(200, content=bhav(d, self.skip.get(d, ()), self.prev.get(d), self.reuse))
         if u.path.endswith("getHistoricaldatatabletoString"):
             cinfo = json.loads(req.content)["cinfo"]
             y = int(cinfo.split("startDate':'")[1][7:11])
@@ -257,6 +264,21 @@ def test_a_missing_file_or_a_missing_listing_day_row_rolls_the_load_back(s3):
 
 
 @pytest.mark.db
+def test_a_symbol_another_company_takes_later_is_never_read_as_the_issues(s3):
+    """Spec 03 §3 item 12: a company is followed by the first nine characters of its ISIN, never by its symbol."""
+    q("""insert into ipo.issue (slug, company, symbol, isin, status, opened, closed, listed_on, final_price)
+         values ('zqgone', 'Zq Gone Limited', 'ZQGONE', %s, 'listed', '2019-03-18', '2019-03-20', %s, 50)""",
+      REUSE["isin"], REUSE["listed"])
+    src = Source()
+    src.reuse = True
+    tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    assert tr[0] == "success", tr[3] or tr[2]
+    mine = [r for r in prices() if r[0] == "ZQGONE"]
+    assert mine and max(r[1] for r in mine) == REUSE["last"] and all(r[2] == 50 for r in mine)
+    assert "ZQGONE" in checks(tr)["no_row"]["detail"]
+
+
+@pytest.mark.db
 def test_an_issue_listed_on_bse_first_is_named_and_not_counted_for_its_listing_day(s3):
     q("update ipo.issue set bse_first = true where symbol = 'ZQBETA'")
     src = Source()
@@ -312,3 +334,12 @@ def test_a_daily_close_more_than_005_percent_from_the_history_rolls_the_benchmar
     tr = go(src, ib.IpoBenchmark, BENCH)
     assert tr[0] == "checks_failed" and "differ by more than 0.05%" in checks(tr)["history_matches_daily"]["detail"]
     assert q("select count(*) from ipo.benchmark")[0][0] == 0
+
+
+@pytest.mark.db
+def test_stored_rows_that_a_rerun_no_longer_matches_block_the_run(s3):
+    src = Source()
+    assert go(src, lp.IpoListingPrices, PRICES, **SAMPLE)[0] == "success"
+    q("update ipo.issue set isin = 'INE9ZQY01017' where symbol = 'ZQALPHA'")      # as if the matching rule changed
+    tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    assert tr[0] == "checks_failed" and "ZQALPHA 2019-03-05" in checks(tr)["stored_rows_found"]["detail"]
