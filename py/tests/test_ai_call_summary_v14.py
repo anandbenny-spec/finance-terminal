@@ -90,6 +90,7 @@ def test_the_rubric_defines_the_passage_the_reader_and_doubt_once_and_borderline
     assert RUBRIC.count("Lines 1 to 7 are judged on the passage alone") == 1
     assert "the bullet fails if the reader could take away something the speaker didn't mean, and passes if not" in RUBRIC
     assert "BORDERLINE is used only where line 7 names it." in RUBRIC
+    assert "A figure whose quote names no period is read as the call's quarter" in RUBRIC     # Anand, 27 Dec, 20:39 IST
     template = (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
     assert "can't tell whether it meets a line; name the line" not in template    # round 1's "unsure" BORDERLINE
     assert "BORDERLINE: only where line 7 names it" in template
