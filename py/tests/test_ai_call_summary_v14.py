@@ -92,6 +92,7 @@ def test_the_rubric_defines_the_passage_the_reader_and_doubt_once_and_borderline
     assert "BORDERLINE is used only where line 7 names it." in RUBRIC
     assert "A figure whose quote names no period is read as the call's quarter" in RUBRIC     # Anand, 27 Dec, 20:39 IST
     assert "A warning in the passage that the point may fall short is kept even where the text already hedges it" in RUBRIC
+    assert "or weaker (could, might, for a speaker who said expects)" in RUBRIC
     assert "Every change, flat included, names its base" in RUBRIC and "count as one word each" in RUBRIC   # round 2's shared readings
     template = (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
     assert "can't tell whether it meets a line; name the line" not in template    # round 1's "unsure" BORDERLINE
@@ -181,8 +182,8 @@ def test_a_good_reply_in_its_own_words_passes_v14_and_the_fixtures_copied_first_
 # same commit, and say why on the job's issue (Anand, 27 Dec 2026, 18:34 IST: a criterion added to the brief alone passed every test).
 PINNED = {
     "judge-brief-v14.md": "a96634842385e23fc906a177e758bb06ed130cca602f0862fbd0e26e9a71d81d",
-    "rubric-v14.md": "fe4d0fb137b50b76e54815956218ba17f2fc5846de6a6ac9d1c2f8e54b05d37d",
-    "v14.md": "5089687418977c5bad275470c0d5d272aea55815079a18add7e2c397f0fc69d4",
+    "rubric-v14.md": "7ec839bb887e22c044c07c1ad335bdb37bea8b2872d52e241a8502bdd7cd3fe0",
+    "v14.md": "1738a8324350725ae4216c7965a5bc3c2614875858560d695bea9407a8eff7d3",
 }
 
 
