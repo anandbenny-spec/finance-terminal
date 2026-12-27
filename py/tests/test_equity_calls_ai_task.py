@@ -507,6 +507,23 @@ def test_a_result_for_a_call_that_stopped_being_eligible_is_stored_stale_with_it
 
 
 @pytest.mark.db
+def test_an_analysts_bullet_naming_the_analyst_and_citing_question_and_answer_is_published():
+    """The stored-output recheck must pass every citation of one bullet together. Checking the answer alone would
+    fail a bullet that names the analyst, and the run would not succeed."""
+    named = [("Anil Shah asked about the margin outlook for the second half.",
+              ["Can you explain the margin outlook for the second half?",
+               "We expect margins to stay near 21 per cent because input costs have eased."]),
+             GOOD_ANALYSTS[1]]
+    c = make_call()
+    fake = FakeClaude(["ok"], reply=replies(analysts=named))
+    assert go(task([c["slug"]], fake)) == 0
+    r = last_run()
+    assert r["status"] == "success", r["error"]
+    assert r["checks"]["citation_roles"]["passed"] and none_rejected(r)
+    assert [g[0] for g in outputs(c["doc"])] == ["published"]
+
+
+@pytest.mark.db
 def test_the_independent_role_check_fails_the_run_if_a_bad_bullet_ever_got_through(monkeypatch):
     """Simulates a bug in the reply check (no role rules): the stored citations are checked again against the turns in the
     database, and the blocking `citation_roles` check fails the run."""
