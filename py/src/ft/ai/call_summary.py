@@ -66,6 +66,16 @@ From v11 (`STRICT_FROM`, `strict_of`) a reply is also checked as follows, and an
   and the reply takes the retry with a note. #542's judges found a six-word lead-in that named no topic (2249/6), which passed because six
   words is exactly `MIN_CUT_WORDS`; #185's final-half judge reported two more (2176/1, 2171/6). A clean cut still passes, cut.
 
+**v13: coverage** (27 Dec 2026; Anand's decision of 27 Dec, 17:18 IST, "Write v13"). A blind Sonnet round over the 13 Duet calls (v11's
+rules, written on Opus) passed none: 72 of 88 bullets passed, and 12 calls left out the call's headline figure or management's outlook,
+which no version had asked for (v11 said "usually 3 or 4" management bullets, and the writers filled them with past results). v13 is v11's
+text plus the Duet round's subsidiary rule, a management list in order (the headline result, then each outlook with a figure or a
+direction, from the opening remarks or an answer, then the rest), and "some" as an extent word in the prompt only (as a code check it
+caught 1 true slip among the round's 88 bullets and 7 sound ones). Its one code change is check E's exception (`SHORT_ANSWER_FROM`,
+`own_terms`): from v13 a management bullet on a short answer passes when its quote names its own figure and period. It runs as v11
+(`MODEL_OF`, `EFFORT_OF`, `MAX_TOKENS_OF`), and the task's current version stays v11 (`equity_calls_ai.PROMPT_VERSION`), so nothing
+asks for v13 until a run is approved.
+
 **Copied text** (2B-11c, #301; `apply_echo`). Visitors see only the quotes of verified citations, never a transcript's text
 (`CLAUDE.md` §1), and the Earnings calls tab shows a bullet in full, so a bullet may not carry the transcript's own words
 (on dev, 65% of v5's bullets were a short paraphrase followed by the cited passage verbatim). A run of more than
@@ -110,13 +120,21 @@ MAX_QUOTES = 3                                        # quotes a bullet may rest
 # version up to v9 runs on the task's own settings (Haiku 5.5, effort low, 8,000 tokens): a version listed here names its own, and
 # every other version is exactly as it ran. **v11 is v9's text plus the Fable review's picks, on Opus 5.5 at effort high with 16,000
 # tokens** (adaptive thinking counts towards them), the last round of the summary gate.
-MODEL_OF = {"v11": OPUS}                              # the model of a prompt version that doesn't run on the task's (Haiku 5.5)
-EFFORT_OF = {"v11": "high"}                           # its `output_config.effort` where it isn't the task's (low); Opus 5.5's default is medium
-MAX_TOKENS_OF = {"v11": 16_000}                       # its `max_tokens` where it isn't the task's (8,000)
+MODEL_OF = {"v11": OPUS, "v13": OPUS}                 # the model of a prompt version that doesn't run on the task's (Haiku 5.5)
+EFFORT_OF = {"v11": "high", "v13": "high"}            # its `output_config.effort` where it isn't the task's (low); Opus 5.5's default is medium
+MAX_TOKENS_OF = {"v11": 16_000, "v13": 16_000}        # its `max_tokens` where it isn't the task's (8,000)
 STRICT_FROM = 11                                      # prompt versions from v11 get checks A to G below and state the required lists plainly
 ONE_PASSAGE_LISTS = ("management", "unknown")         # checks F and G: the lists whose bullets state what a speaker claims (an analysts bullet keeps the question and its answer)
 SHORT_TURN = 1_000                                    # check D: a cited turn of at most this many characters is searched whole for an extent word
 ONE_LINE = 150                                        # check E: a management bullet whose longest cited turn is under this many characters rests on a one-line answer
+# Check E's one exception, from v13 (Anand's decision of 27 Dec 2026, 17:18 IST, "Write v13", after the blind Sonnet round of the 13 Duet
+# calls: Maruti's "at least a 10% growth in H2 should be possible", a 138-character answer, was the call's main guidance and no list could
+# hold it). A short answer whose quote names its own figure (a digit) and its own period (`SHORT_ANSWER_PERIOD`) restates the condition
+# the question set, so it stands as a management bullet; a bare "yes, mostly" or "no, that is a one-off" still fails. Narrowed with his OK
+# (CLAUDE.md §7). v11 and v12 keep check E exactly as it was.
+SHORT_ANSWER_FROM = 13
+SHORT_ANSWER_FIGURE = re.compile(r"\d")
+SHORT_ANSWER_PERIOD = re.compile(r"\b(?:FY\s?'?\d{2,4}|F'\d{2}|Q[1-4]|H[12]|(?:first|second)\s+half|full[- ]year|(?:this|next|coming|current)\s+(?:financial\s+|fiscal\s+)?(?:year|quarter|half)|(?:next|coming)\s+(?:few|couple\s+of|two|three)\s+(?:quarters|years|months)|for\s+the\s+year|(?:19|20)\d{2})\b", re.IGNORECASE)
 # A firm guidance verb in a bullet's text needs a quote in which a speaker is that firm (#178, the v8 round, 8 Nov 2026; Anand's ruling
 # of 8 Nov: "a bullet with a firm guidance verb, such as expects, will, targets or guided, whose cited passages contain no firm verb is
 # rejected"). The text's verbs are the ones the v7 re-draw's two fails turned on; the quote's side is wide on purpose, so the check
@@ -416,11 +434,26 @@ def short_turn_extent_problem(text: str, turns: Sequence[str]) -> str | None:
     return None
 
 
-def one_line_answer_problem(kind: str, turns: Sequence[Turn]) -> str | None:
+def own_terms(passage: str) -> bool:
+    """Whether a quote names its own figure and its own period (check E's exception from v13, `SHORT_ANSWER_FROM`)."""
+    if not SHORT_ANSWER_PERIOD.search(passage):
+        return False
+    return bool(SHORT_ANSWER_FIGURE.search(SHORT_ANSWER_PERIOD.sub(" ", passage)))      # a period's own digits ("H2", "FY27") aren't a figure
+
+
+def version_no(version: str | None) -> int | None:
+    """A prompt version's number ("v13" -> 13), or None for a name that isn't "v" and digits."""
+    m = re.fullmatch(r"v(\d+)", version or "")
+    return int(m.group(1)) if m else None
+
+
+def one_line_answer_problem(kind: str, turns: Sequence[Turn], passages: Sequence[str] = (), *, own_terms_pass: bool = False) -> str | None:
     """Check E (#178, the Opus round): why a management bullet rests on a one-line answer, or None. `turns`: the turns its quotes sit in.
     Every one of them is under `ONE_LINE` characters: a reply that only makes sense with the question before it, which a management
     bullet may not quote (1582/3: the exclusion was in the analyst's question; 1865/3)."""
     if kind != "management" or not turns:
+        return None
+    if own_terms_pass and any(own_terms(p) for p in passages):                  # v13 on: an answer that names its figure and period
         return None
     longest = max(t.char_end - t.char_start for t in turns)
     return f"a management bullet that rests only on turns under {ONE_LINE} characters (a one-line answer needs its question)" if longest < ONE_LINE else None
@@ -607,7 +640,8 @@ def _short(s: str, n: int = 100) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping: Counter, *, strict: bool = False) -> Bullet:
+def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping: Counter, *, strict: bool = False,
+                 own_terms_pass: bool = False) -> Bullet:
     """One bullet of a structured reply: its quotes found in our copy of the transcript (each exactly once, in one place), then
     the rules every bullet gets: only figures its quoted passages hold, the role rules, and the copied-text rule on its text.
     `strict` (prompts from v11, `STRICT_FROM`): also one quote (G) from one turn (F) for a management or unknown bullet, checks A to E,
@@ -665,7 +699,7 @@ def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping
     if b.problem is None and strict:
         b.problem = (scope_word_problem(text, passages) or timing_problem(text, passages) or cause_problem(text, passages)
                      or short_turn_extent_problem(text, [call.text[t.char_start:t.char_end] for t in hit])
-                     or one_line_answer_problem(kind, hit))
+                     or one_line_answer_problem(kind, hit, passages, own_terms_pass=own_terms_pass))
     if b.problem is None:
         e = apply_echo(text, passages, transcript)
         problem = e.problem
@@ -682,12 +716,13 @@ def check_json(answer, call: CallDoc, *, version: str | None = None) -> Checked:
     version, or none, is checked exactly as it was."""
     mapping: Counter = Counter()
     strict = version is not None and strict_of(version)
+    own_terms_pass = strict and (version_no(version) or 0) >= SHORT_ANSWER_FROM
     rows = answer.get("bullets") if isinstance(answer, dict) else None
     if not isinstance(rows, list):
         return Checked(TASK, [], ["the reply isn't the schema's JSON ({bullets: [...]})"], mapping)
     transcript = summaries.match_form(call.text)
     answers = answer_turns(call.turns)
-    bullets = [_json_bullet(raw, call, transcript, answers, mapping, strict=strict) for raw in rows]
+    bullets = [_json_bullet(raw, call, transcript, answers, mapping, strict=strict, own_terms_pass=own_terms_pass) for raw in rows]
     bullets.sort(key=lambda b: LISTS.index(b.section) if b.section in LISTS else len(LISTS))   # the lists in order; stable
     problems = []
     if not bullets:
