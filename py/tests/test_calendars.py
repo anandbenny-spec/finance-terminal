@@ -102,7 +102,7 @@ def test_nse_2027_holidays():
 
 def test_year_outside_the_file_raises():
     assert 2028 not in cal.covered_years(NSE)  # NSE hasn't published 2028's circular
-    for fn in (lambda: cal.is_session(NSE, date(2028, 3, 1)), lambda: cal.is_session(NSE, date(2018, 12, 31)),
+    for fn in (lambda: cal.is_session(NSE, date(2028, 3, 1)), lambda: cal.is_session(NSE, date(2015, 12, 31)),
                lambda: cal.sessions(NSE, date(2027, 12, 30), date(2028, 1, 4))):
         with pytest.raises(cal.CalendarYearError):
             fn()
@@ -143,7 +143,8 @@ def test_files_are_well_formed():
             assert days == sorted(days) and len(set(days)) == len(days)
             for s in body.get("special_sessions", []):
                 assert s["date"].year == year and s["source"] and s["kind"] in {"muhurat", "budget", "special", "dr"}
-                assert time.fromisoformat(s["open"]) < time.fromisoformat(s["close"])
+                if "open" in s or "close" in s or year >= 2019:      # 2016 and 2018's Muhurat times weren't found
+                    assert time.fromisoformat(s["open"]) < time.fromisoformat(s["close"])
 
 
 # --- against the saved bhavcopies: the dates with a file are exactly the calendar's sessions ----------------------------
@@ -183,3 +184,13 @@ def test_sessions_match_the_saved_bhavcopies():
     assert not (set(KNOWN_FIXTURE_GAPS) & present)
     for d in KNOWN_FIXTURE_GAPS:
         assert cal.is_session(NSE, d)
+
+
+def test_2016_to_2018_come_from_nses_circulars_and_a_session_with_unknown_times_refuses_a_close_time():
+    assert cal.covered_years(NSE)[:3] == [2016, 2017, 2018]
+    assert not cal.is_session(NSE, date(2016, 3, 7)) and not cal.is_session(NSE, date(2018, 11, 23))
+    assert cal.is_session(NSE, date(2016, 10, 30)) and cal.special_session(NSE, date(2016, 10, 30)) == "muhurat"
+    assert cal.close_time(NSE, date(2017, 10, 19)).strftime("%H:%M") == "19:30"   # NSE/CMTR/35993
+    with pytest.raises(ValueError, match="no known close time"):
+        cal.close_time(NSE, date(2018, 11, 7))
+    assert len(cal.sessions(NSE, date(2018, 1, 1), date(2018, 12, 31))) == 261 - 16 + 1   # weekdays, holidays, Muhurat

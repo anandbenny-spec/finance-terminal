@@ -30,7 +30,8 @@ Checks, B blocking, W warning:
 - (B) `unchanged`: a stored row re-read with different figures is named with both (the guard would refuse it);
 - (W) `outside_calendar`: issues listed before NSE's calendar in `ft/calendars.py` starts (2019), named and skipped;
 - (W) `prev_close`: the listing day's PREV_CLOSE more than 0.5% from the final price (§5.2: listed elsewhere first),
-  apart from issues already marked "Listed on BSE first"; AUBANK's exception waits for Anand;
+  apart from issues already marked "Listed on BSE first" and the named exceptions in `config/ipo/listing_prices.yaml`
+  (AUBANK, approved by Anand on #688, 27 Dec 2026), which are named as such;
 - (W) `no_row`: wanted sessions with no row for an issue (a suspension, or it stopped trading), counted and named;
 - (W) `isin_filled`: issues whose ISIN came from their listing-day row.
 """
@@ -39,6 +40,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
+
+import yaml
 
 from ft import calendars
 from ft.equity import bhavcopy as bh
@@ -55,12 +59,25 @@ ANNIVERSARIES = (2, 3, 4, 5)
 ANNIVERSARY_SESSIONS = 6
 LISTING_DAY_SHARE = Decimal("0.98")
 PREV_CLOSE_BAND = Decimal("0.005")
+CONFIG = Path(__file__).resolve().parents[4] / "config" / "ipo" / "listing_prices.yaml"
 ISSUER = 9                               # Spec 03 §3 item 12: a company is followed by its ISIN's first nine characters
 SHOWN = 12
 
 
 def _names(items: list[str]) -> str:
     return ", ".join(items[:SHOWN]) + (f" and {len(items) - SHOWN} more" if len(items) > SHOWN else "")
+
+
+def prev_close_exceptions(path: Path | str | None = None) -> dict[str, str]:
+    """Symbol -> reason, for issues whose listing-day PREV_CLOSE is a known exception to §5.2's 0.5% rule."""
+    raw = yaml.safe_load(Path(CONFIG if path is None else path).read_text()) or {}
+    out = {}
+    for i, r in enumerate(raw.get("prev_close_exceptions") or []):
+        if not isinstance(r, dict) or not all(isinstance(r.get(k), str) and r[k].strip()
+                                              for k in ("symbol", "reason", "source")):
+            raise ValueError(f"prev_close_exceptions[{i}]: a symbol, a reason and a source")
+        out[r["symbol"]] = r["reason"]
+    return out
 
 
 def anniversary(d: date, years: int) -> date:
@@ -302,16 +319,21 @@ class IpoListingPrices(Task):
         out.append(Check("outside_calendar", not f.outside,
                          ("listed before NSE's calendar starts, skipped: " + _names(f.outside)) if f.outside
                          else "every issue inside the calendar", blocking=False))
-        off = []
+        off, excepted = [], []
+        known = prev_close_exceptions()
         for i in due:
             got = f.rows.get((i.id, i.listed))
             if got is None or i.final_price is None or i.bse_first or got[0].prev_close is None:
                 continue
             pc = got[0].prev_close
             if abs(pc - i.final_price) > i.final_price * PREV_CLOSE_BAND:
+                if i.symbol in known:
+                    excepted.append(f"{i.symbol} ({pc} against {i.final_price}; a named exception)")
+                    continue
                 off.append(f"{i.symbol} (final price {i.final_price}, listing-day PREV_CLOSE {pc})")
-        out.append(Check("prev_close", not off, ("more than 0.5% apart: " + _names(off)) if off
-                         else "every listing-day PREV_CLOSE within 0.5% of the final price", blocking=False))
+        out.append(Check("prev_close", not off, ("more than 0.5% apart: " + _names(off) if off
+                         else "every listing-day PREV_CLOSE within 0.5% of the final price")
+                         + (f"; {_names(excepted)}" if excepted else ""), blocking=False))
         gaps = []
         for iid, want in f.wanted.items():
             n = sum(1 for d in want if (iid, d) not in f.rows)

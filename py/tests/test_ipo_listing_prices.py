@@ -304,10 +304,10 @@ def test_a_scheduled_run_reads_only_stored_files_and_only_sessions_after_the_lat
 @pytest.mark.db
 def test_an_issue_listed_before_the_calendar_starts_is_named_and_skipped(s3):
     q("""insert into ipo.issue (slug, company, symbol, status, opened, closed, listed_on, final_price)
-         values ('zqold', 'Zq Old Limited', 'ZQOLD', 'listed', '2018-05-01', '2018-05-03', '2018-05-10', 50)""")
-    tr = go(Source(), lp.IpoListingPrices, PRICES, since=D(2018, 1, 1), until=D(2019, 4, 30))
+         values ('zqold', 'Zq Old Limited', 'ZQOLD', 'listed', '2015-05-01', '2015-05-03', '2015-05-11', 50)""")
+    tr = go(Source(), lp.IpoListingPrices, PRICES, since=D(2015, 1, 1), until=D(2019, 4, 30))
     assert tr[0] == "success", tr[3] or tr[2]
-    assert "ZQOLD (listed 2018-05-10)" in checks(tr)["outside_calendar"]["detail"]
+    assert "ZQOLD (listed 2015-05-11)" in checks(tr)["outside_calendar"]["detail"]
 
 
 # ---------------------------------------------------------------------------------------------- ipo.benchmark
@@ -343,3 +343,23 @@ def test_stored_rows_that_a_rerun_no_longer_matches_block_the_run(s3):
     q("update ipo.issue set isin = 'INE9ZQY01017' where symbol = 'ZQALPHA'")      # as if the matching rule changed
     tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
     assert tr[0] == "checks_failed" and "ZQALPHA 2019-03-05" in checks(tr)["stored_rows_found"]["detail"]
+
+
+def test_the_shipped_exceptions_name_aubank_with_its_source_and_an_entry_without_one_is_refused(tmp_path):
+    assert set(lp.prev_close_exceptions()) == {"AUBANK"}
+    bad = tmp_path / "x.yaml"
+    bad.write_text("prev_close_exceptions:\n  - {symbol: ZQX, reason: a test}\n")
+    with pytest.raises(ValueError, match="source"):
+        lp.prev_close_exceptions(bad)
+
+
+@pytest.mark.db
+def test_a_named_exception_passes_the_prev_close_check_and_is_named_as_one(s3, tmp_path, monkeypatch):
+    cfg = tmp_path / "listing_prices.yaml"
+    cfg.write_text("prev_close_exceptions:\n  - {symbol: ZQGAMMA, reason: a test, source: a test}\n")
+    monkeypatch.setattr(lp, "CONFIG", cfg)
+    src = Source()
+    src.prev[D(2019, 3, 18)] = {"ZQGAMMA": DEC("330")}
+    tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    c = checks(tr)["prev_close"]
+    assert c["passed"] and "ZQGAMMA (330 against 300; a named exception)" in c["detail"]
