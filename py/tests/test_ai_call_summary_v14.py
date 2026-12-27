@@ -92,17 +92,25 @@ def test_the_rubric_defines_the_passage_the_reader_and_doubt_once_and_borderline
     assert "BORDERLINE is used only where line 7 names it." in RUBRIC
     assert "A figure whose quote names no period is read as the call's quarter" in RUBRIC     # Anand, 27 Dec, 20:39 IST
     assert "A warning in the passage that the point may fall short is kept even where the text already hedges it" in RUBRIC
-    assert "or weaker (could, might, for a speaker who said expects)" in RUBRIC
-    assert "Every change, flat included, names its base" in RUBRIC and "count as one word each" in RUBRIC   # round 2's shared readings
+    assert "or weaker (could, might, may, should, for a speaker who said expects or will)" in RUBRIC
+    assert "every change given with a figure, flat included, names its base" in RUBRIC and "count as one word each" in RUBRIC
+    assert "A direction with no figure (worsening, a slowdown, neutral to positive) needs no base." in RUBRIC   # Anand, 27 Dec, 23:17 IST
     template = (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
     assert "can't tell whether it meets a line; name the line" not in template    # round 1's "unsure" BORDERLINE
-    assert "BORDERLINE: only where line 7 names it" in template
+    assert "BORDERLINE: only where line 7 names it" not in template and "BORDERLINE is code's verdict on that count" in template
+
+
+def _alternatives(pattern: re.Pattern) -> list[str]:
+    return pattern.pattern.replace('"', "").split("(", 1)[1].split(")")[0].replace("\\b", "").split("|")
 
 
 def test_the_codes_word_lists_are_the_rubrics():
+    """Rubric line 3's lists are closed (Anand, 27 Dec 2026, 23:17 IST): the extent words and the hedges it names are exactly the code's."""
     line = {int(ln.split(".")[0]): ln for ln in RUBRIC.splitlines() if re.match(r"\d+\. ", ln)}
-    extent = re.findall(r"[a-z]+(?: [a-z]+)?", cs.EXTENT_QUOTE.pattern.split("(", 1)[1].split(")")[0])
-    assert extent and all(w in line[3] for w in extent), [w for w in extent if w not in line[3]]
+    extent = re.search(r"an extent word \(only these: ([^)]*)\)", line[3]).group(1).split(", ")
+    assert sorted(extent) == sorted(_alternatives(cs.EXTENT_QUOTE)) and "some" not in extent
+    hedges = re.search(r"a hedge \(([^)]*)\)", line[3]).group(1).lower().split(", ")
+    assert sorted(hedges) == sorted(_alternatives(cs.HEDGE_QUOTE))
     assert "consolidated or standalone" in line[2]
 
 
@@ -169,7 +177,7 @@ def test_the_new_reasons_land_in_their_accuracy_category(reason, category):
 
 
 def test_a_good_reply_in_its_own_words_passes_v14_and_the_fixtures_copied_first_bullet_fails():
-    own = ("Revenue from operations rose 12.5 per cent to 4,500 crore in Q2 FY27.",
+    own = ("Revenue from operations rose 12.5 per cent to 4,500 crore in Q2 FY27, year on year.",
            ["Revenue from operations grew 12.5 per cent to 4,500 crore in Q2 FY27."])
     got = check_json(answer(management=[own] + GOOD_MANAGEMENT[1:]), CALL, version="v14")
     assert not got.problems and not [b.problem for b in got.bullets if b.problem]
@@ -181,9 +189,9 @@ def test_a_good_reply_in_its_own_words_passes_v14_and_the_fixtures_copied_first_
 # A change to any of them is a change to what the writer is told or the judge scores, so it is made on purpose: update the hash here in the
 # same commit, and say why on the job's issue (Anand, 27 Dec 2026, 18:34 IST: a criterion added to the brief alone passed every test).
 PINNED = {
-    "judge-brief-v14.md": "a96634842385e23fc906a177e758bb06ed130cca602f0862fbd0e26e9a71d81d",
-    "rubric-v14.md": "7ec839bb887e22c044c07c1ad335bdb37bea8b2872d52e241a8502bdd7cd3fe0",
-    "v14.md": "1738a8324350725ae4216c7965a5bc3c2614875858560d695bea9407a8eff7d3",
+    "judge-brief-v14.md": "d58ee9e6a0a1e06f9c7cd5c6f07f66e4d153f197195140cf4aa7512a8dcd203e",
+    "rubric-v14.md": "aaef94e95b917c2e63bd39a2be174dd705bfaca2266272466830c8d23ab7d9ba",
+    "v14.md": "ff644c333488c3e77b58d23dab03b98c42aba1cbebd178c0b6a0d044ce0c0c6b",
 }
 
 
@@ -210,3 +218,91 @@ def test_an_analysts_bullet_that_quotes_a_clear_request_passes_and_a_statement_f
 def test_a_hyphenated_term_counts_as_its_parts_as_rubric_line_7_says():
     assert "A hyphenated term counts as its parts;" in RUBRIC
     assert cs._words("widget sales rose year-on-year") == ["widget", "sales", "rose", "year", "on", "year"]
+
+
+# ------------------------------------------------------------------- the rubric's counted parts (Anand, 27 Dec 2026, 23:17 IST)
+# Made-up sentences, each searched against dev's stored transcripts (CLAUDE.md §6): found in none.
+WIDGET_GREW = "Widget revenue grew 14 per cent to 610 crore this quarter."
+WIDGET_THINK = "We think widget margins should hold near 20 per cent."
+WIDGET_EXPECT = "We expect widget sales to rise in the second half."
+
+
+@pytest.mark.parametrize("text, fails", [
+    ("Management said widget revenue rose 14 per cent to 610 crore.", True),                     # a change with a figure, no base
+    ("Management said widget revenue rose 14 per cent year on year to 610 crore.", False),
+    ("Management said widget revenue rose 14 per cent from 535 crore.", False),                   # from a figure is a base
+    ("Management said widget orders fell during the quarter.", False),                            # a direction with no figure needs none
+    ("Management said widget orders kept worsening, with the book at 610 crore.", False),
+    ("Management said widget revenue rose 14 per cent year on year, and widget margin rose 40 bps.", True),   # a base doesn't carry forward
+    ("Management said widget revenue rose 14 per cent and widget margin rose 40 bps, both year on year.", False),  # a list's base at its end
+    ("Management said its FY27 widget growth guidance is 12 per cent to 14 per cent.", False),    # a guide for a named full year
+    ("Management said widget margin stayed unchanged at its 20 per cent target.", False),         # a guide said to be unchanged
+    ("Management said 610 crore of widget growth opportunities are under review.", False),        # growth as a modifier
+    ("Management said widget capex may fall between 500 crore and 610 crore.", False),           # lands in a range
+])
+def test_rubric_line_5_a_change_with_a_figure_names_its_base(text, fails):
+    assert (cs.base_problem("management", text) is not None) is fails, text
+
+
+def test_the_base_check_leaves_an_analysts_question_to_the_judge():
+    assert cs.base_problem("analysts", "An analyst asked why widget revenue rose 14 per cent.") is None
+    assert cs.base_problem("unknown", "A participant said widget revenue rose 14 per cent.") is not None
+
+
+@pytest.mark.parametrize("text, quote, fails", [
+    ("Management said widget margins hold near 20 per cent.", WIDGET_THINK, True),               # the hedge dropped
+    ("Management said it thinks widget margins should hold near 20 per cent.", WIDGET_THINK, False),
+    ("Management said widget sales could rise in the second half.", WIDGET_EXPECT, True),         # weaker than "we expect"
+    ("Management said widget sales should rise in the second half.", WIDGET_EXPECT, True),
+    ("Management expects widget sales to rise in the second half.", WIDGET_EXPECT, False),
+    ("Management said it could not give a widget sales figure.", WIDGET_EXPECT, False),           # "could not" is no hedge
+])
+def test_rubric_line_3_a_hedge_is_kept_and_never_made_weaker(text, quote, fails):
+    assert (cs.hedge_problem("management", text, [quote]) is not None) is fails, text
+    assert cs.hedge_problem("analysts", text, [quote]) is None                                    # an analyst's limits stay with the judge
+
+
+def test_a_request_is_no_hedge():
+    assert cs.hedge_problem("unknown", "A participant asked about widget margins.", ["Could you explain widget margins?"]) is None
+
+
+def test_rubric_line_7_the_count_gives_pass_borderline_or_fail():
+    idx = cs.WordIndex("one two three four five six seven eight nine ten eleven twelve")
+    assert cs.copied_run_verdict("one two three four five six seven", idx) == "PASS"
+    assert cs.copied_run_verdict("one two three four five six seven eight and more", idx) == "BORDERLINE"
+    assert cs.copied_run_verdict("one two three four five six seven eight nine", idx) == "BORDERLINE"
+    assert cs.copied_run_verdict("one two three four five six seven eight nine ten", idx) == "FAIL"
+
+
+def test_code_lines_reports_every_counted_part_a_bullet_breaks():
+    idx = cs.WordIndex(WIDGET_GREW)
+    got = cs.code_lines("management", "Management said widget revenue rose 14 per cent to 610 crore.", [WIDGET_GREW], idx)
+    assert [(ln, v) for ln, v, _ in got] == [(5, "FAIL")]
+    copied = cs.code_lines("management", "Widget revenue grew 14 per cent to 610 crore this quarter.", [WIDGET_GREW], idx)
+    assert (7, "FAIL") in [(ln, v) for ln, v, _ in copied]
+
+
+def test_from_v14_a_management_bullet_with_no_base_or_a_dropped_hedge_fails_the_check():
+    call = with_turn(5, f"Ravi Rao: {WIDGET_GREW} {WIDGET_THINK} {WIDGET_EXPECT}")
+    assert first_management("Management said widget revenue rose 14 per cent to 610 crore.", WIDGET_GREW, call).startswith(
+        'a change ("rose") given with a figure and no base')
+    assert first_management("Management said widget margins hold near 20 per cent.", WIDGET_THINK, call).startswith(
+        'a hedge ("we think") in a quote that its text leaves out')
+    assert first_management("Management said widget sales could rise in the second half.", WIDGET_EXPECT, call).startswith(
+        'a weaker word ("could") than its quotes say')
+    assert first_management("Management said widget revenue rose 14 per cent to 610 crore.", WIDGET_GREW, call, version="v13") is None
+
+
+@pytest.mark.parametrize("reason", [
+    'a change ("rose") given with a figure and no base (rubric line 5)',
+    'a hedge ("we think") in a quote that its text leaves out (rubric line 3)',
+    'a weaker word ("could") than its quotes say (rubric line 3)',
+])
+def test_the_counted_parts_reasons_land_in_the_citation_category(reason):
+    assert categorise("rejected", reason) == ("citation", True)
+
+
+def test_the_brief_tells_the_judge_which_parts_code_decides():
+    template = (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
+    assert "## What code decides" in template and '"verdict": "PASS|FAIL"' in template
+    assert "Line 5: whether a change in a management or unknown bullet names its base." in template

@@ -86,6 +86,10 @@ phrases (`question_problem`). Revised in place (Anand, 27 Dec, 20:08 IST, "Build
 the rubric pinned at 9463da9 split on 17 of 99 verdicts over old summaries: the rubric now defines the passage (the quote's sentences and
 the sentence either side, in one turn), the reader and one rule for doubt for every line, holds every rule v13's prompt stated, and the
 judge brief asks each judge to list every reading it had to choose; from v14 the request no longer restates the quote rules of line 6.
+After the blind round 3 (rubric at 84883ce) split on 9 of 99 verdicts, 8 of them on parts a word can mark, those parts are code too
+(Anand, 27 Dec 2026, 23:17 IST, "Yes, build and test"): line 5's base of a change given with a figure (`base_problem`), line 3's hedges
+kept and never made weaker (`hedge_problem`) beside the extent words, and line 7's count as PASS, BORDERLINE or FAIL (`copied_run_verdict`);
+`code_lines` gives a judge round the code's verdicts, and the brief tells the judges not to rule on these parts.
 
 **Copied text** (2B-11c, #301; `apply_echo`). Visitors see only the quotes of verified citations, never a transcript's text
 (`CLAUDE.md` §1), and the Earnings calls tab shows a bullet in full, so a bullet may not carry the transcript's own words
@@ -507,6 +511,161 @@ def question_problem(kind: str, cited: Sequence[Cited], turns: Sequence[Turn], t
     return "quotes no question or request of the analyst's (rubric line 6: a question mark or a clear request is in a quote)"
 
 
+# ---------------------------------------------------------------------------------------- the rubric's counted parts (v14)
+# Anand's decision of 27 Dec 2026, 23:17 IST ("Yes, build and test"), after the blind round 3 of the rubric at 84883ce: two Sonnet judges
+# split on 9 of 99 verdicts, 8 of them on parts of a line that words can settle (6 on whether a change needs a base, 2 on which words are
+# extent words, 1 on a copied-run count). Those parts are code from `RUBRIC_FROM`, so every judge and every run decide them the same way,
+# and the judges rule only on what needs judgement. His two calls with it: a direction with no figure ("worsening", "a slowdown") names no
+# base, which loosens line 5 as one round 3 judge read it (CLAUDE.md §7; this is the reason, written next to the check), and "some" is
+# not an extent word. Measured before it went in: on the 171 calibration bullets every bullet these checks fail was failed by both judges,
+# and on 600 unseen stored bullets (v8 and v9) the base check fails 51, of which 5 are false alarms by the rubric's own words.
+CHANGE_WORD = re.compile(
+    r"\b(rose|rise|rises|risen|rising|grew|grow|grows|growing|grown|growth|increased?|increases|increasing|up|down|fell|fall|falls|fallen"
+    r"|falling|declined?|declines|declining|dropped|drop|drops|higher|lower|improved?|improves|improvement|expanded|expansion|contracted"
+    r"|contraction|jumped|jump|surged?|climbed|slipped|eased|moderated|compressed|compression|flat|unchanged|held|steady|stable)\b",
+    re.IGNORECASE)
+FLAT_WORDS = frozenset({"flat", "unchanged", "held", "steady", "stable"})
+FIGURE = re.compile(r"(?:(?<![A-Za-z0-9-])|(?<=INR)|(?<=Rs\.)|(?<=Rs)|(?<=USD)|(?<=US\$)|(?<=₹)|(?<=\$))\d")   # not the 6 of "KG-D6"
+BASE_WORDS = re.compile(
+    r"\b(?:year[- ](?:on|over)[- ]year|y-?o-?y|y-on-y|quarter[- ](?:on|to|over)[- ]quarter|q-?o-?q|q-on-q|q[- ]to[- ]q|sequential(?:ly)?"
+    r"|on a yearly basis|annual(?:ly)?|(?:on )?an? (?:quarterly|yearly|monthly|annual) basis|(?:a|per|every|each) (?:quarter|year|month|annum)"
+    r"|from\s+(?:\S+\s+){0,3}?(?:rs\.?\s?|inr\s?|usd\s?|₹\s?|\$\s?)?\S*\d|(?:a|one) year (?:earlier|ago|before)"
+    r"|(?:earlier|previous|prior|preceding|last) (?:year|quarter|period|guidance|guide|level|figure|estimate)|same (?:quarter|period)"
+    r"|than (?:in|the|a|last|q[1-4]|fy)|compared (?:with|to)|against|versus|vs\.?|over (?:the )?(?:last|previous|past|prior)"
+    r"|(?:over|against|from|than|vs\.?) (?:the )?[1-4]q|q[1-4] to q[1-4]|over q[1-4]|between q[1-4] and q[1-4]"
+    r"|full[- ]year|for the (?:full )?year|over the year|this year|next year|current year|(?:this|next|coming|current|the) (?:financial|fiscal) year"
+    r"|(?:for|in|over|during|of) (?:the )?(?:fy|financial year|fiscal)|cagr|times (?:nominal )?gdp"
+    r"|(?:in line with|ahead of|above|below) (?:the )?(?:industry|market|gdp)|(?:industry|market|system|sector)(?: growth)? plus)\b",
+    re.IGNORECASE)
+FULL_YEAR = re.compile(r"(?<!q[1-4] )(?<!h[12] )\bfy\s?'?\d{2,4}\b", re.IGNORECASE)     # FY27 is a full year; Q2 FY27 is not
+_CLAUSE = re.compile(r",\s*(?:and|while|but|with|whereas)\s+|;\s*|\s+and\s+", re.IGNORECASE)
+_GUIDE = re.compile(r"\b(?:guid\w*|target\w*|aspiration\w*|outlook|plan\w*|policy|range|band)\b", re.IGNORECASE)
+_PART_OF = re.compile(r"\bof (?:the|this|that) (?:fall|rise|growth|increase|decline|drop|gain|improvement)\b|\bwould have been\b", re.IGNORECASE)
+_RESTATED = re.compile(r"\b(?:adjusted|excluding|constant currency|like[- ]for[- ]like|underlying|reported basis)\b", re.IGNORECASE)
+_NOT_A_FIGURE = re.compile(r"\b(?:fy\s?'?\d{2,4}|q[1-4]|h[12]|(?:19|20)\d{2}|tier[- ]?\d"
+                           r"|\d+(?:\s?(?:to|-)\s?\d+)?\s(?:months?|years?|quarters?|days|weeks))\b", re.IGNORECASE)
+_PHRASAL = re.compile(r"\b(?:keeps?|kept|keeping|step(?:s|ped)?|sets?|made|makes?|making|pick(?:s|ed)?|ramp(?:s|ed)?|takes?|took|catch(?:es)?"
+                      r"|caught|signs?|signed|shows?|showed|lines?|lined|ends?|ended|ties?|tied|opens?|opened|breaks?|broke|scaled?|scales"
+                      r"|speeds?|sped)[ -]up\b|\bheld (?:back|up)\b|\b(?:up|down) to\b|\bup front\b|\bramp-up\b|\bup-?gradation\b", re.IGNORECASE)
+_MARGIN = re.compile(r"\b(?:margins?|ebitda|ebit|nims?|spreads?|multiple)\b", re.IGNORECASE)
+_GROWTH_AS_NOUN = re.compile(r"(?:opportunit|plan|strateg|capex|project|story|trajector|momentum|lever|engine|driver|path|ambition|agenda"
+                             r"|investment)", re.IGNORECASE)
+NEAR = 6                                              # line 5: a change is sized when a figure stands within this many words of it
+
+
+def _sized_change(clause: str) -> str | None:
+    """The change word of a clause that has a figure near it ("rose 26.5%", "a 1,047 crores rise"), or None. A period's label (FY27, Q2,
+    2026, Tier 2, "6 months") is no figure; "made up", "up to" and the like are no change; an expansion counts only for a margin."""
+    w = _PHRASAL.sub(" ", _NOT_A_FIGURE.sub(" ", clause)).split()
+    for i, x in enumerate(w):
+        m = CHANGE_WORD.search(x)
+        if m is None:
+            continue
+        word, nxt = m.group(1).lower(), (w[i + 1].lower() if i + 1 < len(w) else "")
+        if word in ("expanded", "expansion", "contracted", "contraction") and not _MARGIN.search(" ".join(w[max(0, i - 3):i])):
+            continue                                  # an expansion project or capacity, not a measure that grew
+        if word == "growth" and _GROWTH_AS_NOUN.match(nxt):
+            continue                                  # "growth opportunities", not a measure that grew
+        if word in ("fall", "falls") and nxt in ("between", "within", "in", "somewhere"):
+            continue                                  # a figure that will fall in a range lands there
+        if any(FIGURE.search(y) for y in w[max(0, i - NEAR):i + NEAR + 1]):
+            return word
+    return None
+
+
+def base_problem(kind: str, text: str) -> str | None:
+    """Rubric line 5's base, the counted part (v14 on): why a management or unknown bullet gives a change with a figure ("rose 26.5%") and
+    names no base, or None. A base is a comparison word (year on year, sequentially, against Q1, from a figure, a full year such as FY27)
+    in the change's clause or after it, so a list that ends "year on year" carries its base; a base given before a second change doesn't
+    carry to it. A direction with no figure ("worsening", "a slowdown") needs no base (Anand, 27 Dec 2026, 23:17 IST), nor does a
+    guide said to be unchanged, a part of a change named before it ("15 bps of the fall"), or the same change restated on another basis
+    (adjusted, in constant currency). An analysts bullet reports a question, so it isn't checked."""
+    if kind not in FIRM_LISTS:
+        return None
+    starts = [0] + [m.end() for m in _CLAUSE.finditer(text)]
+    ends = [m.start() for m in _CLAUSE.finditer(text)] + [len(text)]
+    based = False
+    for st, en in zip(starts, ends):
+        clause, rest = text[st:en], text[st:]
+        has = bool(BASE_WORDS.search(clause) or FULL_YEAR.search(clause))
+        word = _sized_change(clause)
+        if word is None:
+            based = based or has
+            continue
+        if (word in FLAT_WORDS and _GUIDE.search(clause)) or _PART_OF.search(clause) or (based and _RESTATED.search(clause)):
+            continue
+        if _GUIDE.search(clause) and (FULL_YEAR.search(text) or BASE_WORDS.search(text)):
+            continue                                  # a growth guide for a named year carries its base
+        if not (BASE_WORDS.search(rest) or FULL_YEAR.search(rest)):
+            return f'a change ("{word}") given with a figure and no base (rubric line 5)'
+        based = based or has
+    return None
+
+
+# Rubric line 3's hedges, the counted part (v14 on). The quote's side is the rubric's list; the text's side is wide, so only a text that
+# keeps no sign of doubt at all fails, except for the stance words (probably, we think...), which need a word of their own kind.
+HEDGE_QUOTE = re.compile(r"\b(we think|i think|we believe|i believe|we feel|should|could|might|likely|we hope|i hope|hopefully|possible"
+                         r"|possibly|probably|perhaps|early days)\b", re.IGNORECASE)
+HEDGE_TEXT = re.compile(r"\b(?:can|think|thinks|believe|believes|feel|feels|should|could|might|may|likely|unlikely|hope|hopes|hoped|hoping"
+                        r"|possible|possibly|probably|perhaps|early|not sure|uncertain|potential|tentative|estimates?|view|sees|aims?|try"
+                        r"|tries|trying|hopeful)\b", re.IGNORECASE)
+_STANCE = re.compile(r"\b(probably|likely|possibly|perhaps|hopefully|we think|i think|we believe|i believe|early days)\b", re.IGNORECASE)
+_DOUBT = r"\b(?:probabl|likel|possib|perhaps|may\b|might|could|uncertain|estimat|tentativ)"
+_BELIEF = r"\b(?:can|think|thinks|believ|feel|view|sees|could|might|may|should|likel|probabl|expects to)"
+_STANCE_KIN = {"probably": _DOUBT, "likely": _DOUBT, "possibly": _DOUBT, "perhaps": _DOUBT, "hopefully": r"\bhop|\baim|\btry",
+               "think": _BELIEF, "believe": _BELIEF, "days": r"\bearly"}
+WEAK_TEXT = re.compile(r"\b(could|might|may|possibly|possible|maybe)\b", re.IGNORECASE)
+WEAK_QUOTE = re.compile(r"\b(?:could|might|may|maybe|possib\w*|perhaps|uncertain\w*|not sure|chance|risk|potential\w*|can(?! you))\b",
+                        re.IGNORECASE)
+_NEGATED = re.compile(r"\b(?:could|might|may|can)\s*not\b|\bcouldn't\b|\bcannot\b|\bcan't\b", re.IGNORECASE)
+
+
+def hedge_problem(kind: str, text: str, passages: Sequence[str]) -> str | None:
+    """Rubric line 3's hedges, the counted part (v14 on): why a management or unknown bullet drops a hedge its quotes hold (`HEDGE_QUOTE`)
+    or says a point more weakly than they do ("could" for a speaker who said "we expect"), or None. A request ("could you") is no hedge.
+    An analysts bullet's limits stay with the judge, as do a warning or limit in the passage outside the quote."""
+    if kind not in FIRM_LISTS:
+        return None
+    quotes = [REQUEST.sub(" ", p) for p in passages]
+    for q in quotes:
+        if (m := HEDGE_QUOTE.search(q)) and not HEDGE_TEXT.search(text):
+            return f'a hedge ("{m.group(1).lower()}") in a quote that its text leaves out (rubric line 3)'
+        for m in _STANCE.finditer(q):
+            if not re.search(_STANCE_KIN[m.group(1).lower().split()[-1]], text, re.IGNORECASE):
+                return f'a hedge ("{m.group(1).lower()}") in a quote that its text leaves out (rubric line 3)'
+    if (w := WEAK_TEXT.search(_NEGATED.sub(" ", text))) and not any(WEAK_QUOTE.search(q) for q in quotes):
+        return f'a weaker word ("{w.group(1).lower()}") than its quotes say (rubric line 3)'
+    if re.search(r"\bshould\b", text, re.IGNORECASE) and not any(HEDGE_QUOTE.search(q) or WEAK_QUOTE.search(q) for q in quotes):
+        return 'a weaker word ("should") than its quotes say (rubric line 3)'
+    return None
+
+
+BORDERLINE_FROM = 8                                   # rubric line 7: 8 or 9 copied words in a row are BORDERLINE
+
+
+def copied_run_verdict(text: str, index: WordIndex) -> str:
+    """Rubric line 7's count as a verdict: PASS, BORDERLINE (8 or 9 words in a row) or FAIL (10 or more, `copied_run_problem`)."""
+    n = copied_run(text, index)
+    return "FAIL" if n > MAX_COPIED_WORDS else "BORDERLINE" if n >= BORDERLINE_FROM else "PASS"
+
+
+def code_lines(kind: str, text: str, passages: Sequence[str], index: WordIndex) -> list[tuple[int, str, str]]:
+    """Every counted part of the rubric that a bullet breaks, as (line, verdict, reason), for a judge round's code verdicts: the judges
+    don't rule on these parts, and a round's verdict on a bullet is the code's FAIL or BORDERLINE where it gives one. Line 6's question
+    form needs the call's turns, so `question_problem` is run where they are."""
+    out = []
+    if extra := summaries.unsupported_figures(text, list(passages)):
+        out.append((1, "FAIL", "numbers not in its cited passages: " + ", ".join(extra)))
+    for p in (firm_verb_problem(kind, text, passages), extent_word_problem(text, passages), hedge_problem(kind, text, passages)):
+        if p:
+            out.append((3, "FAIL", p))
+    if p := base_problem(kind, text):
+        out.append((5, "FAIL", p))
+    if (v := copied_run_verdict(text, index)) != "PASS":
+        out.append((7, v, f"copies {copied_run(text, index)} words in a row from the transcript"))
+    return out
+
+
 def rubric(version: str) -> str:
     """The rubric a version is judged on (v14 on), as sent in its prompt and its judge brief."""
     return (PROMPTS_DIR / f"rubric-{version}.md").read_text(encoding="utf-8")
@@ -781,7 +940,8 @@ def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping
                      or short_turn_extent_problem(text, [call.text[t.char_start:t.char_end] for t in hit])
                      or one_line_answer_problem(kind, hit, passages, own_terms_pass=own_terms_pass))
     if b.problem is None and words is not None:                                 # the rubric's code lines (v14 on)
-        b.problem = question_problem(kind, b.citations, call.turns, call.text) or copied_run_problem(text, words)
+        b.problem = (question_problem(kind, b.citations, call.turns, call.text) or copied_run_problem(text, words)
+                     or base_problem(kind, text) or hedge_problem(kind, text, passages))
     if b.problem is None:
         e = apply_echo(text, passages, transcript)
         problem = e.problem
@@ -836,7 +996,9 @@ REASON_PHRASES: dict[str, tuple[str, ...]] = {
                  r"an extent word \(.+\) in the short turn it rests on",
                  r"rests only on turns under \d+ characters",
                  r"its quotes lie in \d+ turns",
-                 r"quotes no question or request of the analyst's"),
+                 r"quotes no question or request of the analyst's",
+                 r"a hedge \(.+\) in a quote that its text leaves out", r"a weaker word \(.+\) than its quotes say",
+                 r"a change \(.+\) given with a figure and no base"),
     "format": (r"the lists aren't as asked", r"outside the lists", r"\d+ bullets under", r"has no bullets",
                r"isn't for this call", r"bullets in all, not at least", r"copies transcript text",
                r"the reply isn't the schema's JSON", r"isn't the schema's object", r"no bullets \(the reply lists none\)",

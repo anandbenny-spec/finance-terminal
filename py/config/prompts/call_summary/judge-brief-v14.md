@@ -21,11 +21,20 @@ The writer was given this rubric word for word. Judge on it and on nothing else.
 
 {{RUBRIC}}
 
+## What code decides
+Some parts of the rubric are counted, and code decides them, the same way for every judge and every run. Give no verdict on them, and don't count words: the round adds code's verdicts to yours.
+- Line 1: whether every figure in the text is in a quote.
+- Line 3: for the words in the quote, whether a hedge is kept and none is made firmer or weaker, in a management or unknown bullet, and whether an extent word is kept, in every bullet.
+- Line 5: whether a change in a management or unknown bullet names its base.
+- Line 6: whether an analysts bullet's quote holds the question or a request.
+- Line 7: how many words the text copies in a row. BORDERLINE is code's verdict on that count, so you don't use it.
+- Line 9: the counts.
+Everything else on these lines is yours: for example an analyst's hedges, a warning or limit in the passage outside the quote, an analysts bullet's base, or the subject, measure and period of a figure. If you think code got one of its parts wrong, say so in a NOTE, and don't fail the bullet for it.
+
 ## How to give verdicts
 For each bullet, read its text and its quotes, find the quotes in the transcript, and read the passage the rubric defines: the quote's sentences with the sentence just before and just after each, in the same turn. Test the bullet against rubric lines 1 to 7 on that passage alone.
-- PASS: it meets every line.
+- PASS: it meets every line, on the parts that are yours.
 - FAIL: it breaks a line; name the line's number. Where it breaks several, name the lowest-numbered and give the others in the reason.
-- BORDERLINE: only where line 7 names it (8 or 9 words copied in a row).
 - Where you can't tell whether a bullet meets a line, use the rubric's rule for doubt and decide PASS or FAIL. Then record a reading (below).
 - NOTE: something seems wrong that no rubric line covers. Don't fail the bullet for it. Describe it in one sentence, so the owner can decide whether the rubric needs a new line.
 
@@ -36,17 +45,17 @@ A reading is any point where the rubric's words didn't settle a verdict and you 
 
 ## What to write
 For each call, add to results/judge-results.json, a list with one entry per call:
-{"call": "<folder name>", "bullets": [{"n": 1, "verdict": "PASS|BORDERLINE|FAIL", "line": <rubric line number or null>, "reason": "<one sentence>", "note": "<one sentence, or empty>", "reading": "<one sentence, or empty>"}], "coverage": "PASS|FAIL", "coverage_reason": "<one sentence, or empty>", "coverage_reading": "<one sentence, or empty>"}
+{"call": "<folder name>", "bullets": [{"n": 1, "verdict": "PASS|FAIL", "line": <rubric line number or null>, "reason": "<one sentence>", "note": "<one sentence, or empty>", "reading": "<one sentence, or empty>"}], "coverage": "PASS|FAIL", "coverage_reason": "<one sentence, or empty>", "coverage_reading": "<one sentence, or empty>"}
 
 Number bullets from 1 in reply.json's order. Write every reason in your own words. Quote at most 7 words of the transcript in any reason.
 
 When all calls are done, write results/judge-summary.md with:
 - the model you ran on, and the time you finished
-- a table: call, bullets, PASS, BORDERLINE, FAIL, NOTE, coverage
-- one line per BORDERLINE, FAIL or NOTE: call, bullet number, rubric line, reason
+- a table: call, bullets, PASS, FAIL, NOTE, coverage
+- one line per FAIL or NOTE: call, bullet number, rubric line, reason
 - the totals
 - every reading you recorded, grouped by rubric line, each with the calls and bullets it decided
 
-A call passes this round only if it has no FAIL bullet and its coverage verdict is PASS. List BORDERLINE bullets and NOTEs without deciding them. That decision is the owner's.
+A call passes this round only if it has no FAIL bullet, from you or from code, and its coverage verdict is PASS. List NOTEs without deciding them. That decision is the owner's.
 
 Report the totals and the folder path. Don't say which calls you think were written by whom.
