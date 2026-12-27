@@ -373,6 +373,7 @@ def test_guard_class_drops_the_detail():
     "select 6.5 + 0",
     "select abs(-6.5)",
     "select coalesce(null, 6.5)",
+    "select max(6.5)",
     "select round(6.5, 1)",
     "select bank, 6.5 + 0 as repo_rate from policy_meetings",
 ])
@@ -392,6 +393,10 @@ def test_a_query_that_writes_its_own_value_as_a_column_is_caught(sql):
     "select bank from policy_meetings where policy_rate_change_bps < all (select 0)",
     "select meeting_date from policy_meetings where meeting_date = (select max(meeting_date) from policy_meetings)",
     "select count(*) as n from policy_meetings",
+    "select count(1) as n from policy_meetings",
+    "select count(0) as n from policy_meetings",
+    "select count('n') as n from policy_meetings",
+    "select sum(1) as n from policy_meetings",
     "select abs(policy_rate_change_bps) as move from policy_meetings",
     "select coalesce(null, policy_rate_pct) as r from policy_meetings",
     "select policy_rate_pct + 0 as r from policy_meetings",

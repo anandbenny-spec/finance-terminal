@@ -1,4 +1,5 @@
 """Citation mapping and number grounding."""
+from ft.ai import sqlguard
 from ft.ai.citations import locate_quote, map_api_citation, numbers_grounded
 
 DOC = "The Committee decided to lower the target range by 1/4 point.\n\nInflation remains   somewhat elevated. Inflation remains somewhat elevated."
@@ -57,7 +58,7 @@ def test_query_literals_and_tenors_are_allowed():
 
 
 # The guard wraps every query as SELECT * FROM (...) AS q LIMIT 200. That 200 is not a figure the database returned.
-GUARDED = "SELECT * FROM (SELECT bank, policy_rate_pct FROM policy_meetings) AS q LIMIT 200"
+GUARDED = sqlguard.guard("SELECT bank, policy_rate_pct FROM policy_meetings")
 
 
 def test_the_guards_added_limit_is_not_a_source():
