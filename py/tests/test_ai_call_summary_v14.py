@@ -105,7 +105,7 @@ def test_copied_run_folds_case_and_counts_names_and_figures_as_words():
 def test_an_analysts_bullet_that_quotes_only_the_lead_in_fails_from_v14_and_the_question_passes():
     call = with_turn(4, f"Anil Shah: {LEAD_IN} {QUESTION}")
     claim = "An analyst asked about the widget margin path for the second half."
-    assert first_analysts(claim, [LEAD_IN], call).startswith("quotes no question of the analyst's")
+    assert first_analysts(claim, [LEAD_IN], call).startswith("quotes no question or request of the analyst's")
     assert first_analysts(claim, [QUESTION], call) is None
     assert first_analysts(claim, [LEAD_IN], call, version="v13") is None
 
@@ -120,7 +120,7 @@ def test_the_question_check_reads_analyst_turns_only_and_only_for_the_analysts_l
 
 @pytest.mark.parametrize("reason, category", [
     ("copies 11 words in a row from the transcript (rubric line 7: 10 or more fail)", "format"),
-    ("quotes no question of the analyst's (rubric line 6: the question mark is in a quote)", "citation"),
+    ("quotes no question or request of the analyst's (rubric line 6: a question mark or a clear request is in a quote)", "citation"),
 ])
 def test_the_new_reasons_land_in_their_accuracy_category(reason, category):
     assert categorise("rejected", reason) == (category, True)
@@ -133,3 +133,38 @@ def test_a_good_reply_in_its_own_words_passes_v14_and_the_fixtures_copied_first_
     assert not got.problems and not [b.problem for b in got.bullets if b.problem]
     copied = check_json(answer(), CALL, version="v14").bullets[0].problem                 # the fixture's first bullet is its quote, word for word
     assert copied.startswith("copies 13 words in a row from the transcript")
+
+
+# ------------------------------------------------------------------------------------------------ the three files, pinned
+# A change to any of them is a change to what the writer is told or the judge scores, so it is made on purpose: update the hash here in the
+# same commit, and say why on the job's issue (Anand, 27 Dec 2026, 18:34 IST: a criterion added to the brief alone passed every test).
+PINNED = {
+    "judge-brief-v14.md": "4a41bf3abeb9934893e6c0e3ba72f33f78368633c38d8279a3e8658b166cbf16",
+    "rubric-v14.md": "17b31dbb6df41e929a922bc715b245b53b19901ba1d8fc2cb586099a86d22a0b",
+    "v14.md": "23a587473414d23841a2524621e50900fca55b654a96cc8d688bc7e2969da586",
+}
+
+
+@pytest.mark.parametrize("name", sorted(PINNED))
+def test_the_brief_the_rubric_and_the_prompt_are_pinned_byte_for_byte(name):
+    import hashlib
+    assert hashlib.sha256((DIR / name).read_bytes()).hexdigest() == PINNED[name], f"{name} changed: update PINNED on purpose"
+
+
+def test_the_codes_request_phrases_are_the_rubrics():
+    line6 = next(ln for ln in RUBRIC.splitlines() if ln.startswith("6. "))
+    listed = re.search(r"a clear request \(([^)]*)\)", line6).group(1).split(", ")
+    assert sorted(listed) == sorted(cs.REQUEST.pattern.split("(?:")[1].split(")")[0].split("|"))
+
+
+def test_an_analysts_bullet_that_quotes_a_clear_request_passes_and_a_statement_fails():
+    request = "Wanted to understand the widget margin path for the second half."               # made up, searched on dev: found in none
+    call = with_turn(4, f"Anil Shah: {LEAD_IN} {request}")
+    claim = "An analyst asked about the widget margin path for the second half."
+    assert first_analysts(claim, [request], call) is None
+    assert first_analysts(claim, [LEAD_IN], call).startswith("quotes no question or request of the analyst's")
+
+
+def test_a_hyphenated_term_counts_as_its_parts_as_rubric_line_7_says():
+    assert "A hyphenated term counts as its parts." in RUBRIC
+    assert cs._words("widget sales rose year-on-year") == ["widget", "sales", "rose", "year", "on", "year"]

@@ -81,7 +81,8 @@ writer prompt and the judge brief defined a good summary in two texts, so 24 of 
 the same words. From v14 every criterion is one numbered line of `rubric-v14.md`, sent word for word in the prompt and in the judge brief
 (`judge_brief`), with a test that both copies match; the judge fails a bullet only on a rubric line and marks anything else NOTE, for Anand
 to turn into a rubric line or not. The two lines a word can mark are code from `RUBRIC_FROM`: line 7, a copied run of 10 or more words
-(`copied_run_problem`), and line 6, an analysts bullet with no question mark in its analyst quotes (`question_problem`).
+(`copied_run_problem`), and line 6, an analysts bullet whose analyst quotes hold neither a question mark nor one of the rubric's request
+phrases (`question_problem`).
 
 **Copied text** (2B-11c, #301; `apply_echo`). Visitors see only the quotes of verified citations, never a transcript's text
 (`CLAUDE.md` §1), and the Earnings calls tab shows a bullet in full, so a bullet may not carry the transcript's own words
@@ -144,11 +145,14 @@ SHORT_ANSWER_FROM = 13
 # and the two lines a word can mark are also code: line 7 (`copied_run_problem`: a run of `MAX_COPIED_WORDS` + 1 or more words of the
 # transcript in the text) and line 6 (`question_problem`: an analysts bullet's analyst quotes hold no question mark). Measured on the 120
 # bullets of the two judged rounds: line 7 fails 13 (the v13 judge failed or flagged each it saw; the v11 judge, with no number, passed
-# its 10), and line 6 fails exactly the one bullet a judge failed for quoting an analyst's lead-in.
+# its 10), and line 6 fails exactly the one bullet a judge failed for quoting an analyst's lead-in. Line 6 takes a clear request as well as a
+# question mark (Anand, 27 Dec 2026, 18:34 IST: on dev, 437 of 5,764 analyst turns of 25 words or more have no question mark, and 139 of
+# those use request wording).
 RUBRIC_FROM = 14
 PROMPTS_DIR = PROMPTS / "call_summary"
 MAX_COPIED_WORDS = 9                                  # rubric line 7: 10 or more words in a row of the transcript fail (the prompt asks for 7 at most)
-_WORD = re.compile(r"[a-z0-9]+(?:[.,'][a-z0-9]+)*")
+_WORD = re.compile(r"[a-z0-9]+(?:[.,'][a-z0-9]+)*")       # a hyphen splits a word, as rubric line 7 says ("year-on-year" is 3)
+REQUEST = re.compile(r"\b(?:could you|can you|would you|wanted to understand|help us understand)\b", re.IGNORECASE)   # rubric line 6, its words
 SHORT_ANSWER_FIGURE = re.compile(r"\d")
 SHORT_ANSWER_PERIOD = re.compile(r"\b(?:FY\s?'?\d{2,4}|F'\d{2}|Q[1-4]|H[12]|(?:first|second)\s+half|full[- ]year|(?:this|next|coming|current)\s+(?:financial\s+|fiscal\s+)?(?:year|quarter|half)|(?:next|coming)\s+(?:few|couple\s+of|two|three)\s+(?:quarters|years|months)|for\s+the\s+year|(?:19|20)\d{2})\b", re.IGNORECASE)
 # A firm guidance verb in a bullet's text needs a quote in which a speaker is that firm (#178, the v8 round, 8 Nov 2026; Anand's ruling
@@ -490,12 +494,14 @@ def copied_run_problem(text: str, index: WordIndex) -> str | None:
 
 def question_problem(kind: str, cited: Sequence[Cited], turns: Sequence[Turn], text: str) -> str | None:
     """Rubric line 6 (v14 on): why an analysts bullet doesn't quote the analyst's question, or None: none of its quotes that lie in an
-    analyst's turn holds a question mark (`text`: the call's canonical text)."""
+    analyst's turn holds a question mark or one of the rubric's request phrases (`REQUEST`; `text`: the call's canonical text)."""
     if kind != "analysts":
         return None
     asked = [text[c.start:c.end] for c in cited
              if any(t.role == "analyst" and t.char_start <= c.start < t.char_end for t in turns)]
-    return None if any("?" in q for q in asked) else "quotes no question of the analyst's (rubric line 6: the question mark is in a quote)"
+    if any("?" in q or REQUEST.search(q) for q in asked):
+        return None
+    return "quotes no question or request of the analyst's (rubric line 6: a question mark or a clear request is in a quote)"
 
 
 def rubric(version: str) -> str:
@@ -827,7 +833,7 @@ REASON_PHRASES: dict[str, tuple[str, ...]] = {
                  r"an extent word \(.+\) in the short turn it rests on",
                  r"rests only on turns under \d+ characters",
                  r"its quotes lie in \d+ turns",
-                 r"quotes no question of the analyst's"),
+                 r"quotes no question or request of the analyst's"),
     "format": (r"the lists aren't as asked", r"outside the lists", r"\d+ bullets under", r"has no bullets",
                r"isn't for this call", r"bullets in all, not at least", r"copies transcript text",
                r"the reply isn't the schema's JSON", r"isn't the schema's object", r"no bullets \(the reply lists none\)",
