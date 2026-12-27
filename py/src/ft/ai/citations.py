@@ -76,12 +76,26 @@ def _numbers(s: str) -> list[Decimal]:
     return out
 
 
+# The guard wraps every accepted query as `SELECT * FROM (...) AS q LIMIT 200`. That 200 is the guard's cap, not a
+# figure the query or the rows hold, so it is not a source. A 200 written in the inner query still is.
+_GUARD_WRAP = re.compile(r"^\s*SELECT \* FROM \(.*\) AS q LIMIT 200\s*$", re.IGNORECASE | re.DOTALL)
+
+
+def _query_for_literals(sql: str) -> str:
+    """The guarded query without the outer LIMIT 200 the guard adds."""
+    s = sql.strip()
+    if _GUARD_WRAP.match(s):
+        return re.sub(r"\s+LIMIT 200\s*$", "", s, flags=re.IGNORECASE)
+    return sql
+
+
 def numbers_grounded(summary: str, rows: list[dict], sql: str = "") -> tuple[bool, list[str]]:
     """Every number in a one-line answer summary must come from the result rows (allowing the rounding the
     summary shows), be the row count, appear in a returned date, or be a literal in the guarded query itself
-    (a year in its filter). A number written with a sign must match a cell with that sign; an unsigned one
-    ("cut by 25 bps") may match either sign. Tenors ("10-year") aren't figures and are skipped. Otherwise the
-    route falls back to a plain 'N rows' summary rather than show a number the database didn't return."""
+    (a year in its filter). The LIMIT 200 the guard adds is not a literal of the query. A number written with a
+    sign must match a cell with that sign; an unsigned one ("cut by 25 bps") may match either sign. Tenors
+    ("10-year") aren't figures and are skipped. Otherwise the route falls back to a plain 'N rows' summary
+    rather than show a number the database didn't return."""
     cells: list[Decimal] = []
     texts: list[str] = []
     for r in rows:
@@ -93,7 +107,7 @@ def numbers_grounded(summary: str, rows: list[dict], sql: str = "") -> tuple[boo
             else:
                 texts.append(str(v))
                 cells.extend(_numbers(str(v)))
-    allowed_extra = {Decimal(len(rows)), *_numbers(sql)}
+    allowed_extra = {Decimal(len(rows)), *_numbers(_query_for_literals(sql))}
     bad = []
     for m in _NUM.finditer(summary):
         token = m.group()

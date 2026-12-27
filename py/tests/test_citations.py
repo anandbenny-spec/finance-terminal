@@ -1,4 +1,5 @@
 """Citation mapping and number grounding."""
+from ft.ai import sqlguard
 from ft.ai.citations import locate_quote, map_api_citation, numbers_grounded
 
 DOC = "The Committee decided to lower the target range by 1/4 point.\n\nInflation remains   somewhat elevated. Inflation remains somewhat elevated."
@@ -54,3 +55,25 @@ def test_query_literals_and_tenors_are_allowed():
     assert numbers_grounded("Since 2025, RBI cut the repo rate by 25 bps.", ROWS, sql)[0]
     assert numbers_grounded("Since 2025, RBI cut the repo rate by 25 bps.", ROWS) == (False, ["2025"])
     assert numbers_grounded("The 10-year yield rose after RBI cut by 25 bps.", ROWS)[0]
+
+
+# The guard wraps every query as SELECT * FROM (...) AS q LIMIT 200. That 200 is not a figure the database returned.
+GUARDED = sqlguard.guard("SELECT bank, policy_rate_pct FROM policy_meetings")
+
+
+def test_the_guards_added_limit_is_not_a_source():
+    ok, bad = numbers_grounded("The figure was 200.", ROWS, GUARDED)
+    assert not ok and bad == ["200"]
+    assert numbers_grounded("RBI cut the repo rate by 25 bps to 5.25%.", ROWS, GUARDED)[0]
+
+
+def test_the_row_count_still_grounds_when_it_is_200():
+    rows = [{"n": 1}] * 200
+    assert numbers_grounded("200 rows returned.", rows, GUARDED)[0]
+    assert numbers_grounded("200 rows returned.", ROWS, GUARDED) == (False, ["200"])
+
+
+def test_a_real_200_in_the_rows_or_the_query_still_grounds():
+    assert numbers_grounded("The figure was 200.", [{"n": 200}], GUARDED)[0]
+    inner = "SELECT * FROM (SELECT * FROM market_daily WHERE value = 200) AS q LIMIT 200"
+    assert numbers_grounded("The figure was 200.", ROWS, inner)[0]
