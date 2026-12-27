@@ -67,14 +67,52 @@ def test_a_brief_whose_template_lost_the_rubric_place_is_refused(tmp_path, monke
         cs.judge_brief("v14", "x")
 
 
-def test_v14_states_each_criterion_once_and_its_counts_match_the_codes_ranges():
+def prompt_outside_rubric() -> str:
     t = V14.text
-    assert "2 or 3" not in t and "usually 3 or 4" not in t                                # the count v13 stated against the instruction's
-    assert "rubric line 8" in t and "rubric line 7 gives the limit" in t
-    lo = dict(zip(cs.LISTS, (r[0] for r in cs.ranges(role_held=False, has_unknown=True)), strict=True))
-    found = re.findall(r'at least (\d+) "(\w+)"', t)
-    assert found and all(int(n) == lo[k] for n, k in found)
-    assert "Second, each outlook management gave" in V13.text and "Second, each outlook management gave" not in t
+    assert t.count(RUBRIC.strip()) == 1
+    return t.replace(RUBRIC.strip(), "")
+
+
+RULE_WORDS = ("largely", "mostly", "excluding", "reiterat", "consolidated", "standalone", "we think", "hedge", "never",
+              "words in a row", "40 words", "at least")
+
+
+def test_every_rule_lives_in_the_rubric_and_the_prompt_keeps_only_task_format_and_advice():
+    """Anand, 27 Dec, 20:08 IST, "Build the root-cause fix": a rule stated in two texts is a gap two readers fill two ways."""
+    own = prompt_outside_rubric().lower()
+    assert not [w for w in RULE_WORDS if w in own], [w for w in RULE_WORDS if w in own]
+    assert "Rules:" not in own and "nothing outside it is a rule" in own
+    assert "rubric line 8" in own and "Second, each outlook management gave" in V13.text
+
+
+def test_the_rubric_defines_the_passage_the_reader_and_doubt_once_and_borderline_only_on_line_7():
+    assert RUBRIC.count("The passage: the quote's sentences, with the sentence just before and the sentence just after each, in the same turn.") == 1
+    assert RUBRIC.count("Lines 1 to 7 are judged on the passage alone") == 1
+    assert "the bullet fails if the reader could take away something the speaker didn't mean, and passes if not" in RUBRIC
+    assert "BORDERLINE is used only where line 7 names it." in RUBRIC
+    template = (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
+    assert "can't tell whether it meets a line; name the line" not in template    # round 1's "unsure" BORDERLINE
+    assert "BORDERLINE: only where line 7 names it" in template
+
+
+def test_the_codes_word_lists_are_the_rubrics():
+    line = {int(ln.split(".")[0]): ln for ln in RUBRIC.splitlines() if re.match(r"\d+\. ", ln)}
+    extent = re.findall(r"[a-z]+(?: [a-z]+)?", cs.EXTENT_QUOTE.pattern.split("(", 1)[1].split(")")[0])
+    assert extent and all(w in line[3] for w in extent), [w for w in extent if w not in line[3]]
+    assert "consolidated or standalone" in line[2]
+
+
+def test_the_brief_asks_each_judge_for_every_reading_it_had_to_choose():
+    template = (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
+    assert "## Readings" in template and '"reading": "<one sentence, or empty>"' in template
+    assert '"coverage_reading"' in template and "every reading you recorded" in template
+
+
+def test_from_v14_the_request_leaves_the_quote_rules_to_the_rubric():
+    v14 = cs.structured_request(CALL, V14, S14).instruction
+    v13 = cs.structured_request(CALL, V13, S13).instruction
+    rule = "An \"analysts\" bullet's quote is the analyst's question itself."
+    assert rule in v13 and rule not in v14
 
 
 def test_v14_runs_as_v13_and_the_task_still_asks_for_v11():
@@ -139,9 +177,9 @@ def test_a_good_reply_in_its_own_words_passes_v14_and_the_fixtures_copied_first_
 # A change to any of them is a change to what the writer is told or the judge scores, so it is made on purpose: update the hash here in the
 # same commit, and say why on the job's issue (Anand, 27 Dec 2026, 18:34 IST: a criterion added to the brief alone passed every test).
 PINNED = {
-    "judge-brief-v14.md": "4a41bf3abeb9934893e6c0e3ba72f33f78368633c38d8279a3e8658b166cbf16",
-    "rubric-v14.md": "17b31dbb6df41e929a922bc715b245b53b19901ba1d8fc2cb586099a86d22a0b",
-    "v14.md": "23a587473414d23841a2524621e50900fca55b654a96cc8d688bc7e2969da586",
+    "judge-brief-v14.md": "fca3a062267683c879a3814b542c4a835e61bf2fda933434588d930df55a5f77",
+    "rubric-v14.md": "0275792713dcec8abc4a0a860f9db466660d8558f82d4c45f6646667d3a3456b",
+    "v14.md": "48a6f8bfe7405fb2992def8486115bbdb8dea0e7761c03e148dab67d1aa01fdf",
 }
 
 

@@ -82,7 +82,10 @@ the same words. From v14 every criterion is one numbered line of `rubric-v14.md`
 (`judge_brief`), with a test that both copies match; the judge fails a bullet only on a rubric line and marks anything else NOTE, for Anand
 to turn into a rubric line or not. The two lines a word can mark are code from `RUBRIC_FROM`: line 7, a copied run of 10 or more words
 (`copied_run_problem`), and line 6, an analysts bullet whose analyst quotes hold neither a question mark nor one of the rubric's request
-phrases (`question_problem`).
+phrases (`question_problem`). Revised in place (Anand, 27 Dec, 20:08 IST, "Build the root-cause fix") after two blind Sonnet judges of
+the rubric pinned at 9463da9 split on 17 of 99 verdicts over old summaries: the rubric now defines the passage (the quote's sentences and
+the sentence either side, in one turn), the reader and one rule for doubt for every line, holds every rule v13's prompt stated, and the
+judge brief asks each judge to list every reading it had to choose; from v14 the request no longer restates the quote rules of line 6.
 
 **Copied text** (2B-11c, #301; `apply_echo`). Visitors see only the quotes of verified citations, never a transcript's text
 (`CLAUDE.md` §1), and the Earnings calls tab shows a bullet in full, so a bullet may not carry the transcript's own words
@@ -330,7 +333,7 @@ def structured_request(call: CallDoc, prompt: Prompt, schema: dict | None, *, no
     elif strict:                                      # v11 (#178, pick 6): the required lists, stated plainly
         lines.append(f'This call\'s roles are read, so the reply must hold at least {rng[0][0]} "management" bullets and at least '
                      f'{rng[1][0]} "analysts" bullets, or it can\'t be published.')
-    if strict:
+    if strict and (version_no(prompt.version) or 0) < RUBRIC_FROM:     # from v14 rubric line 6 states this, and only there
         lines.append("An \"analysts\" bullet's quote is the analyst's question itself. A \"management\" or \"unknown\" bullet has "
                      "exactly one quote, from one turn.")
     if has_unknown and not call.role_held:
