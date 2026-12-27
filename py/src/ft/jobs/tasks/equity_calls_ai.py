@@ -1189,10 +1189,12 @@ class EquityCallsAi(BatchSteps, Task):
             answers = cs.answer_turns(turns)
             for path, a, b in tx.execute("""select claim_path, char_start, char_end from core.ai_citation
                                              where ai_output_id = %s order by citation_no""", (out_id,)).fetchall():
-                kind = bullets[int(path.rsplit("/", 1)[1])].get("list")
+                bullet = bullets[int(path.rsplit("/", 1)[1])]
+                kind = bullet.get("list")
                 if kind not in cs.LISTS:
                     roles.append(f"{w.target}: {path} sits under no list")
-                elif problem := cs.role_problem(kind, [summaries.Cited(w.document_id, a, b, "stored")], turns, answers):
+                elif problem := cs.role_problem(kind, [summaries.Cited(w.document_id, a, b, "stored")], turns, answers,
+                                                bullet.get("text") or ""):
                     roles.append(f"{w.target}: {path}: {problem}")
         out.append(Check("outputs_stored", not wrong, "; ".join(wrong) or f"{len(published)} published, every bullet cited"))
         out.append(Check("citation_roles", not roles, "; ".join(roles) or
