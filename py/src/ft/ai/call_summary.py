@@ -76,6 +76,13 @@ caught 1 true slip among the round's 88 bullets and 7 sound ones). Its one code 
 (`MODEL_OF`, `EFFORT_OF`, `MAX_TOKENS_OF`), and the task's current version stays v11 (`equity_calls_ai.PROMPT_VERSION`), so nothing
 asks for v13 until a run is approved.
 
+**v14: one rubric** (27 Dec 2026; Anand's decision of 27 Dec, 18:16 IST, "Build the rubric"). Both judged rounds failed for one cause: the
+writer prompt and the judge brief defined a good summary in two texts, so 24 of the judge's 26 findings were rules the writer never saw in
+the same words. From v14 every criterion is one numbered line of `rubric-v14.md`, sent word for word in the prompt and in the judge brief
+(`judge_brief`), with a test that both copies match; the judge fails a bullet only on a rubric line and marks anything else NOTE, for Anand
+to turn into a rubric line or not. The two lines a word can mark are code from `RUBRIC_FROM`: line 7, a copied run of 10 or more words
+(`copied_run_problem`), and line 6, an analysts bullet with no question mark in its analyst quotes (`question_problem`).
+
 **Copied text** (2B-11c, #301; `apply_echo`). Visitors see only the quotes of verified citations, never a transcript's text
 (`CLAUDE.md` §1), and the Earnings calls tab shows a bullet in full, so a bullet may not carry the transcript's own words
 (on dev, 65% of v5's bullets were a short paraphrase followed by the cited passage verbatim). A run of more than
@@ -98,7 +105,7 @@ from datetime import date
 
 from ft.ai import summaries
 from ft.ai.citations import locate_quote
-from ft.ai.client import OPUS, Prompt, Reply, Request, Source
+from ft.ai.client import OPUS, PROMPTS, Prompt, Reply, Request, Source
 from ft.ai.summaries import Bullet, Checked, Cited
 from ft.engines.document.text import normalize_inline
 
@@ -120,9 +127,9 @@ MAX_QUOTES = 3                                        # quotes a bullet may rest
 # version up to v9 runs on the task's own settings (Haiku 5.5, effort low, 8,000 tokens): a version listed here names its own, and
 # every other version is exactly as it ran. **v11 is v9's text plus the Fable review's picks, on Opus 5.5 at effort high with 16,000
 # tokens** (adaptive thinking counts towards them), the last round of the summary gate.
-MODEL_OF = {"v11": OPUS, "v13": OPUS}                 # the model of a prompt version that doesn't run on the task's (Haiku 5.5)
-EFFORT_OF = {"v11": "high", "v13": "high"}            # its `output_config.effort` where it isn't the task's (low); Opus 5.5's default is medium
-MAX_TOKENS_OF = {"v11": 16_000, "v13": 16_000}        # its `max_tokens` where it isn't the task's (8,000)
+MODEL_OF = {"v11": OPUS, "v13": OPUS, "v14": OPUS}    # the model of a prompt version that doesn't run on the task's (Haiku 5.5)
+EFFORT_OF = {"v11": "high", "v13": "high", "v14": "high"}  # its `output_config.effort` where it isn't the task's (low); Opus 5.5's default is medium
+MAX_TOKENS_OF = {"v11": 16_000, "v13": 16_000, "v14": 16_000}  # its `max_tokens` where it isn't the task's (8,000)
 STRICT_FROM = 11                                      # prompt versions from v11 get checks A to G below and state the required lists plainly
 ONE_PASSAGE_LISTS = ("management", "unknown")         # checks F and G: the lists whose bullets state what a speaker claims (an analysts bullet keeps the question and its answer)
 SHORT_TURN = 1_000                                    # check D: a cited turn of at most this many characters is searched whole for an extent word
@@ -132,6 +139,16 @@ ONE_LINE = 150                                        # check E: a management bu
 # the question set, so it stands as a management bullet; a bare "yes, mostly" or "no, that is a one-off" still fails. Narrowed with his OK
 # (CLAUDE.md §7). v11 and v12 keep check E exactly as it was.
 SHORT_ANSWER_FROM = 13
+# The rubric (27 Dec 2026; Anand's decision of 27 Dec, 18:16 IST, "Build the rubric"). From v14 every criterion a summary is judged on is one
+# numbered line of config/prompts/call_summary/rubric-<version>.md, sent word for word in the prompt and in the judge brief (`judge_brief`),
+# and the two lines a word can mark are also code: line 7 (`copied_run_problem`: a run of `MAX_COPIED_WORDS` + 1 or more words of the
+# transcript in the text) and line 6 (`question_problem`: an analysts bullet's analyst quotes hold no question mark). Measured on the 120
+# bullets of the two judged rounds: line 7 fails 13 (the v13 judge failed or flagged each it saw; the v11 judge, with no number, passed
+# its 10), and line 6 fails exactly the one bullet a judge failed for quoting an analyst's lead-in.
+RUBRIC_FROM = 14
+PROMPTS_DIR = PROMPTS / "call_summary"
+MAX_COPIED_WORDS = 9                                  # rubric line 7: 10 or more words in a row of the transcript fail (the prompt asks for 7 at most)
+_WORD = re.compile(r"[a-z0-9]+(?:[.,'][a-z0-9]+)*")
 SHORT_ANSWER_FIGURE = re.compile(r"\d")
 SHORT_ANSWER_PERIOD = re.compile(r"\b(?:FY\s?'?\d{2,4}|F'\d{2}|Q[1-4]|H[12]|(?:first|second)\s+half|full[- ]year|(?:this|next|coming|current)\s+(?:financial\s+|fiscal\s+)?(?:year|quarter|half)|(?:next|coming)\s+(?:few|couple\s+of|two|three)\s+(?:quarters|years|months)|for\s+the\s+year|(?:19|20)\d{2})\b", re.IGNORECASE)
 # A firm guidance verb in a bullet's text needs a quote in which a speaker is that firm (#178, the v8 round, 8 Nov 2026; Anand's ruling
@@ -440,6 +457,61 @@ def own_terms(passage: str) -> bool:
     return bool(SHORT_ANSWER_FIGURE.search(SHORT_ANSWER_PERIOD.sub(" ", passage)))      # a period's own digits ("H2", "FY27") aren't a figure
 
 
+def _words(s: str) -> list[str]:
+    return _WORD.findall(summaries.match_form(s).lower())
+
+
+class WordIndex:
+    """The transcript's words (`_words`) with where each word stands, for `copied_run`."""
+    def __init__(self, transcript: str):
+        self.words = _words(transcript)
+        self.at: dict[str, list[int]] = {}
+        for j, w in enumerate(self.words):
+            self.at.setdefault(w, []).append(j)
+
+
+def copied_run(text: str, index: WordIndex) -> int:
+    """The longest run of words in a row that `text` shares with the transcript (case, curly quotes and dashes folded)."""
+    w, tw, best = _words(text), index.words, 0
+    for i in range(len(w)):
+        for j in index.at.get(w[i], ()):
+            k = 0
+            while i + k < len(w) and j + k < len(tw) and w[i + k] == tw[j + k]:
+                k += 1
+            best = max(best, k)
+    return best
+
+
+def copied_run_problem(text: str, index: WordIndex) -> str | None:
+    """Rubric line 7 (v14 on): why a bullet's text copies too many words of the transcript in a row, or None."""
+    n = copied_run(text, index)
+    return f"copies {n} words in a row from the transcript (rubric line 7: 10 or more fail)" if n > MAX_COPIED_WORDS else None
+
+
+def question_problem(kind: str, cited: Sequence[Cited], turns: Sequence[Turn], text: str) -> str | None:
+    """Rubric line 6 (v14 on): why an analysts bullet doesn't quote the analyst's question, or None: none of its quotes that lie in an
+    analyst's turn holds a question mark (`text`: the call's canonical text)."""
+    if kind != "analysts":
+        return None
+    asked = [text[c.start:c.end] for c in cited
+             if any(t.role == "analyst" and t.char_start <= c.start < t.char_end for t in turns)]
+    return None if any("?" in q for q in asked) else "quotes no question of the analyst's (rubric line 6: the question mark is in a quote)"
+
+
+def rubric(version: str) -> str:
+    """The rubric a version is judged on (v14 on), as sent in its prompt and its judge brief."""
+    return (PROMPTS_DIR / f"rubric-{version}.md").read_text(encoding="utf-8")
+
+
+def judge_brief(version: str, round_label: str) -> str:
+    """The judge brief of a version's round: its template with the version's rubric put in word for word, so the judge scores the lines
+    the writer was given and nothing else (`round_label`: the round's name and date, as the brief's title shows it)."""
+    template = (PROMPTS_DIR / f"judge-brief-{version}.md").read_text(encoding="utf-8")
+    if template.count("{{RUBRIC}}") != 1:
+        raise ValueError(f"judge-brief-{version}.md must hold the rubric's place exactly once")
+    return template.replace("{{RUBRIC}}", rubric(version).strip()).replace("{{ROUND}}", round_label)
+
+
 def version_no(version: str | None) -> int | None:
     """A prompt version's number ("v13" -> 13), or None for a name that isn't "v" and digits."""
     m = re.fullmatch(r"v(\d+)", version or "")
@@ -640,7 +712,7 @@ def _short(s: str, n: int = 100) -> str:
 
 
 def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping: Counter, *, strict: bool = False,
-                 own_terms_pass: bool = False) -> Bullet:
+                 own_terms_pass: bool = False, words: WordIndex | None = None) -> Bullet:
     """One bullet of a structured reply: its quotes found in our copy of the transcript (each exactly once, in one place), then
     the rules every bullet gets: only figures its quoted passages hold, the role rules, and the copied-text rule on its text.
     `strict` (prompts from v11, `STRICT_FROM`): also one quote (G) from one turn (F) for a management or unknown bullet, checks A to E,
@@ -699,6 +771,8 @@ def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping
         b.problem = (scope_word_problem(text, passages) or timing_problem(text, passages) or cause_problem(text, passages)
                      or short_turn_extent_problem(text, [call.text[t.char_start:t.char_end] for t in hit])
                      or one_line_answer_problem(kind, hit, passages, own_terms_pass=own_terms_pass))
+    if b.problem is None and words is not None:                                 # the rubric's code lines (v14 on)
+        b.problem = question_problem(kind, b.citations, call.turns, call.text) or copied_run_problem(text, words)
     if b.problem is None:
         e = apply_echo(text, passages, transcript)
         problem = e.problem
@@ -716,12 +790,14 @@ def check_json(answer, call: CallDoc, *, version: str | None = None) -> Checked:
     mapping: Counter = Counter()
     strict = version is not None and strict_of(version)
     own_terms_pass = strict and (version_no(version) or 0) >= SHORT_ANSWER_FROM
+    words = WordIndex(call.text) if strict and (version_no(version) or 0) >= RUBRIC_FROM else None
     rows = answer.get("bullets") if isinstance(answer, dict) else None
     if not isinstance(rows, list):
         return Checked(TASK, [], ["the reply isn't the schema's JSON ({bullets: [...]})"], mapping)
     transcript = summaries.match_form(call.text)
     answers = answer_turns(call.turns)
-    bullets = [_json_bullet(raw, call, transcript, answers, mapping, strict=strict, own_terms_pass=own_terms_pass) for raw in rows]
+    bullets = [_json_bullet(raw, call, transcript, answers, mapping, strict=strict, own_terms_pass=own_terms_pass, words=words)
+               for raw in rows]
     bullets.sort(key=lambda b: LISTS.index(b.section) if b.section in LISTS else len(LISTS))   # the lists in order; stable
     problems = []
     if not bullets:
@@ -750,10 +826,12 @@ REASON_PHRASES: dict[str, tuple[str, ...]] = {
                  r"a cause \(.+\) that none of its quotes gives",
                  r"an extent word \(.+\) in the short turn it rests on",
                  r"rests only on turns under \d+ characters",
-                 r"its quotes lie in \d+ turns"),
+                 r"its quotes lie in \d+ turns",
+                 r"quotes no question of the analyst's"),
     "format": (r"the lists aren't as asked", r"outside the lists", r"\d+ bullets under", r"has no bullets",
                r"isn't for this call", r"bullets in all, not at least", r"copies transcript text",
                r"the reply isn't the schema's JSON", r"isn't the schema's object", r"no bullets \(the reply lists none\)",
                r"\d+ bullets in the list", r"\d+ quotes, not 1 to",
-               r"\d+ quotes, and a (?:management|unknown) bullet rests on exactly one"),
+               r"\d+ quotes, and a (?:management|unknown) bullet rests on exactly one",
+               r"copies \d+ words in a row from the transcript"),
 }
