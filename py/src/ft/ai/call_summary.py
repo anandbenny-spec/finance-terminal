@@ -324,7 +324,7 @@ def answer_turns(turns: Sequence[Turn]) -> set[int]:
 
 # Speaker matching for `role_problem`. A bullet names a person of this call under these rules:
 # 1. Compare without case. Drop dots and apostrophes, so "S.K. Kumar" and "S K Kumar" are the same tokens.
-# 2. Drop a leading title: Mr, Ms, Mrs, Dr, Shri, Smt, Sh, Sri, Prof, Professor, with or without a period.
+# 2. Drop titles wherever they stand: Mr, Ms, Mrs, Dr, Shri, Smt, Sh, Sri, Prof, Professor, with or without a period.
 # 3. The full name matches when every token matches in order. A one-letter token is an initial and matches a longer
 #    token that starts with that letter, in the same place ("R. Rao" = "Ravi Rao", "Ravi R." = "Ravi Rao").
 # 4. A last name alone, or a title plus last name ("Rao", "Mr. Rao"), names a speaker when exactly one speaker of
