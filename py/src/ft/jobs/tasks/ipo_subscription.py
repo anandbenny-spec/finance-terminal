@@ -11,7 +11,8 @@ today and of the past alike. The alternative, a second request a day for the sam
 Which records. A daily run, and a refresh, read the records of the issues that are open or awaiting listing, that
 listed in the last `RECENT_DAYS` days, or whose opening day has come; the run skips when there is none. A backfill
 reads the records of every issue opened from `since` (at the earliest 1 Jan 2016) to `until`. A record already stored
-as a book's raw file is not read again, so a re-run reads nothing and changes nothing.
+as an ok or empty book's raw file is not read again. A broken book's record is, so a better reader releases it; while
+it is still broken nothing is written. A re-run therefore changes nothing.
 
 Rules (Spec 03 §5.4 and #690):
 - A record belongs to an issue when its URL names the issue's symbol (series EQ or BE) and its offer period overlaps
@@ -201,7 +202,8 @@ class IpoSubscription(Task):
                  from core.raw_file f join core.source s on s.id = f.source_id
                  left join ops.http_cache c on c.url = f.source_url and c.sha256 = f.sha256
                 where s.key = 'nse' and f.source_url = any(%s)
-                  and not exists (select 1 from ipo.subscription_book b where b.raw_file_id = f.id)
+                  and not exists (select 1 from ipo.subscription_book b
+                                   where b.raw_file_id = f.id and b.state <> 'broken')
                 order by f.fetched_at, f.id""", (list(by_url),)).fetchall()
         records: dict[int, list[Record]] = {}
         for raw_id, url, fetched_at, seen_at in files:
@@ -230,7 +232,8 @@ class IpoSubscription(Task):
                 self._insert(tx, c, fx)
             else:
                 st_state, st_as_on, st_at, st_raw = stored
-                if (st_as_on or datetime.min.replace(tzinfo=INDIA), st_at, st_raw) >= c.order:
+                released = st_state == "broken" and st_raw == c.raw_file_id and c.book.state != "broken"
+                if not released and (st_as_on or datetime.min.replace(tzinfo=INDIA), st_at, st_raw) >= c.order:
                     continue                              # the stored book is as new or newer
                 cats = {r[0] for r in tx.execute(
                     "select category from ipo.subscription where issue_id = %s and book_date = %s",

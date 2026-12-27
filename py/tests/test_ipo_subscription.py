@@ -379,6 +379,26 @@ def test_a_held_book_has_its_row_and_no_category_rows(s3, clean):
     assert code == 0 and tr[0] == "success", tr
     assert books()[0][2:4] == ("broken", True)
     assert q("select count(*) from ipo.subscription where issue_id = %s", i) == [(0,)]
+    # read again on the next run, in case the reader can now read it; still broken, so nothing is written
+    code, tr, checks = go()
+    assert code == 0 and tr[1] == 0 and "1 records read" in checks["records_read"]["detail"], tr
+    assert books()[0][2:4] == ("broken", True)
+
+
+@pytest.mark.db
+def test_a_held_book_is_released_once_the_reader_can_read_its_record(s3, clean, monkeypatch):
+    i = issue("ZQQUOTE")
+    wrapped = rows()
+    wrapped[1] = cell("1", "Qualified Institutional Buyers(QIBs)", '"4000000"', '"48000000"', '"12"')
+    raw = stored_record("ZQQUOTE", reply("ZQQUOTE", book=wrapped))
+    monkeypatch.setattr(sub.dt, "_quoted", lambda value: None)     # the reader as it was: any quote held the book
+    code, tr, _checks = go()
+    assert code == 0 and books() == [("ZQQUOTE", date(2026, 12, 24), "broken", True, raw)], tr
+    monkeypatch.undo()
+    code, tr, checks = go()
+    assert code == 0 and books() == [("ZQQUOTE", date(2026, 12, 24), "ok", False, raw)], tr
+    assert q("select count(*), bool_and(is_final) from ipo.subscription where issue_id = %s", i) == [(6, True)]
+    assert checks["books_whole"]["passed"] and checks["held"]["passed"]
 
 
 @pytest.mark.db
