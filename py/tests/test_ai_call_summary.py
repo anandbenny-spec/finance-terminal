@@ -353,6 +353,98 @@ def test_a_bullet_with_a_good_and_a_bad_citation_is_dropped_whole():
     assert not got.ok and got.dropped[0].problem.startswith("a management bullet cites a turn whose role is analyst")
 
 
+def _named(claim: str):
+    """The good reply with its first management bullet naming someone, still citing Ravi Rao's revenue sentence."""
+    return run(lists(TEXT, management=[(claim, [REVENUE])] + GOOD_MANAGEMENT[1:]))
+
+
+def test_a_bullet_naming_someone_who_did_not_speak_the_cited_turn_is_dropped():
+    # The quote is management's, so the role check alone lets it through. Meera Iyer did not speak that turn.
+    for claim in (
+        "Meera Iyer said revenue from operations grew 12.5 per cent.",
+        "Mr. Iyer said revenue from operations grew 12.5 per cent.",
+        "M. Iyer said revenue from operations grew 12.5 per cent.",
+        "Dr. Meera Iyer said revenue from operations grew 12.5 per cent.",
+    ):
+        got = _named(claim)
+        assert not got.ok and got.dropped[0].problem == "names a speaker who did not speak the cited turn", claim
+
+
+def test_a_bullet_may_name_the_cited_speaker_with_a_title_or_initials():
+    for claim in (
+        "Ravi Rao said revenue from operations grew 12.5 per cent.",
+        "Mr. Rao said revenue from operations grew 12.5 per cent.",
+        "R. Rao said revenue from operations grew 12.5 per cent.",
+        "Dr. Ravi Rao said revenue from operations grew 12.5 per cent.",
+    ):
+        got = _named(claim)
+        assert got.ok, (claim, got.dropped[0].problem if got.dropped else got.problems)
+
+
+def test_initials_distinguish_two_speakers_who_share_a_last_name():
+    # Last name alone is not enough when two speakers share it. "R. Rao" is Ravi Rao; "S. Rao" is the other speaker.
+    lines = [(("Suresh Rao" if sp == "Meera Iyer" else sp), role, text.replace("Meera Iyer", "Suresh Rao"))
+             for sp, role, text in LINES]
+    built = build(lines)
+    revenue = "Revenue from operations grew 12.5 per cent to 4,500 crore in Q2 FY27."
+    wrong = [("S. Rao said revenue from operations grew 12.5 per cent.", [revenue])] + GOOD_MANAGEMENT[1:]
+    right = [("R. Rao said revenue from operations grew 12.5 per cent.", [revenue])] + GOOD_MANAGEMENT[1:]
+    dropped = run(lists(built.text, management=wrong), built)
+    assert not dropped.ok and dropped.dropped[0].problem == "names a speaker who did not speak the cited turn"
+    assert run(lists(built.text, management=right), built).ok
+
+
+def test_an_analysts_bullet_naming_the_analyst_must_cite_that_analysts_turn():
+    named = ("Anil Shah asked about the margin outlook for the second half.",
+             ["We expect margins to stay near 21 per cent because input costs have eased."])
+    got = run(lists(TEXT, analysts=[named, GOOD_ANALYSTS[1]]))
+    assert not got.ok and got.dropped[0].problem == "names a speaker who did not speak the cited turn"
+    both = ("Anil Shah asked about the margin outlook for the second half.",
+            ["Can you explain the margin outlook for the second half?",
+             "We expect margins to stay near 21 per cent because input costs have eased."])
+    assert run(lists(TEXT, analysts=[both, GOOD_ANALYSTS[1]])).ok
+
+
+def _call_replacing(old: str, new: str):
+    lines = [(new if sp == old else sp, role, text.replace(old, new)) for sp, role, text in LINES]
+    return build(lines)
+
+
+def _unnamed_claim(built, claim: str):
+    """A management bullet citing Ravi Rao's revenue sentence. Naming nobody else must leave it to the role rules."""
+    return run(lists(built.text, management=[(claim, [REVENUE])] + GOOD_MANAGEMENT[1:]), built)
+
+
+def test_ordinary_words_do_not_name_a_speaker():
+    # Invented labels and sentences: each of these bullets names nobody.
+    for old, label, claim in (
+        ("Meera Iyer", "Arvind S", "Sales grew strongly."),
+        ("Meera Iyer", "Arvind", "The company opened a new plant."),
+        ("Meera Iyer", "Mahesh Arora", "Interest in M&A stayed strong."),
+        ("Meera Iyer", "Acme Capital", "No equity capital is needed."),
+        ("Meera Iyer", "Acme Capital", "Capital: the ratio held."),
+        ("Meera Iyer", "Acme Capital", "capital said the ratio held."),
+    ):
+        built = _call_replacing(old, label)
+        got = _unnamed_claim(built, claim)
+        assert got.ok, (label, claim, got.dropped[0].problem if got.dropped else got.problems)
+
+
+def test_two_labels_for_one_person_count_as_one():
+    lines, n = [], 0
+    for sp, role, text in LINES:
+        if sp == "Meera Iyer":
+            n += 1
+            label = "Jain" if n == 1 else "Manoj Jain"
+            lines.append((label, role, text.replace("Meera Iyer", label)))
+        else:
+            lines.append((sp, role, text))
+    built = build(lines)
+    freight = "Freight costs are also lower than last year."
+    claim = [("Jain said orders grew.", [freight])] + GOOD_MANAGEMENT[1:]
+    assert run(lists(built.text, management=claim), built).ok
+
+
 def test_the_retry_note_names_what_was_dropped_and_the_retry_is_a_new_input():
     got = run(lists(TEXT, management=[(f"Management was asked: {QUESTION}", [QUESTION])] + GOOD_MANAGEMENT[1:]))
     note = got.note()
@@ -368,7 +460,8 @@ def test_every_reason_phrase_lands_in_its_accuracy_category():
     crafted = {
         "citation": [run(lists(TEXT, management=[("Asked: " + QUESTION, [QUESTION])] + GOOD_MANAGEMENT[1:])).reasons(),
                      run(lists(ONE_UNKNOWN.text, analysts=KNOWN_ANALYSTS, unknown=foreign_third), ONE_UNKNOWN).reasons(),
-                     run(lists(TEXT, management=[("It is the call.", ["Acme Limited"])] + GOOD_MANAGEMENT[1:])).reasons()],
+                     run(lists(TEXT, management=[("It is the call.", ["Acme Limited"])] + GOOD_MANAGEMENT[1:])).reasons(),
+                     _named("Meera Iyer said revenue from operations grew 12.5 per cent.").reasons()],
         "format": [run(lists(TEXT, management=GOOD_MANAGEMENT[:2])).reasons(),
                    run(lists(TEXT, analysts=())).reasons(),
                    run(lists(TEXT, headings=(HEADINGS[1], HEADINGS[0]))).reasons()[:1],       # the lists aren't as asked
