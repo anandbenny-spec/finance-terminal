@@ -17,8 +17,8 @@ V11, V13 = load_prompt("call_summary", "v11"), load_prompt("call_summary", "v13"
 S11, S13 = load_schema("call_summary", "v11"), load_schema("call_summary", "v13")
 RAW13 = (Path(__file__).resolve().parents[1] / "config" / "prompts" / "call_summary" / "v13.md").read_text(encoding="utf-8")
 CLOSING_TURN = len(LINES) - 1                                  # "Ravi Rao: Thank you all for joining us." (management, under 150)
-GUIDE = "We think at least 10 per cent growth in H2 should be possible."
-GUIDE_TEXT = "Management said at least 10 per cent growth in the second half should be possible."
+GUIDE = "We see volume growth of about 8 per cent in H2, we think."
+GUIDE_TEXT = "Management said it thinks volume growth of about 8 per cent in the second half is in view."
 
 
 def short_call(sentence: str) -> CallDoc:
@@ -57,7 +57,7 @@ def test_v13_is_v11_plus_the_four_changes_and_its_note_quotes_no_transcript():
     assert "Second, each outlook management gave on this call for a later period with a figure or a direction" in t
     assert "in management's answers to analysts, since an outlook is often given only in an answer" in t
     assert "goes in only if the bullet's own quote names that subsidiary, segment or business" in t
-    assert 'An answer that names its own figure and period ("at least a 10% growth in H2 should be possible")' in t
+    assert 'An answer that names its own figure and period ("we see about 8 per cent volume growth next year")' in t
     assert '"in part" or "some" (of a group' in t
     assert 'check that the "management" list holds the headline result and each outlook management gave' in t
     # every other line of v11 is kept word for word
@@ -85,7 +85,7 @@ def test_a_short_answer_without_its_own_figure_and_period_still_fails_under_v13(
 
 
 @pytest.mark.parametrize("passage, ok", [
-    ("at least a 10% growth in H2 should be possible", True),
+    ("volume growth of about 8% in H2, we think", True),
     ("margins of 15% for the full year", True),
     ("growth of 26% to 27% in FY27", True),
     ("about 25 per cent over the next few quarters", True),
@@ -105,5 +105,5 @@ def test_the_exception_is_for_management_bullets_only_and_never_skips_the_other_
     t = call.turns[CLOSING_TURN]
     assert cs.one_line_answer_problem("management", [t], [GUIDE], own_terms_pass=True) is None
     assert cs.one_line_answer_problem("management", [t], [GUIDE]) is not None           # off unless v13 turns it on
-    assert first("Management expects growth in the second half of 10 per cent.", GUIDE, call, "v13").startswith("a firm verb")
-    assert first("Management said 10 per cent growth should be possible.", GUIDE, call, "v13").startswith("a future period")
+    assert first("Management expects volume growth of 8 per cent in the second half.", GUIDE, call, "v13").startswith("a firm verb")
+    assert first("Management said volume growth of about 8 per cent is in view.", GUIDE, call, "v13").startswith("a future period")

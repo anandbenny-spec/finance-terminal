@@ -128,8 +128,7 @@ ONE_PASSAGE_LISTS = ("management", "unknown")         # checks F and G: the list
 SHORT_TURN = 1_000                                    # check D: a cited turn of at most this many characters is searched whole for an extent word
 ONE_LINE = 150                                        # check E: a management bullet whose longest cited turn is under this many characters rests on a one-line answer
 # Check E's one exception, from v13 (Anand's decision of 27 Dec 2026, 17:18 IST, "Write v13", after the blind Sonnet round of the 13 Duet
-# calls: Maruti's "at least a 10% growth in H2 should be possible", a 138-character answer, was the call's main guidance and no list could
-# hold it). A short answer whose quote names its own figure (a digit) and its own period (`SHORT_ANSWER_PERIOD`) restates the condition
+# calls: one call's main guidance was a 138-character answer that named its own figure and period, and no list could hold it). A short answer whose quote names its own figure (a digit) and its own period (`SHORT_ANSWER_PERIOD`) restates the condition
 # the question set, so it stands as a management bullet; a bare "yes, mostly" or "no, that is a one-off" still fails. Narrowed with his OK
 # (CLAUDE.md §7). v11 and v12 keep check E exactly as it was.
 SHORT_ANSWER_FROM = 13
