@@ -190,7 +190,7 @@ TIMING_QUOTE = re.compile(                                                      
     r"|going\s+forward\b|second\s+half\b|H2\b"
     r"|from\s+(?:next\b|the\s+coming\b|(?:the\s+)?\d{1,2}(?:st|nd|rd|th)\b|\d{1,2}\s+(?:of\s+)?" + _MONTH + r"|" + _MONTH + r"))",
     re.IGNORECASE)
-TIMING_TEXT = re.compile(r"\b(next|coming|forward|second half|later|ahead|upcoming|subsequent|following|rest of|remaining"       # B: the text's side:
+TIMING_TEXT = re.compile(r"\b(next|coming|forward|second[- ]half|later|ahead|upcoming|subsequent|following|rest of|remaining"       # B: the text's side:
                          r"|quarters|months|years|from)\b", re.IGNORECASE)                                            # any one clears it
 CAUSE_TEXT = re.compile(r"\b(?:due to|because|driven by|linked|attribut\w*|owing to|on account of|led by|thanks to|as a result of"
                         r"|result of|reflecting|reflects|reflected|caused|stemm\w*)\b", re.IGNORECASE)               # C: the text's side
@@ -533,7 +533,7 @@ BASE_WORDS = re.compile(
     r"|(?:earlier|previous|prior|preceding|last) (?:year|quarter|period|guidance|guide|level|figure|estimate)|same (?:quarter|period)"
     r"|than (?:in|the|a|last|q[1-4]|fy)|compared (?:with|to)|against|versus|vs\.?|over (?:the )?(?:last|previous|past|prior)"
     r"|(?:over|against|from|than|vs\.?) (?:the )?[1-4]q|q[1-4] to q[1-4]|over q[1-4]|between q[1-4] and q[1-4]"
-    r"|full[- ]year|for the (?:full )?year|over the year|this year|next year|current year|(?:this|next|coming|current|the) (?:financial|fiscal) year"
+    r"|full[- ]year|for the (?:full |entire |whole )?year|(?:the )?(?:entire|whole) year|over the year|this year|next year|current year|(?:this|next|coming|current|the) (?:financial|fiscal) year"
     r"|(?:for|in|over|during|of) (?:the )?(?:fy|financial year|fiscal)|cagr|times (?:nominal )?gdp"
     r"|(?:in line with|ahead of|above|below) (?:the )?(?:industry|market|gdp)|(?:industry|market|system|sector)(?: growth)? plus)\b",
     re.IGNORECASE)
@@ -622,6 +622,8 @@ def base_problem(kind: str, text: str) -> str | None:
             continue
         if _GUIDE.search(clause) and (FULL_YEAR.search(text) or BASE_WORDS.search(text)):
             continue                                  # a growth guide for a named year carries its base
+        if _GUIDE.search(text[:starts[i]]) and FIGURE.search(text[:starts[i]]):
+            continue                                  # a rise against a guide given just before ("guidance of 2% ... may go up by 30 bps")
         if not any(_names_base(c) for c in clauses[i:]):
             return f'a change ("{word}") given with a figure and no base (rubric line 5)'
         based = based or has

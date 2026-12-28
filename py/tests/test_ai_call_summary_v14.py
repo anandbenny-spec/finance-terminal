@@ -244,6 +244,8 @@ WIDGET_EXPECT = "We expect widget sales to rise in the second half."
     ("Management said widget revenue rose 15 per cent in the first half of this year.", True),   # part of a year doesn't (28 Dec 2026)
     ("Management said widget sales grew 32 per cent last year and by more than 15 per cent in the first 45 days of this year.", True),
     ("Management said widget revenue rose 14 per cent year on year, and 3 per cent in constant currency.", False),
+    ("Management said it keeps its outlook of 14 per cent to 15 per cent widget growth for the entire year.", False),   # 28 Dec 2026
+    ("Management recalled widget cost guidance of 2 per cent, and said the cost may rise by 30 basis points.", False),  # against the guide
 ])
 def test_rubric_line_5_a_change_with_a_figure_names_its_base(text, fails):
     assert (cs.base_problem("management", text) is not None) is fails, text
@@ -312,3 +314,10 @@ def test_the_brief_tells_the_judge_which_parts_code_decides():
     assert "## What code decides" in template and '"verdict": "PASS|FAIL"' in template
     assert "Line 5: whether the text of a management or unknown bullet names a base for each change it gives with a figure." in template
     assert "don't count copied words" in template and "The 40-word limit and plain English are yours." in template
+
+
+def test_check_b_reads_a_hyphenated_second_half_as_the_period_the_quote_names():
+    """The v14 run on 8 calls (28 Dec 2026): "second-half" in the text names the quote's "second half"."""
+    quote = "We expect widget demand to recover in the second half."
+    assert cs.timing_problem("Management said second-half widget demand should recover.", [quote]) is None
+    assert cs.timing_problem("Management said widget demand should recover.", [quote]) is not None
