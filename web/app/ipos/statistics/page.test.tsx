@@ -96,8 +96,8 @@ describe("/ipos/statistics", () => {
     for (const status of ["shown", "labelled"] as const) {
       gate.mockResolvedValue(policy(status));
       const markup = renderToStaticMarkup(await page.default());
-      expect(text(markup)).toContain("By listing year");
-      expect(text(markup)).toContain("By total subscription");
+      expect(text(markup)).toContain("By Listing Year");
+      expect(text(markup)).toContain("By Total Subscription");
     }
   });
 

@@ -93,7 +93,7 @@ describe("the company tab routes", () => {
   });
   it("titles a real tab with the company's name and a bad path plainly", async () => {
     name.mockResolvedValue("Tata Consultancy Services Ltd.");
-    expect((await route.generateMetadata(props("tcs", ["calls"]))).title).toBe("Tata Consultancy Services Ltd. · Finance Terminal");
-    expect((await route.generateMetadata(props("tcs", ["overview"]))).title).toBe("Company · Finance Terminal");
+    expect((await route.generateMetadata(props("tcs", ["calls"]))).title).toBe("Tata Consultancy Services Ltd. · Anand's Finance Terminal");
+    expect((await route.generateMetadata(props("tcs", ["overview"]))).title).toBe("Company · Anand's Finance Terminal");
   });
 });

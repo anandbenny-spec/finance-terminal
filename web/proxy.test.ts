@@ -44,7 +44,7 @@ describe("the Calls proxy", () => {
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(page.headers.get("cache-control")).toContain("no-store");
     const html = await page.text();
-    expect(html).toContain("<h1>Finance Terminal</h1>");
+    expect(html).toContain("<h1>Anand's Finance Terminal</h1>");
     expect(html).toContain("This page is being updated. Please try again in a few minutes.");
     expect(html).toContain('<a href="/">Home</a>');
     expect(html).toContain("Informational only, not investment advice.");

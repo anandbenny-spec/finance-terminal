@@ -147,7 +147,7 @@ describe("a US company's tabs", () => {
     expect(overview).toContain('href="/companies/us-aapl/valuation"');
     expect(overview).not.toContain('href="/companies/us-aapl/calls"');
     expect(overview).not.toContain('href="/companies/us-aapl/rate-decisions"');
-    expect(text(overview)).not.toMatch(/Earnings calls|Rate decisions/);
+    expect(text(overview)).not.toMatch(/Earnings Calls|Rate Decisions/i);
   });
   it.each<[TabId, string]>([
     ["calls", "US earnings calls aren't covered: no free transcript source."],
@@ -155,7 +155,7 @@ describe("a US company's tabs", () => {
   ])("answers a deep link to %s with a StateNote saying why, and nothing else", (tab, reason) => {
     const t = text(html(usPage({ tab, overview: null })));
     expect(t).toContain(reason);
-    expect(t).not.toMatch(/Couldn't load|Opening remarks|decision days/);
+    expect(t).not.toMatch(/Couldn't load|Opening Remarks|decision days/i);
   });
   it("shows the value chain's sub-page as not covered, with the reason", () => {
     const t = text(renderToStaticMarkup(<TooltipProvider><ValueChainNotCovered company={company(AAPL)} actions={[]} indexNames={{}} /></TooltipProvider>));
@@ -168,7 +168,7 @@ describe("a US company's tabs", () => {
 describe("a US company's Overview", () => {
   const t = text(overview);
   it("has no value chain panel (an Indian disclosure)", () => {
-    expect(t).not.toMatch(/Value chain|BRSR/);
+    expect(t).not.toMatch(/Value Chain|BRSR/i);
   });
   it("shows key figures with the US label and peers within the Dow 30, with the stored note", () => {
     expect(t).toContain("34.7×");
@@ -209,7 +209,7 @@ describe("a US company's Financials", () => {
     expect(t).not.toContain("Nine months");
   });
   it("has no basis toggle, promoter, bank ratio or segment panel, and lists Yahoo Finance's dividends", () => {
-    expect(t).not.toMatch(/Statements on a|Standalone|Promoter|Bank ratios|Segment changes/);
+    expect(t).not.toMatch(/Statements on a|Standalone|Promoter|Bank Ratios|Segment Changes/i);
     expect(t).toContain("As listed");
     expect(t).toContain("$0.26");
   });

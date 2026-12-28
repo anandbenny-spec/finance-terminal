@@ -58,14 +58,14 @@ const summary = (id: number, url: string): { output: AiOutputRow; citations: AiC
 const fedLatest: LatestDecision = {
   meeting: FED,
   votes: [...Array.from({ length: 11 }, (_, i) => vote(FED.slug, `Member ${i + 1}`, -25)), vote(FED.slug, "Miran", -50, true)],
-  document: { id: 5, doc_type: "fomc_statement", doc_type_label: "FOMC statement", entity_slug: "fed", event_slug: FED.slug, title: "FOMC statement", source_url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260917a.htm", attribution: "Source: Federal Reserve Board", published_at: FED.decision_at, version_no: 1 },
+  document: { id: 5, doc_type: "fomc_statement", doc_type_label: "FOMC Statement", entity_slug: "fed", event_slug: FED.slug, title: "FOMC Statement", source_url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260917a.htm", attribution: "Source: Federal Reserve Board", published_at: FED.decision_at, version_no: 1 },
   summary: summary(1, "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260917a.htm"),
   stance: null,
 };
 const rbiLatest: LatestDecision = {
   meeting: RBI,
   votes: [],
-  document: { id: 6, doc_type: "mpc_resolution", doc_type_label: "MPC resolution", entity_slug: "rbi", event_slug: RBI.slug, title: "Resolution of the MPC", source_url: "https://rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=63742", attribution: "Source: Reserve Bank of India", published_at: RBI.decision_at, version_no: 1 },
+  document: { id: 6, doc_type: "mpc_resolution", doc_type_label: "MPC Resolution", entity_slug: "rbi", event_slug: RBI.slug, title: "Resolution of the MPC", source_url: "https://rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=63742", attribution: "Source: Reserve Bank of India", published_at: RBI.decision_at, version_no: 1 },
   summary: summary(2, "https://rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=63742"),
   stance: null,
 };
@@ -74,12 +74,12 @@ describe("PolicyCard", () => {
   it("shows the Fed's decision, release time, tally, cited summary and its links", () => {
     const out = html(<PolicyCard bank="Fed" latest={fedLatest} policies={POLICIES} now={NOW} footer="Source: Federal Reserve Board" />);
     const t = text(out);
-    expect(t).toContain("Latest Fed decision 17 Sep 2026");
+    expect(t).toContain("Latest Fed Decision 17 Sep 2026");
     expect(t).toContain("Cut 25 bps to 3.25–3.50%");
     expect(t).toContain("Statement 14:00 ET (23:30 IST)");
     expect(t).toContain("Vote 11–1 · Dissent: Miran (preferred −50 bps)");
-    expect(t).toMatch(/AI summary .*The Committee lowered the target range by a quarter point\. \[1\]/);
-    expect(t.match(/AI summary/g)).toHaveLength(1); // the block's header names it; no second tag
+    expect(t).toMatch(/AI Summary .*The Committee lowered the target range by a quarter point\. \[1\]/);
+    expect(t.match(/ai summary/gi)).toHaveLength(1); // the block's header names it; no second tag
     expect(out).toContain('href="/policy/fed/2026-09-17"');
     expect(out).toContain('href="https://www.federalreserve.gov/newsevents/pressreleases/monetary20260917a.htm"');
     expect(out).toContain("border-t-series-1"); // the US market edge
@@ -87,7 +87,7 @@ describe("PolicyCard", () => {
   });
 
   it("never links the RBI's pages, labels the stance and waits for the minutes' votes", () => {
-    const out = html(<PolicyCard bank="RBI" latest={rbiLatest} policies={POLICIES} now={NOW} footer="Source: Reserve Bank of India · MPC resolution · 7 Oct 2026" />);
+    const out = html(<PolicyCard bank="RBI" latest={rbiLatest} policies={POLICIES} now={NOW} footer="Source: Reserve Bank of India · MPC Resolution · 7 Oct 2026" />);
     const t = text(out);
     expect(t).toContain("Hike 25 bps to 5.50%");
     expect(t).toContain("Resolution 10:00 IST");
@@ -119,7 +119,7 @@ describe("PolicyCard", () => {
     expect(t).toContain("Votes aren't published yet.");
   });
 
-  it("links the meeting, then its What changed tab, then (Fed only) the official statement (#147)", () => {
+  it("links the meeting, then its What Changed tab, then (Fed only) the official statement (#147)", () => {
     const row = (out: string) => {
       const p = /<p class="mt-3 flex[^"]*">([\s\S]*?)<\/p>/.exec(out);
       expect(p).not.toBeNull();
@@ -184,7 +184,7 @@ describe("HistoryPanel", () => {
     const rows = historyRows([FED, RBI], fedLatest.votes, NOW);
     const out = html(<HistoryPanel rows={rows} stanceLabel="AI-extracted" footer="Sources" />);
     const t = text(out);
-    expect(t).toContain("Every decision since 2019");
+    expect(t).toContain("Every Decision Since 2019");
     expect(t).toContain("2 decisions");
     expect(t).toContain("Stance, RBI (AI-extracted)");
     expect(t).toMatch(/07 Oct 2026 RBI Scheduled Hike 5\.50 \+25 up 25 basis points — 0 Calibrated tightening/);
@@ -222,7 +222,7 @@ describe("ReactionsPanel (Pass 1b, #70)", () => {
     const rows = reactionRows(historyRows([FED, RBI], [], NOW), [move("fred.DGS2", -9, "bps"), move("yf.^GSPC", 0.4213, "pct")], series);
     const out = html(<ReactionsPanel rows={rows} footer="Sources" />);
     const t = text(out);
-    expect(t).toContain("Decision-day moves");
+    expect(t).toContain("Decision-Day Moves");
     expect(t).toContain("How did markets react to each decision?");
     expect(t).toContain("Derived:");
     expect(t).toContain("US 2Y (bps)");
@@ -256,7 +256,7 @@ describe("LongRatesPanel (Pass 1b, #71)", () => {
 
   it("answers its question, labels India's yield monthly and carries the latest values", () => {
     const out = text(html(<LongRatesPanel us={us} india={india} from="2019-01-01" footer="Source line" />));
-    expect(out).toContain("Long rates: US vs India 10-year");
+    expect(out).toContain("Long Rates: US vs India 10-Year");
     expect(out).toContain("How have long-term yields moved in each market?");
     expect(out).toContain("4.11%");
     expect(out).toContain("6.41%");

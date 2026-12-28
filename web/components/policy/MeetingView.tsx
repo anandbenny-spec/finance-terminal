@@ -321,7 +321,7 @@ function Rail({ ctx }: { ctx: Ctx }) {
           ))}
         </ul>
       )}
-      <h4 className="mt-4 mb-1.5 text-data font-semibold text-ink-1">Next meeting</h4>
+      <h4 className="mt-4 mb-1.5 text-data font-semibold text-ink-1">Next Meeting</h4>
       {!page.adjacent.ok ? (
         <StateNote kind="error">{ERROR}</StateNote>
       ) : next ? (
@@ -402,7 +402,7 @@ async function Changes({ ctx, flat = false }: { ctx: Ctx; flat?: boolean }) {
 /** NumbersChanged against the meeting the diff's base document belongs to (the same target period across vintages). */
 async function NumbersPart({ ctx, base }: { ctx: Ctx; base: DocumentRow | null }) {
   const { m, bank, page } = ctx;
-  const heading = <h3 className="text-title text-ink-1">Numbers that changed</h3>;
+  const heading = <h3 className="text-title text-ink-1">Numbers That Changed</h3>;
   if (!base?.event_slug) return null;
   const earlier = page.settings.ok && page.votes.ok && page.projections.ok ? await readNumbersBase(bank, base.event_slug) : null;
   const stancePolicy = ctx.policies ? fieldPolicy(ctx.policies, "ai.stance_extraction") : null;
@@ -521,7 +521,7 @@ async function DocumentTab({
               {withSummary && <Summary ctx={ctx} doc={doc} />}
               {anchors.length > 0 && (
                 <nav aria-label="Members' statements" className="text-data">
-                  <h4 className="mb-1.5 font-semibold text-ink-1">Members&apos; statements</h4>
+                  <h4 className="mb-1.5 font-semibold text-ink-1">Members&apos; Statements</h4>
                   <ul className="flex flex-wrap gap-x-4 gap-y-1">
                     {anchors.map((a, i) => (
                       <li key={a.speaker}>

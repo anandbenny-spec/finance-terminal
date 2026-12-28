@@ -84,7 +84,7 @@ describe.each([
     await expect(render("abc", "changes")).rejects.toMatchObject(NOT_FOUND);
   });
 
-  it("prerenders the 2018 baseline's What changed tab as its sample", () => {
+  it("prerenders the 2018 baseline's What Changed tab as its sample", () => {
     expect(page.generateStaticParams()).toEqual([{ date: baseline, tab: "changes" }]);
   });
 });

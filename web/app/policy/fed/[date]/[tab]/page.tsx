@@ -7,6 +7,7 @@ import { renderMeeting } from "@/components/policy/MeetingRoute";
 import { formatDate } from "@/lib/format";
 import { TABS, tabSegment } from "@/lib/policy/decisions";
 import { slugFor } from "@/lib/policy/meeting";
+import { pageTitle } from "@/lib/site";
 
 type Props = PageProps<"/policy/fed/[date]/[tab]">;
 
@@ -18,8 +19,8 @@ export function generateStaticParams(): { date: string; tab: string }[] {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { date, tab } = await params;
   const t = tabSegment(tab);
-  if (!t || !slugFor("Fed", date)) return { title: "Not found · Finance Terminal" };
-  return { title: `${TABS.find((x) => x.id === t)?.label}: FOMC meeting, ${formatDate(date)} · Finance Terminal` };
+  if (!t || !slugFor("Fed", date)) return { title: pageTitle("Not found") };
+  return { title: pageTitle(`${TABS.find((x) => x.id === t)?.label}: FOMC meeting, ${formatDate(date)}`) };
 }
 
 export default async function Page({ params }: Props) {

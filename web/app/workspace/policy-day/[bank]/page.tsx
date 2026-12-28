@@ -7,9 +7,10 @@ import { notFound } from "next/navigation";
 import { PolicyDay } from "@/components/policy/PolicyDay";
 import { POLICY_DAY_BANKS, bankParam, policyDayShown } from "@/lib/policy/policyday";
 import { readPolicyOverview } from "@/lib/queries/overview";
+import { pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Policy Day · Finance Terminal",
+  title: pageTitle("Policy Day"),
   description: "The latest Fed or RBI decision on one page: what it changed and how markets moved. Informational only, not investment advice.",
   robots: { index: false, follow: false },
 };

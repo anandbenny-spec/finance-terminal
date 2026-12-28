@@ -17,7 +17,7 @@ describe("/about", () => {
     const statement = "Every piece of data on this site belongs to its owner";
     const at = text.indexOf(statement);
     expect(at).toBeGreaterThan(-1);
-    for (const later of ["What is logged", "Where the figures come from", "If you own data shown here"]) {
+    for (const later of ["What Is Logged", "Where the Figures Come From", "If You Own Data Shown Here"]) {
       expect(text.indexOf(later)).toBeGreaterThan(at);
     }
     expect(text).toContain("it earns no money, and it sells, licenses or exports no data");

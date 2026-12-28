@@ -48,7 +48,7 @@ describe("the Valuation tab", () => {
   it("is a tab in the URL, marked current", () => {
     const out = html(valuation());
     expect(out).toContain('href="/companies/tcs/valuation"');
-    expect(text(out)).toContain("What growth does today's price imply?");
+    expect(text(out)).toContain("What Growth Does Today's Price Imply?");
   });
 
   describe("the lead panel", () => {
@@ -63,7 +63,7 @@ describe("the Valuation tab", () => {
     it("reads a lender through its implied return on equity", () => {
       const def = run("dcf_default", { valuation_family: "lender", status: "not_applicable", state: "not_applicable", result: null, inputs: null, reason: "A lender's debt is its raw material, so an operating-cash-flow model doesn't apply." });
       const t = text(html(valuation({ runs: [lenderRun(), def], scenarios: [] }), { company: company({ valuation_family: "lender" }) }));
-      expect(t).toContain("What return on equity does the price imply?");
+      expect(t).toContain("What Return on Equity Does the Price Imply?");
       expect(t).toContain("Implied return on equity 15.3% model-implied");
       expect(t).toContain("Delivered return on equity, average 14.1%");
       expect(t).toContain("Years of history 3");

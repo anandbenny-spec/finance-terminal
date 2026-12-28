@@ -47,7 +47,7 @@ vi.mock("@/lib/queries/meeting", async (importOriginal) => ({
 vi.mock("@/components/policy/MeetingView", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/policy/MeetingView")>()),
   MeetingRail: (props: { bank: string; slug: string; date: string }) => (
-    <aside data-rail={`${props.bank} ${props.slug} ${props.date}`} id="rail-stub">Key facts</aside>
+    <aside data-rail={`${props.bank} ${props.slug} ${props.date}`} id="rail-stub">Key Facts</aside>
   ),
 }));
 
@@ -80,10 +80,10 @@ function chunksOf(text: string, size: number): DocumentChunkRow[] {
 const FED_DOC: DocumentRow = {
   id: 12,
   doc_type: "fomc_statement",
-  doc_type_label: "FOMC statement",
+  doc_type_label: "FOMC Statement",
   entity_slug: "fed",
   event_slug: "fomc-2026-09-16",
-  title: "Federal Reserve issues FOMC statement",
+  title: "Federal Reserve Issues FOMC Statement",
   source_url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260916a.htm",
   attribution: "Source: Federal Reserve Board",
   published_at: "2026-09-16T18:00:00Z",
@@ -94,7 +94,7 @@ const RBI_DOC: DocumentRow = {
   ...FED_DOC,
   id: 40,
   doc_type: "mpc_resolution",
-  doc_type_label: "MPC resolution",
+  doc_type_label: "MPC Resolution",
   entity_slug: "rbi",
   event_slug: "mpc-2026-10-07",
   title: "Resolution of the Monetary Policy Committee",
@@ -124,8 +124,8 @@ const SUMMARY: AiOutputRow = {
 };
 
 const CITES: AiCitationRow[] = [
-  { ai_output_id: 7, citation_no: 1, claim_path: "/bullets/0", document_id: 12, document_title: "FOMC statement", source_url: FED_DOC.source_url, char_start: 4, char_end: 40, quote: "Committee decided to lower the target" },
-  { ai_output_id: 7, citation_no: 2, claim_path: "/bullets/1", document_id: 12, document_title: "FOMC statement", source_url: FED_DOC.source_url, char_start: SPAN[0], char_end: SPAN[1], quote: "Inflation has moved up" },
+  { ai_output_id: 7, citation_no: 1, claim_path: "/bullets/0", document_id: 12, document_title: "FOMC Statement", source_url: FED_DOC.source_url, char_start: 4, char_end: 40, quote: "Committee decided to lower the target" },
+  { ai_output_id: 7, citation_no: 2, claim_path: "/bullets/1", document_id: 12, document_title: "FOMC Statement", source_url: FED_DOC.source_url, char_start: SPAN[0], char_end: SPAN[1], quote: "Inflation has moved up" },
 ];
 
 function page(over: Partial<PageData> = {}, doc: DocumentRow = FED_DOC): PageData {
@@ -183,10 +183,10 @@ describe("the document page", () => {
   it("shows the title, the bank, the date, the meeting crumb, the source line, freshness and the Fed's official link", async () => {
     const out = await render(12, null);
     const text = words(out);
-    expect(text).toContain("Federal Reserve issues FOMC statement");
-    expect(text).toContain("Federal Reserve · FOMC statement · 16 Sep 2026");
+    expect(text).toContain("Federal Reserve Issues FOMC Statement");
+    expect(text).toContain("Federal Reserve · FOMC Statement · 16 Sep 2026");
     expect(out).toContain('href="/policy/fed/2026-09-16"');
-    expect(text).toContain("FOMC meeting, 16 Sep 2026");
+    expect(text).toContain("FOMC Meeting, 16 Sep 2026");
     expect(text).toContain("Source: Federal Reserve Board");
     expect(text).toMatch(/Data to 16 Sep 2026/);
     expect(out).toContain(`href="${FED_DOC.source_url}"`);
@@ -228,7 +228,7 @@ describe("the document page", () => {
   it("names the RBI's document and date and never links to RBI's pages", async () => {
     reads.page = page({ summary: { ok: true, cited: null } }, RBI_DOC);
     const out = await render(40, null);
-    expect(words(out)).toContain("Source: Reserve Bank of India · MPC resolution · 7 Oct 2026");
+    expect(words(out)).toContain("Source: Reserve Bank of India · MPC Resolution · 7 Oct 2026");
     expect(out).not.toContain("rbi.org.in");
     expect(out).not.toContain("Official source");
     expect(out).toContain('href="/policy/rbi/2026-10-07"');
@@ -261,7 +261,7 @@ describe("the document page", () => {
   });
 });
 
-describe("the meeting's Key facts rail beside the document (R05-11)", () => {
+describe("the meeting's Key Facts rail beside the document (R05-11)", () => {
   it("puts the rail in the 4-column xl side of a 12-column grid and the document in the other 8", async () => {
     const out = await render(12, null);
     expect(out).toContain("xl:grid-cols-12");
@@ -297,15 +297,15 @@ describe("MeetingRail (R05-11)", () => {
     return node ? renderToStaticMarkup(<TooltipProvider>{node}</TooltipProvider>) : null;
   };
 
-  it("is the meeting's own Key facts, Documents and Next meeting, from the meeting's cached read", async () => {
+  it("is the meeting's own Key Facts, Documents and Next meeting, from the meeting's cached read", async () => {
     const out = await rail("Fed", "fomc-2026-09-16", "2026-09-16");
     expect(reads.meetingCalls).toEqual([["Fed", "fomc-2026-09-16", "2026-09-16"]]);
     const text = words(out ?? "");
-    expect(text).toContain("Key facts");
+    expect(text).toContain("Key Facts");
     expect(text).toContain("Decision 16 Sep 2026");
     expect(text).toContain("Documents");
-    expect(text).toContain("FOMC statement");
-    expect(text).toContain("Next meeting");
+    expect(text).toContain("FOMC Statement");
+    expect(text).toContain("Next Meeting");
     expect(text).toContain("Source: Federal Reserve Board");
   });
 

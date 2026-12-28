@@ -9,7 +9,7 @@ describe("web app manifest", () => {
   const m = manifest();
 
   it("has what Chrome needs to install the site", () => {
-    expect(m.name).toBe("Finance Terminal");
+    expect(m.name).toBe("Anand's Finance Terminal");
     expect(m.short_name).toBe("Terminal");
     expect(m.start_url).toBe("/");
     expect(m.display).toBe("standalone");

@@ -44,12 +44,12 @@ const html = renderToStaticMarkup(<LanguageTimelinePanel data={rbi} footer={<spa
 
 describe("LanguageTimelinePanel", () => {
   it("is the bank's panel with its market edge, its question and 'Since 2019'", () => {
-    expect(html).toContain("RBI: how the wording moved");
+    expect(html).toContain("RBI: How the Wording Moved");
     expect(html).toContain("border-t-series-2"); // India and the RBI: violet
     expect(html).toContain("Since 2019");
     expect(html).toContain("meeting by meeting");
     const fed = renderToStaticMarkup(<LanguageTimelinePanel data={{ ...rbi, bank: "Fed" }} footer={null} />);
-    expect(fed).toContain("Fed: how the wording moved");
+    expect(fed).toContain("Fed: How the Wording Moved");
     expect(fed).toContain("border-t-series-1"); // the US and the Fed: cyan
   });
 

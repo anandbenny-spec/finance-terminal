@@ -34,7 +34,7 @@ const quotesIn = (markup: string) => [...markup.matchAll(/<blockquote[^>]*>([\s\
 /** The summary panel's text: from its heading to the next panel. */
 const summaryPanel = (markup: string) => {
   const t = text(markup);
-  return t.slice(t.indexOf("call: what was said"), t.indexOf("Guidance given on this call"));
+  return t.slice(t.indexOf("Call: What Was Said"), t.indexOf("Guidance Given on This Call"));
 };
 
 describe("the guided tour's target (#91)", () => {
@@ -49,7 +49,7 @@ describe("the tab and the call in the URL", () => {
     expect(tabOf("calls")).toBe("calls");
     const out = html(calls());
     expect(out).toContain('href="/companies/tcs/calls"');
-    expect(out).toMatch(/aria-current="page"[^>]*>Earnings calls</);
+    expect(out).toMatch(/aria-current="page"[^>]*>Earnings Calls</);
   });
 
   it("opens on the default call and selects another with /calls/<call>", () => {
@@ -63,7 +63,7 @@ describe("the tab and the call in the URL", () => {
     const out = html(calls({ calls: [old, now], selected: old }));
     expect(out).toContain('href="/companies/tcs/calls/q1-fy27"');
     expect(out).toContain('href="/companies/tcs/calls/q2-fy27"');
-    expect(text(out)).toContain("Q1 FY27 call: what was said");
+    expect(text(out)).toContain("Q1 FY27 Call: What Was Said");
     expect(text(out)).toContain("Transcript on the company's website");
   });
 
@@ -89,12 +89,12 @@ describe("the summary", () => {
   it("shows What management said and What analysts asked about, each bullet with its chip", () => {
     const out = html(calls());
     const t = text(out);
-    expect(t).toContain("What management said");
-    expect(t).toContain("What analysts asked about");
+    expect(t).toContain("What Management Said");
+    expect(t).toContain("What Analysts Asked About");
     expect(t).toContain("Management described demand as steady across regions.");
     expect(out).toContain("Source 1: show the cited passage");
     expect(out).toContain("Source 2: show the cited passage");
-    expect(t).not.toContain("Said by participants whose role couldn't be read Not attributed");
+    expect(t).not.toContain("Said by Participants Whose Role Couldn't Be Read Not attributed");
   });
 
   it("drops a bullet with no verified citation and shows quote text only inside a blockquote", () => {
@@ -123,7 +123,7 @@ describe("the summary", () => {
     expect(text(html(calls({ calls: [web], selected: web, summary: null, figures: [] })))).toContain("Transcript on the company's website");
     const t = text(html(calls({ calls: [scan], selected: scan, summary: null, figures: [] })));
     expect(t).toContain("Transcript is a scanned image; not analysed");
-    expect(t).not.toContain("Guidance given on this call");
+    expect(t).not.toContain("Guidance Given on This Call");
   });
 
   it("says No transcript found with the window the discovery covered", () => {
@@ -136,19 +136,19 @@ describe("the figures", () => {
   it("lists guidance with the figure as stated, the period, basis, a chip and the page link; labelled AI-extracted", () => {
     const out = html(calls());
     const t = text(out);
-    expect(t).toContain("Guidance given on this call");
+    expect(t).toContain("Guidance Given on This Call");
     expect(t).toContain("EBIT margin 26% to 28% FY27 Consolidated");
     expect(t).toContain("AI-extracted");
     expect(out).toContain('href="https://example.test/tcs-q2.pdf#page=7"');
     expect(out).toContain('title="Page 7 of the PDF at the source"');
     expect(t).toContain("p. 7 ↗");
     // The per-call panels carry no outcome or hit rate (Plan 04b P12); the Guidance record panel after them does (guidance-record.test.tsx).
-    expect(t.slice(0, t.indexOf("Guidance record"))).not.toMatch(/outcome|not scored|hit rate/i);
+    expect(t.slice(0, t.indexOf("Guidance Record"))).not.toMatch(/outcome|not scored|hit rate/i);
   });
 
   it("lists the figures management stated, with the line saying so", () => {
     const t = text(html(calls()));
-    expect(t).toContain("Figures management stated");
+    expect(t).toContain("Figures Management Stated");
     expect(t).toContain("As stated by management on the call");
     expect(t).toContain("EBIT margin 24.5% FY27 Consolidated");
     expect(t).toContain("p. 8 ↗");
@@ -189,7 +189,7 @@ describe("the quote-led summary (#371)", () => {
 
   it("puts each bullet's quote directly under it, after its chip, with the PDF page link where there is one", () => {
     const s = summaryPanel(html(calls()));
-    expect(s).toContain("Management described demand as steady across regions. [1] Quoted words number 1. p. 3 ↗ What analysts asked about");
+    expect(s).toContain("Management described demand as steady across regions. [1] Quoted words number 1. p. 3 ↗ What Analysts Asked About");
     expect(s).toContain("Analysts asked about hiring plans. [2] Quoted words number 2. pp. 4–5 ↗");
   });
 
@@ -223,7 +223,7 @@ describe("the quote-led summary (#371)", () => {
     expect(s).toContain("Management described demand as steady across regions. [1] Quoted words number 1.");
     expect(s).not.toContain("Analysts asked about hiring plans.");
     expect(s).not.toContain("Quoted words number 2.");
-    expect(s).not.toContain("What analysts asked about");
+    expect(s).not.toMatch(/what analysts asked about/i);
   });
 
   it("shows neither bullets nor quotes while the field is hidden", () => {
@@ -242,7 +242,7 @@ describe("the quote-led summary (#371)", () => {
       summary: output({ content: { bullets: [{ text: "A participant said hiring would continue.", citations: [2], list: "unknown" }] } }),
     });
     const s = summaryPanel(html(d));
-    expect(s).toContain(`Said by participants whose role couldn't be read Not attributed to management. ${SUMMARY_LABEL}`);
+    expect(s).toContain(`Said by Participants Whose Role Couldn't Be Read Not attributed to management. ${SUMMARY_LABEL}`);
     expect(s).toContain("A participant said hiring would continue. [2] Quoted words number 2. pp. 4–5 ↗");
   });
 
@@ -291,7 +291,7 @@ describe("a role-held call (Spec 02B.1 C6)", () => {
   it("shows the partial label, the third list and the extra panel", () => {
     const t = text(html(data));
     expect(t).toContain("Partial: speaker roles couldn't be read for 52% of this call's words.");
-    expect(t).toContain("Said by participants whose role couldn't be read Not attributed to management.");
+    expect(t).toContain("Said by Participants Whose Role Couldn't Be Read Not attributed to management.");
     expect(t).toContain("Forward-looking figures from speakers whose role couldn't be read. Not attributed to management, not scored and not in any hit rate. AI-extracted.");
     expect(t).toContain("Revenue At least 10%");
     expect(t).toContain("roles partly read");
@@ -299,7 +299,7 @@ describe("a role-held call (Spec 02B.1 C6)", () => {
 
   it("keeps an unattributed target out of the guidance table", () => {
     const t = text(html(data));
-    const guidance = t.slice(t.indexOf("Guidance given on this call"), t.indexOf("Figures management stated"));
+    const guidance = t.slice(t.indexOf("Guidance Given on This Call"), t.indexOf("Figures Management Stated"));
     expect(guidance).toContain("EBIT margin");
     expect(guidance).not.toContain("Revenue");
   });
@@ -315,7 +315,7 @@ describe("a role-held call (Spec 02B.1 C6)", () => {
   it("is absent on a clean call", () => {
     const t = text(html(calls()));
     expect(t).not.toContain("Partial:");
-    expect(t).not.toContain("Said by participants");
+    expect(t).not.toContain("Said by Participants");
     expect(t).not.toContain("Forward-looking figures from speakers");
   });
 });

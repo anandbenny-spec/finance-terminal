@@ -185,6 +185,10 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   and `DataTable` for TanStack Table. The TradingView link sits in the footer.
 - Type by role (`text-meta` … `text-figure`); IBM Plex Sans and Mono with the `latin-ext` subset (for ₹);
   nothing below 12 px; no all-caps.
+- **Capitals and full stops (Anand, 29 Dec 2026):** headings, page and tab titles, menu items, tabs and AI block labels
+  capitalise every main word, and the shared parts do it (`web/lib/title-case.ts`); a hand-written `<h1>`–`<h4>` is written
+  that way (`lib/headings.test.ts` refuses it otherwise). Full sentences end with a full stop. Buttons, column headers,
+  field labels and words that continue a line stay in sentence case.
 - Every panel answers a question and carries `SourceLine` and `Freshness`; empty, held-back, delayed and error
   states use `StateNote`, so no panel is ever blank. Gated fields render through `<Gated>`. AI blocks are marked
   (`AIBlock`) and cited (`CitationChip`, with the quote rebuilt from stored text).

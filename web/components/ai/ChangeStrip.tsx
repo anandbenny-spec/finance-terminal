@@ -24,6 +24,7 @@ import type { ChartSeries } from "@/components/data/TimeSeriesChart";
 import { formatAxisShare, formatCount, formatDate, formatShareChange, formatTableDate } from "@/lib/format";
 import { barAt, stepBar, stripSeries, stripTableRows, type BankStrip, type RowBar, type StripTableRow } from "@/lib/policy/changestrip";
 import type { Bank } from "@/lib/queries/policy";
+import { titleCase } from "@/lib/title-case";
 
 const TimeSeriesChart = dynamic(() => import("@/components/data/TimeSeriesChart"), {
   ssr: false,
@@ -157,7 +158,7 @@ export function ChangeStripRow({
   return (
     <div className="px-3 pt-2.5 pb-1">
       <div className="mb-1 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h4 className="text-meta font-medium text-ink-2">{copy.heading}</h4>
+        <h4 className="text-meta font-medium text-ink-2">{titleCase(copy.heading)}</h4>
         <span aria-live="polite">{bar && <Readout bar={bar} linkText={copy.linkText} />}</span>
       </div>
       {bars.length === 0 ? (

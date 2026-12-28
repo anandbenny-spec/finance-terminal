@@ -21,9 +21,10 @@ import { FEEDS } from "@/lib/feeds";
 import { readSectorPage, type SectorPageData } from "@/lib/queries/rate";
 import { readFreshness } from "@/lib/queries/shell";
 import { panelFreshness } from "@/lib/shell/freshness";
+import { pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Sectors on rate-decision days · Finance Terminal",
+  title: pageTitle("Sectors on rate-decision days"),
   description: "How each Nifty 50 peer group has moved against the index on RBI and Fed decision days. Informational only, not investment advice.",
 };
 

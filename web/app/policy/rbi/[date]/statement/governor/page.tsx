@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import { renderMeeting } from "@/components/policy/MeetingRoute";
 import { formatDate } from "@/lib/format";
 import { slugFor } from "@/lib/policy/meeting";
+import { pageTitle } from "@/lib/site";
 
 type Props = PageProps<"/policy/rbi/[date]/statement/governor">;
 
@@ -13,8 +14,8 @@ export function generateStaticParams(): { date: string }[] {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { date } = await params;
-  if (!slugFor("RBI", date)) return { title: "Not found · Finance Terminal" };
-  return { title: `Governor's statement: MPC meeting, ${formatDate(date)} · Finance Terminal` };
+  if (!slugFor("RBI", date)) return { title: pageTitle("Not found") };
+  return { title: pageTitle(`Governor's statement: MPC meeting, ${formatDate(date)}`) };
 }
 
 export default async function Page({ params }: Props) {

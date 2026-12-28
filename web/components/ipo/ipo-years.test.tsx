@@ -232,9 +232,9 @@ function rowSlice(markup: string, label: string) {
   return markup.slice(from, to);
 }
 
-describe("All IPOs together", () => {
+describe("All IPOs Together", () => {
   const markup = html();
-  const together = panel(markup, "All IPOs together", "Does an early lead last?");
+  const together = panel(markup, "All IPOs Together", "Does an Early Lead Last?");
 
   it("lists listing years newest first, as numbers, with All years selected", () => {
     const select = together.match(/<select[^>]*name="horizon-year"[^>]*>[\s\S]*?<\/select>/)?.[0] ?? "";
@@ -291,7 +291,7 @@ describe("All IPOs together", () => {
       lead: [],
       years: [],
     });
-    const together = panel(markup, "All IPOs together", "Does an early lead last?");
+    const together = panel(markup, "All IPOs Together", "Does an Early Lead Last?");
     const first = rowSlice(together, "1 year");
     expect(text(first)).toContain("294");
     expect(text(first)).toContain("5 more stopped trading first");
@@ -303,7 +303,7 @@ describe("All IPOs together", () => {
   });
 
   it("shows another listing year when that key is selected", () => {
-    const chosen = panel(html({ initialKey: "2016" }), "All IPOs together", "Does an early lead last?");
+    const chosen = panel(html({ initialKey: "2016" }), "All IPOs Together", "Does an Early Lead Last?");
     const select = chosen.match(/<select[^>]*name="horizon-year"[^>]*>[\s\S]*?<\/select>/)?.[0] ?? "";
     expect(chosenOption(select)).toBe("2016");
     expect(text(rowSlice(chosen, "1 year"))).toContain("17");
@@ -313,8 +313,8 @@ describe("All IPOs together", () => {
   });
 });
 
-describe("Does an early lead last?", () => {
-  const leadPanel = panel(html(), "Does an early lead last?", "Every IPO");
+describe("Does an Early Lead Last?", () => {
+  const leadPanel = panel(html(), "Does an Early Lead Last?", "Every IPO");
 
   it("reads each group by its name and says Too few only where the figure is null", () => {
     const row = text(rowSlice(leadPanel, "2 years"));

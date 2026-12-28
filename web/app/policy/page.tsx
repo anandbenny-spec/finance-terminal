@@ -32,9 +32,10 @@ import { POLICY_START } from "@/lib/queries/policy";
 import { readFreshness, readNextMeetings } from "@/lib/queries/shell";
 import { readLanguageTimeline } from "@/lib/queries/timeline";
 import { panelFreshness } from "@/lib/shell/freshness";
+import { pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "RBI and Fed policy tracker · Finance Terminal",
+  title: pageTitle("RBI and Fed policy tracker"),
   description:
     "Every FOMC and MPC decision since 2019: what each bank decided, what changed in its statement and how its members voted. Informational only, not investment advice.",
 };

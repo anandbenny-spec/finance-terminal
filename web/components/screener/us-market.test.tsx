@@ -70,7 +70,7 @@ describe("/screener while no US row is returned (the US companies unpublished)",
     expect(plain).not.toContain('aria-label="Market"');
     expect(await render({ market: "us" })).toBe(plain);
     expect(await render({ market: "US" })).toBe(plain);
-    expect(text(plain)).toContain("Nifty 50 screener");
+    expect(text(plain)).toContain("Nifty 50 Screener");
     expect(text(plain)).toContain("Source: NSE");
   });
   it("keeps the priced-in view's links and explainer as they were", async () => {
@@ -104,7 +104,7 @@ describe("/screener once the views return US rows", () => {
     state.rows = [...IN_ROWS, ...US_ROWS];
     const out = await render({ market: "us" });
     const t = text(out);
-    expect(t).toContain("Dow 30 screener");
+    expect(t).toContain("Dow 30 Screener");
     expect(t).toContain("Which Dow 30 companies fit my filters");
     expect(t).toContain("2 of 2 companies");
     expect(t).toContain("$3,912,400 mn");
@@ -112,7 +112,7 @@ describe("/screener once the views return US rows", () => {
     expect(t).toContain("AAPL");
     expect(out).toContain('href="/companies/us-aapl"');
     expect(t).toContain("Market cap ($ million)");
-    expect(t).not.toContain("Promoter holding");
+    expect(t).not.toContain("Promoter Holding");
     expect(t).toContain("Dow Jones Industrial Average");
     expect(t).not.toContain("TCS");
     expect(t).not.toMatch(/₹| cr\b|\bINR\b|crore/);
@@ -123,7 +123,7 @@ describe("/screener once the views return US rows", () => {
     expect(chip(out, "India")).toEqual({ href: "/screener", current: false });
     expect(bannedWordsIn(t)).toEqual([]);
   });
-  it("keeps the market across the views, and ranks only the market's own rows in What's priced in", async () => {
+  it("keeps the market across the views, and ranks only the market's own rows in What's Priced In", async () => {
     state.rows = [...IN_ROWS, ...US_ROWS];
     state.policies = PRICED_IN;
     state.priced = [pricedRow("tcs", "IN"), pricedRow("us-aapl", "US")];

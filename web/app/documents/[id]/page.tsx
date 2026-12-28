@@ -9,15 +9,16 @@ import { PageLoading } from "@/components/data/PageLoading";
 import { DocumentPage } from "@/components/policy/DocumentPage";
 import { documentTitle, parseDocumentId, parseSpan } from "@/lib/policy/document";
 import { readDocumentPage } from "@/lib/queries/document";
+import { pageTitle } from "@/lib/site";
 
 type Props = PageProps<"/documents/[id]">;
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const id = parseDocumentId((await params).id);
-  if (id === null) return { title: "Not found · Finance Terminal" };
+  if (id === null) return { title: pageTitle("Not found") };
   const page = await readDocumentPage(id);
   const title = page.document.ok && page.document.row ? documentTitle(page.document.row) : "Document";
-  return { title: `${title} · Finance Terminal` };
+  return { title: pageTitle(`${title}`) };
 }
 
 async function Document({ params, searchParams }: Props) {

@@ -15,11 +15,12 @@ import { yearsDataTo } from "@/lib/ipo/years";
 import type { TaskFreshnessRow } from "@/lib/queries/api";
 import { readIpoGate, readIpoYears } from "@/lib/queries/ipo";
 import { readFreshness } from "@/lib/queries/shell";
+import { pageTitle } from "@/lib/site";
 
 const DESCRIPTION = "How has each IPO since 2016 done 1, 2, 3, 4 and 5 years after its first day, against the Nifty 50?";
 
 export const metadata: Metadata = {
-  title: "1 to 5 years after listing · Finance Terminal",
+  title: pageTitle("1 to 5 years after listing"),
   description: `${DESCRIPTION} Informational only, not investment advice.`,
   robots: { index: false, follow: false },
 };

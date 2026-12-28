@@ -563,8 +563,8 @@ describe("an issue that has not listed", () => {
     );
     const body = text(markup);
     expect(body).toContain("Who issued the shares, and who ran the offer?");
-    expect(body).toContain("Key dates");
-    expect(body).toContain("Issue structure");
+    expect(body).toContain("Key Dates");
+    expect(body).toContain("Issue Structure");
     expect(body).toContain("How much of the issue was bid for?");
     expect(body).toContain("Where is the prospectus?");
     expect(body).not.toContain("Listing gain at close");

@@ -35,8 +35,8 @@ const BODY = {
   examples: [
     { id: 1, question: "When did the RBI last change the repo rate, and by how much?", module: "policy", display_order: 1, answer: DATA, data_version: "v1", verified: true, updated_at: T0 },
     { id: 2, question: "Which Nifty 50 banks trade below one times book value?", module: "equity", display_order: 2, answer: { ...DATA, summary: null, rows: [] }, data_version: "v2", verified: false, updated_at: T0 },
-    { id: 3, question: "What changed in the RBI's latest resolution?", module: "policy", display_order: 3, answer: { state: "cant_answer", route: "document" }, data_version: null, verified: false, updated_at: T0 },
-    { id: 4, question: "Not stored yet", module: "equity", display_order: 4, answer: null, data_version: null, verified: false, updated_at: T0 },
+    { id: 3, question: "What Changed in the RBI's Latest Resolution?", module: "policy", display_order: 3, answer: { state: "cant_answer", route: "document" }, data_version: null, verified: false, updated_at: T0 },
+    { id: 4, question: "Not Stored Yet", module: "equity", display_order: 4, answer: null, data_version: null, verified: false, updated_at: T0 },
     { id: "x", question: "malformed" },
   ],
 };
@@ -73,7 +73,7 @@ describe("ExampleList", () => {
 
   it("shows each stored answer as the box would, with its summary marked", () => {
     expect(t).toContain("The RBI cut the repo rate by 25 basis points on 5 December 2025.");
-    expect(t).toContain("AI summary");
+    expect(t).toContain("AI Summary");
     expect(t).toContain("That isn't in this site's data.");
     expect(t).toContain("No answer is stored yet: the daily task stores one on its next run.");
   });

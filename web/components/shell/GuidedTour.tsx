@@ -41,6 +41,7 @@ import {
   type TourAction,
   type TourState,
 } from "@/lib/tour";
+import { titleCase } from "@/lib/title-case";
 
 /** How long a stop waits for its page and target before the tour ends with a note (a company page can take a few seconds). */
 const WAIT_MS = 12_000;
@@ -294,7 +295,7 @@ function TourStep({
         {missing ? (
           <>
             <h2 id="tour-title" className="text-data font-semibold">
-              The tour has ended
+              The Tour Has Ended
             </h2>
             <p id="tour-text" className="mt-1 text-ui text-ink-2">
               This part of the page isn&apos;t available right now.
@@ -311,7 +312,7 @@ function TourStep({
               {index + 1} of {TOUR_STOPS.length}
             </p>
             <h2 id="tour-title" className="mt-0.5 text-data font-semibold">
-              {stop.title}
+              {titleCase(stop.title)}
             </h2>
             <p id="tour-text" className="mt-1 text-ui text-ink-2">
               {stop.text}

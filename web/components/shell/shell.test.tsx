@@ -154,7 +154,7 @@ describe("Sidebar (#147)", () => {
     expect(out).not.toContain("xl:w-");
     expect(out).not.toContain('data-slot="tooltip');
     expect(text(out)).toContain("RBI and Fed");
-    expect(text(out)).toContain("About and privacy");
+    expect(text(out)).toContain("About and Privacy");
   });
 
   it("nests RBI and Fed's eight section links in a list inside its item, 28 px rows with no icon", () => {
@@ -162,14 +162,14 @@ describe("Sidebar (#147)", () => {
     expect(nested).not.toBeNull();
     const links = [...nested![1].matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
     expect(links).toEqual([
-      ["/policy#where-rates-stand", "Where rates stand"],
-      ["/policy#latest-decisions", "Latest decisions"],
-      ["/policy#statement-changes", "Statement changes"],
-      ["/policy#votes-over-time", "Votes over time"],
-      ["/policy#language-timeline", "Wording over time"],
+      ["/policy#where-rates-stand", "Where Rates Stand"],
+      ["/policy#latest-decisions", "Latest Decisions"],
+      ["/policy#statement-changes", "Statement Changes"],
+      ["/policy#votes-over-time", "Votes Over Time"],
+      ["/policy#language-timeline", "Wording Over Time"],
       ["/policy#history", "History"],
-      ["/policy/fed/latest?tab=changes", "FOMC: what changed"],
-      ["/policy/rbi/latest?tab=changes", "MPC: what changed"],
+      ["/policy/fed/latest?tab=changes", "FOMC: What Changed"],
+      ["/policy/rbi/latest?tab=changes", "MPC: What Changed"],
     ]);
     expect(nested![1]).not.toContain("<svg");
     expect(nested![1].match(/ h-7 /g)).toHaveLength(8);
@@ -181,7 +181,7 @@ describe("Sidebar (#147)", () => {
     const nested = /Screener<\/span><\/a><ul[^>]*>([\s\S]*?)<\/ul><\/li>/.exec(out);
     expect(nested).not.toBeNull();
     const links = [...nested![1].matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
-    expect(links).toEqual([["/screener/rate-decisions", "Sectors on decision days"]]);
+    expect(links).toEqual([["/screener/rate-decisions", "Sectors on Decision Days"]]);
     expect(nested![1]).not.toContain("<svg");
   });
 
@@ -242,6 +242,6 @@ describe("TopBar and the admin badge (#147)", () => {
     expect(tag).toContain(" gap-3 ");
     expect(tag).toContain("sm:gap-4");
     expect(tag).toContain("px-4");
-    expect(text(out)).toBe("Menu Finance Terminal");
+    expect(text(out)).toBe("Menu Anand's Finance Terminal");
   });
 });
