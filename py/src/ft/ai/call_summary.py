@@ -90,6 +90,10 @@ After the blind round 3 (rubric at 84883ce) split on 9 of 99 verdicts, 8 of them
 (Anand, 27 Dec 2026, 23:17 IST, "Yes, build and test"): line 5's base of a change given with a figure (`base_problem`), line 3's hedges
 kept and never made weaker (`hedge_problem`) beside the extent words, and line 7's count as PASS, BORDERLINE or FAIL (`copied_run_verdict`);
 `code_lines` gives a judge round the code's verdicts, and the brief tells the judges not to rule on these parts.
+After the 8-call run passed 2 of 8 calls (Anand, 28 Dec 2026, 17:50 IST, "yes go ahead"), rubric line 4 says a bullet reports what
+happened or what is expected, never both, line 8 (c) requires every outlook with a figure that management gives or agrees with, and a
+checking pass reads each bullet cold against the rubric (`check_request`, `apply_check`, prompt `check-v14.md`): its FAILs go into the
+one retry. The batch runner doesn't send it yet; it is tested on stored calls before that wiring.
 
 **Copied text** (2B-11c, #301; `apply_echo`). Visitors see only the quotes of verified citations, never a transcript's text
 (`CLAUDE.md` §1), and the Earnings calls tab shows a bullet in full, so a bullet may not carry the transcript's own words
@@ -113,7 +117,7 @@ from datetime import date
 
 from ft.ai import summaries
 from ft.ai.citations import locate_quote
-from ft.ai.client import OPUS, PROMPTS, Prompt, Reply, Request, Source
+from ft.ai.client import OPUS, PROMPTS, Prompt, Reply, Request, Source, load_prompt, load_schema
 from ft.ai.summaries import Bullet, Checked, Cited
 from ft.engines.document.text import normalize_inline
 
@@ -708,6 +712,127 @@ def judge_brief(version: str, round_label: str) -> str:
     return template.replace("{{RUBRIC}}", rubric(version).strip()).replace("{{ROUND}}", round_label)
 
 
+# ---------------------------------------------------------------------------------------------- the checking pass (v14 on)
+# Anand, 28 Dec 2026, 17:50 IST, "yes go ahead": after the 8-call v14 run passed 2 of 8 calls, a separate request reads each bullet
+# cold against the rubric before the summary is stored. The run's 9 failing bullets and 2 missed guides came from four causes, and the
+# writer can't see any of them in its own reply: it checks its bullets with the whole call in mind, so an "it" or a "this range" looks
+# clear to it (5 bullets); it joined a result and an expectation that rubric line 4 now defines (4); it weakened a firm word in an
+# analyst's answer, which code doesn't check (1); and nothing compared the management list with every outlook in the call, one of them
+# an analyst's statement that management agreed with (2 calls). The check gets the rubric word for word, the parts code already
+# decided (`code_parts`), the bullets as they would be stored, and the outlooks code finds (`guide_candidates`); a FAIL becomes the
+# bullet's problem and a missing item the reply's, so the one retry the task makes carries them (`summaries.retry_note`).
+CHECK_OF = {"v14": "check-v14"}                       # a writer version's checking prompt (config/prompts/call_summary/<name>.md)
+CHECK_MAX_TOKENS = 8_000
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
+_GUIDE_CUE = re.compile(r"\b(?:guid\w*|target\w*|outlook|expect\w*|aspir\w*|aim\w*|full[- ]year|for the (?:full |whole |entire )?year"
+                        r"|fy\s?'?\d{2,4}|next (?:year|quarter|few quarters|two years)|going forward|medium[- ]term|long[- ]term"
+                        r"|mid[- ]teens|double[- ]digits?)\b", re.IGNORECASE)
+_CUE_FIGURE = re.compile(r"\d|\bteens\b|\b(?:double|single|high single|low single)[- ]digits?\b", re.IGNORECASE)
+_AGREES = re.compile(r"^\W*(?:yes|yeah|yep|that's right|that is right|right|correct|absolutely|true)\b", re.IGNORECASE)
+_SPOKEN = ("management", "unknown")
+
+
+def _body(call: CallDoc, t: Turn) -> str:
+    """A turn's words without the speaker's label that opens it."""
+    text = call.text[t.char_start:t.char_end].strip()
+    if t.speaker and text.startswith(t.speaker):
+        text = text[len(t.speaker):].lstrip(" :\u2013\u2014-")
+    return " ".join(text.split())
+
+
+def _cued(text: str) -> list[str]:
+    return [x for x in _SENTENCE_END.split(text) if _GUIDE_CUE.search(x) and _CUE_FIGURE.search(x)]
+
+
+def guide_candidates(call: CallDoc) -> list[str]:
+    """The sentences that may state an outlook rubric line 8 (c) requires, for the checking pass: each sentence of a management or
+    unknown turn with an outlook word and a figure, and each such sentence of an analyst's turn that the management or unknown turn
+    directly after it answers by agreeing (yes, that's right). A candidate is a place to look, never a verdict."""
+    turns = sorted(call.turns, key=lambda t: t.turn_no)
+    out = []
+    for i, t in enumerate(turns):
+        body = _body(call, t)
+        if t.role in _SPOKEN:
+            out += [f'turn {t.turn_no} ({t.role}, {t.speaker}): "{x}"' for x in _cued(body)]
+        elif t.role == "analyst" and i + 1 < len(turns) and turns[i + 1].role in _SPOKEN:
+            nxt = turns[i + 1]
+            reply = _body(call, nxt)
+            if _AGREES.match(reply):
+                said = " ".join(reply.split()[:12])
+                out += [f'turn {t.turn_no} (analyst, {t.speaker}), and turn {nxt.turn_no} ({nxt.role}, {nxt.speaker}) agreeing '
+                        f'("{said}"): "{x}"' for x in _cued(body)]
+    return out
+
+
+def code_parts(version: str) -> str:
+    """The rubric's parts that code decides, as the judge brief lists them (its "What code decides" lines), for the checking pass:
+    one list in one place, so the check and the judges leave the same parts to code."""
+    template = (PROMPTS_DIR / f"judge-brief-{version}.md").read_text(encoding="utf-8")
+    section = template.split("## What code decides", 1)[1].split("\n## ", 1)[0]
+    lines = [ln for ln in section.splitlines() if ln.startswith("- Line ")]
+    if not lines:
+        raise ValueError(f"judge-brief-{version}.md lists no part that code decides")
+    return "\n".join(lines)
+
+
+def check_prompt(version: str) -> Prompt:
+    """The checking pass's system prompt for a writer version: its template with the rubric and the parts code decides put in."""
+    p = load_prompt(TASK, CHECK_OF[version])
+    for place in ("{{RUBRIC}}", "{{CODE_PARTS}}"):
+        if p.text.count(place) != 1:
+            raise ValueError(f"{CHECK_OF[version]}.md must hold {place} exactly once")
+    return Prompt(TASK, p.version, p.text.replace("{{RUBRIC}}", rubric(version).strip()).replace("{{CODE_PARTS}}", code_parts(version)))
+
+
+def check_request(call: CallDoc, c: Checked, version: str) -> Request:
+    """The checking pass's request about a reply whose bullets all passed the code checks (`c`): the transcript as the writer had
+    it, then each bullet numbered in stored order with its list, text and quotes, then the guide candidates."""
+    # imported here, as structured_request does: guidance_extraction imports this module
+    from ft.ai.guidance_extraction import marked_text
+    quarter = f" · {call.fiscal_label}" if call.fiscal_label else ""
+    src = Source(call.document_id, marked_text(call), call.title, context=f"{call.company} · Earnings call{quarter} · {_when(call.day)}")
+    lines = [f"The summary to check ({call.title}):", ""]
+    for i, b in enumerate(c.bullets, 1):
+        lines.append(f"Bullet {i} ({b.section}): {b.text}")
+        lines += [f'- quote: "{call.text[x.start:x.end]}"' for x in b.citations]
+        lines.append("")
+    cands = guide_candidates(call)
+    lines.append("Guide candidates:" if cands else "Guide candidates: none found by code.")
+    lines += [f"- {x}" for x in cands]
+    lines.append("")
+    lines.append(f"Answer for each of the {len(c.bullets)} bullets, in order, and list the missing items, as the schema's JSON.")
+    name = CHECK_OF[version]
+    return Request(TASK, check_prompt(version), (src,), "\n".join(lines), model=model_of(version),
+                   schema=load_schema(TASK, name), route="json", effort=effort_of(version), max_tokens=CHECK_MAX_TOKENS)
+
+
+def apply_check(c: Checked, answer) -> None:
+    """The checking pass's answer on `c`: a bullet it fails gets the reason as its problem, one it gives no verdict for fails too, and
+    each missing item is a problem of the reply. An answer that isn't the schema's fails the reply."""
+    rows = answer.get("verdicts") if isinstance(answer, dict) else None
+    missing = answer.get("missing") if isinstance(answer, dict) else None
+    if not isinstance(rows, list) or not isinstance(missing, list):
+        c.problems.append("not checked against the rubric: the check's answer isn't the schema's JSON")
+        return
+    by: dict[int, dict] = {}
+    for r in rows:
+        if isinstance(r, dict) and isinstance(r.get("bullet"), int) and not isinstance(r.get("bullet"), bool):
+            by.setdefault(r["bullet"], r)
+    for i, b in enumerate(c.bullets, 1):
+        r = by.get(i)
+        if r is None:
+            b.problem = b.problem or "the check against the rubric gave no verdict for it"
+        elif r.get("verdict") != "PASS":
+            line = r.get("line")
+            why = _short(" ".join(str(r.get("reason") or "").split()), 300) or "no reason given"
+            b.problem = b.problem or (f"a check against the rubric found it breaks line {line}: {why}" if isinstance(line, int)
+                                      else f"a check against the rubric found: {why}")
+    for m in missing:
+        if isinstance(m, dict):
+            what = _short(" ".join(str(m.get("what") or "").split()), 300) or "not named"
+            c.problems.append(f"the management list leaves out a required item of rubric line 8 ({m.get('item')}): {what}")
+
+
 def version_no(version: str | None) -> int | None:
     """A prompt version's number ("v13" -> 13), or None for a name that isn't "v" and digits."""
     m = re.fullmatch(r"v(\d+)", version or "")
@@ -1026,11 +1151,13 @@ REASON_PHRASES: dict[str, tuple[str, ...]] = {
                  r"its quotes lie in \d+ turns",
                  r"quotes no question or request of the analyst's",
                  r"a hedge \(.+\) in a quote that its text leaves out", r"a weaker word \(.+\) than its quotes say",
-                 r"a change \(.+\) given with a figure and no base"),
+                 r"a change \(.+\) given with a figure and no base", r"a check against the rubric found",
+                 r"the check against the rubric gave no verdict"),
     "format": (r"the lists aren't as asked", r"outside the lists", r"\d+ bullets under", r"has no bullets",
                r"isn't for this call", r"bullets in all, not at least", r"copies transcript text",
                r"the reply isn't the schema's JSON", r"isn't the schema's object", r"no bullets \(the reply lists none\)",
                r"\d+ bullets in the list", r"\d+ quotes, not 1 to",
                r"\d+ quotes, and a (?:management|unknown) bullet rests on exactly one",
-               r"copies \d+ words in a row from the transcript"),
+               r"copies \d+ words in a row from the transcript", r"leaves out a required item of rubric line 8",
+               r"not checked against the rubric"),
 }

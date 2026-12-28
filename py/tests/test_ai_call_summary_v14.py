@@ -191,8 +191,10 @@ def test_a_good_reply_in_its_own_words_passes_v14_and_the_fixtures_copied_first_
 # same commit, and say why on the job's issue (Anand, 27 Dec 2026, 18:34 IST: a criterion added to the brief alone passed every test).
 PINNED = {
     "judge-brief-v14.md": "cd9d14a100396305a9f4ec4e2468a35bc2fef01c8642f546be5f116f86bff2d6",
-    "rubric-v14.md": "c9602f72df971f0070ccd0246055b48fbbe1fbd2cdd6e3b00f56ae5b9bf35845",
-    "v14.md": "bd5b0ef8d84c61d2f1dec23bf2b604c1d8d26093e1b5d2a97e915ba8b1c98317",
+    "rubric-v14.md": "8333ff1f720e40b09d97259ff9035caba9bc8949551711d80cbc45566deb7c43",
+    "check-v14.md": "407eec0e115bc661ab08317574241adb2a00e27835b42fa98b49ae9f84d3f383",
+    "check-v14.schema.json": "d374e7dbbd8b7ce1932c9068e2824e5bbc3a8892a993d3a5b5d13402571cff67",
+    "v14.md": "11e0b2f7c088ddae5045ef615fb3e08157bb8b64bf5e4f60b6640ab9240ae68c",
 }
 
 
@@ -321,3 +323,102 @@ def test_check_b_reads_a_hyphenated_second_half_as_the_period_the_quote_names():
     quote = "We expect widget demand to recover in the second half."
     assert cs.timing_problem("Management said second-half widget demand should recover.", [quote]) is None
     assert cs.timing_problem("Management said widget demand should recover.", [quote]) is not None
+
+
+# ------------------------------------------------------------------------- the checking pass (Anand, 28 Dec 2026, 17:50 IST)
+# made-up sentences, each searched against dev's stored transcripts (CLAUDE.md §6): found in none
+WIDGET_TARGET = "So the widget volume target is now close to 18 per cent for the full year?"
+WIDGET_EXPORTS = "We expect widget exports to grow 9 per cent next year."
+
+
+def test_rubric_lines_4_and_8_say_what_the_8_call_run_left_open():
+    assert "A bullet reports either what has happened or what is expected, never both." in RUBRIC
+    assert "Where an answer gives both, the bullet reports one of them." in RUBRIC
+    assert "Required: every outlook with a figure, and every guide raised, cut or withdrawn." in RUBRIC
+    assert "or where an analyst states it and management's reply directly after it agrees" in RUBRIC
+    assert "main growth measure" not in RUBRIC and "never joined in one sentence" not in RUBRIC
+
+
+def test_the_check_prompt_holds_the_rubric_and_the_parts_code_decides_word_for_word():
+    p = cs.check_prompt("v14")
+    assert RUBRIC.strip() in p.text and "{{" not in p.text and "<!--" not in p.text
+    parts = cs.code_parts("v14")
+    assert parts in p.text and parts in (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
+    assert [ln.split(":")[0] for ln in parts.splitlines()] == ["- Line 1", "- Line 3", "- Line 5", "- Line 6", "- Line 7", "- Line 9"]
+
+
+def test_a_check_template_that_lost_a_place_is_refused(monkeypatch):
+    monkeypatch.setattr(cs, "load_prompt", lambda task, version: cs.Prompt(task, version, "no places here\n"))
+    with pytest.raises(ValueError, match="exactly once"):
+        cs.check_prompt("v14")
+
+
+def _guide_call(reply: str):
+    return with_turns({ANALYST: f"Anil Shah: {WIDGET_TARGET}", ANSWER: f"Ravi Rao: {reply}"})
+
+
+ANALYST, ANSWER = 4, 5
+
+
+def with_turns(texts: dict[int, str]):
+    return calldoc(build([(sp, role, texts.get(k, t)) for k, (sp, role, t) in enumerate(LINES)]))
+
+
+def test_the_guide_candidates_hold_managements_outlooks_and_an_analysts_that_management_agrees_with():
+    got = cs.guide_candidates(with_turns({2: f"Meera Iyer: {WIDGET_EXPORTS}"}))
+    assert any(WIDGET_EXPORTS in g and g.startswith("turn 2 (management, Meera Iyer)") for g in got)
+    assert any("We expect margins to stay near 21 per cent" in g for g in got)
+    assert not any("EBITDA margin was 21.3 per cent" in g for g in got)                 # a figure with no outlook word
+    agreed = cs.guide_candidates(_guide_call("Yes, that's right."))
+    assert any(WIDGET_TARGET in g and "agreeing" in g and "turn 5 (management, Ravi Rao)" in g for g in agreed)
+    assert not any(WIDGET_TARGET in g for g in cs.guide_candidates(_guide_call("We will see how widget demand moves.")))
+
+
+OWN_FIRST = ("Revenue from operations rose 12.5 per cent to 4,500 crore in Q2 FY27, year on year.",
+             ["Revenue from operations grew 12.5 per cent to 4,500 crore in Q2 FY27."])
+
+
+def _checked():
+    c = check_json(answer(management=[OWN_FIRST] + GOOD_MANAGEMENT[1:]), CALL, version="v14")
+    assert c.ok, c.reasons()
+    return c
+
+
+def test_the_check_request_numbers_the_stored_bullets_with_their_quotes_and_lists_the_candidates():
+    req = cs.check_request(CALL, _checked(), "v14")
+    assert "Bullet 1 (management): Revenue from operations rose 12.5 per cent" in req.instruction
+    assert '- quote: "Revenue from operations grew 12.5 per cent to 4,500 crore in Q2 FY27."' in req.instruction
+    assert "Bullet 4 (analysts): The margin outlook" in req.instruction
+    assert "Guide candidates:" in req.instruction and "We expect margins to stay near 21 per cent" in req.instruction
+    assert req.model == OPUS and req.route == "json" and req.schema == load_schema("call_summary", "check-v14")
+    assert req.prompt.text == cs.check_prompt("v14").text and "[management · Ravi Rao]" in req.sources[0].text
+
+
+def test_a_check_that_passes_every_bullet_and_misses_nothing_leaves_the_reply_publishable():
+    c = _checked()
+    cs.apply_check(c, {"verdicts": [{"bullet": i, "verdict": "PASS", "line": None, "reason": ""} for i in range(1, 6)],
+                       "missing": []})
+    assert c.ok
+
+
+def test_a_check_fail_a_missing_verdict_and_a_missing_outlook_go_into_the_retry_note_and_their_categories():
+    c = _checked()
+    verdicts = [{"bullet": i, "verdict": "PASS", "line": None, "reason": ""} for i in (1, 3, 4, 5)]
+    verdicts[1] = {"bullet": 3, "verdict": "FAIL", "line": 5, "reason": "The reader can't tell what the order book is measured against."}
+    cs.apply_check(c, {"verdicts": verdicts, "missing": [{"item": "c", "what": "the capex plan of 800 crore, turn 2"}]})
+    assert not c.ok
+    assert c.bullets[2].problem == ("a check against the rubric found it breaks line 5: The reader can't tell what the order book "
+                                    "is measured against.")
+    assert c.bullets[1].problem == "the check against the rubric gave no verdict for it"
+    assert c.problems == ["the management list leaves out a required item of rubric line 8 (c): the capex plan of 800 crore, turn 2"]
+    note = c.note()
+    assert "bullet 3" in note and "measured against" in note and "capex plan" in note
+    assert categorise("rejected", c.bullets[2].problem) == ("citation", True)
+    assert categorise("rejected", c.problems[0]) == ("format", True)
+
+
+def test_a_check_answer_that_isnt_the_schemas_fails_the_reply():
+    c = _checked()
+    cs.apply_check(c, {"verdicts": "all fine"})
+    assert c.problems == ["not checked against the rubric: the check's answer isn't the schema's JSON"]
+    assert categorise("rejected", c.problems[0]) == ("format", True)
