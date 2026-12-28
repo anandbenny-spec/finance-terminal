@@ -8,7 +8,9 @@ asks for the whole market over one calendar year (`index=equities` with `from_da
 reply is a JSON list of many companies' actions, all dated inside the year, the market-wide read is used, one request a
 year from the first listing year to today. Otherwise one request per issue, its symbol from its listing date to today,
 at NSE's pace (CLAUDE.md §1). Which route was taken, and why, is the `route` check's detail. A backfill reads every
-year; a weekly run reads the last `WEEKLY_BACK` days, market-wide only (it makes no per-company requests).
+year, and reuses a reply it already stored the same day, so a repeat asks NSE for nothing again. A weekly run reads the
+last `WEEKLY_BACK` days, market-wide only (it makes no per-company requests). A 403 that outlasts a fresh homepage visit
+is NSE refusing: nothing more is asked for in that run, and it never falls back to one request per company.
 
 Rows. An action belongs to an issue when its ISIN's first nine characters are the issue's (Spec 03 §3 item 12); a row
 without an ISIN, from a per-issue read, belongs to that issue. Ex-dates before the listing day are left out. Kept: the
@@ -18,7 +20,7 @@ dividend, merger, buyback or meeting notice gets no row (returns are price only,
 Factors, as `equity.corporate_actions` computes them (Spec 02A §5.2): the ratio's for a split, bonus or consolidation;
 the ex-date's pre-open price over the previous close for a demerger; TERP for a rights issue. One ex-date's factors are
 multiplied and checked against the closes either side (`actions.plausible`): passed, each is `applied`; else `held`,
-with the reason. The closes come from the stored NSE bhavcopies (a backfill fetches a missing one).
+with the reason. The closes are `ipo.price`'s where it keeps that day, else the stored NSE bhavcopy's; none is fetched.
 
 Checks, B blocking, W warning:
 - (B) `lists_read`: every request asked for was read as a JSON list;
@@ -34,10 +36,11 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+import httpx
+
 from ft import calendars
 from ft.equity import actions as ac
 from ft.equity import bhavcopy as bh
-from ft.equity import universe as u
 from ft.equity.guard import equity_due
 from ft.jobs.due import Due
 from ft.jobs.fetch import FetchError
@@ -133,7 +136,7 @@ class IpoCorporateActions(Task):
     def fetch(self, ctx: Context) -> Fetched:
         f, db = ctx.fetcher, ctx.fetcher.db
         out = Fetched(ctx.now)
-        today = ctx.now.astimezone(INDIA).date()
+        today = self.today = ctx.now.astimezone(INDIA).date()
         backfill = ctx.workflow == "backfill"
         first_year = calendars.covered_years(CALENDAR)[0]
         for r in db.execute("""select id, symbol, now_symbol, isin, listed_on from ipo.issue
@@ -158,9 +161,11 @@ class IpoCorporateActions(Task):
             probe = (start, today)
         try:
             rows, raw = self._get(f, {"index": "equities", "from_date": f"{probe[0]:%d-%m-%Y}",
-                                      "to_date": f"{probe[1]:%d-%m-%Y}"})
+                                      "to_date": f"{probe[1]:%d-%m-%Y}"}, reuse=backfill)
             why = market_wide(rows, *probe)
         except (FetchError, ValueError) as e:
+            if self._refused(e, out, "the market-wide request"):
+                return out
             rows, raw, why = [], None, f"the market-wide request failed: {str(e)[:80]}"
         if why is None:
             out.route = f"market-wide: {probe[0]} to {probe[1]} gave {len(rows)} rows, so one request a year"
@@ -172,13 +177,15 @@ class IpoCorporateActions(Task):
                         continue
                     try:
                         got, raw = self._get(f, {"index": "equities", "from_date": f"{a:%d-%m-%Y}",
-                                                 "to_date": f"{b:%d-%m-%Y}"})
+                                                 "to_date": f"{b:%d-%m-%Y}"}, reuse=True)
                         bad = market_wide(got, a, b) if got else None
                         if bad and got:
                             out.failed.append(f"{y}: {bad}")
                             continue
                         self._keep(out, got, raw, by_key)
                     except (FetchError, ValueError) as e:
+                        if self._refused(e, out, str(y)):
+                            return out
                         out.failed.append(f"{y}: {str(e)[:80]}")
         elif not backfill:
             out.route = f"no market-wide read ({why}); a weekly run makes no per-issue requests"
@@ -188,13 +195,24 @@ class IpoCorporateActions(Task):
                 symbol = i.now_symbol or i.symbol
                 try:
                     got, raw = self._get(f, {"index": "equities", "symbol": symbol,
-                                             "from_date": f"{i.listed:%d-%m-%Y}", "to_date": f"{today:%d-%m-%Y}"})
+                                             "from_date": f"{i.listed:%d-%m-%Y}", "to_date": f"{today:%d-%m-%Y}"},
+                                         reuse=True)
                 except (FetchError, ValueError) as e:
+                    if self._refused(e, out, symbol):
+                        return out
                     out.failed.append(f"{symbol}: {str(e)[:80]}")
                     continue
                 self._keep(out, got, raw, by_key, only=i)
-        self._factors(f, out, backfill)
+        if not out.failed:                   # else the load rolls back: no stored file is read for its factors
+            self._factors(f, out)
         return out
+
+    @staticmethod
+    def _refused(e: Exception, out: Fetched, what: str) -> bool:
+        if getattr(e, "status", None) != 403:
+            return False
+        out.failed.append(f"NSE refused {what} (HTTP 403), so nothing more was asked for")
+        return True
 
     @staticmethod
     def _warm(f) -> None:
@@ -203,10 +221,13 @@ class IpoCorporateActions(Task):
         except FetchError:
             pass
 
-    def _get(self, f, params: dict) -> tuple[list, int]:
+    def _get(self, f, params: dict, reuse: bool = False) -> tuple[list, int]:
+        kept = f.stored(str(httpx.URL(NSE_API, params=params)), source="nse") if reuse else None
+        if kept is not None and kept.fetched_at.astimezone(INDIA).date() != self.today:
+            kept = None
         for attempt in (1, 2):
             try:
-                got = f.get(NSE_API, source="nse", params=params, headers=NSE_HEADERS, conditional=False,
+                got = kept or f.get(NSE_API, source="nse", params=params, headers=NSE_HEADERS, conditional=False,
                             media_type="application/json", ext="json")
                 body = got.body if got.body is not None else f.read(got.raw_file_id)
                 rows = json.loads(body)
@@ -218,7 +239,9 @@ class IpoCorporateActions(Task):
             except FetchError as e:
                 if attempt == 2 or e.status not in (401, 403):
                     raise
+                kept = None
             except json.JSONDecodeError:
+                kept = None                              # a stored page: ask again
                 if attempt == 2:
                     raise ValueError("the reply isn't JSON") from None
             self._warm(f)
@@ -253,21 +276,20 @@ class IpoCorporateActions(Task):
                 seen.add(k)
                 out.actions.append(Action(i.id, ex, p.kind, subject, p, raw))
 
-    def _close(self, f, out: Fetched, iid: int, d: date, backfill: bool) -> tuple[Decimal | None, Decimal] | None:
+    def _close(self, f, out: Fetched, iid: int, d: date) -> tuple[Decimal | None, Decimal] | None:
+        """The issue's (open, close) on session `d`: `ipo.price`'s row, which holds the file's own figures, else the stored
+        bhavcopy's. None if neither has it."""
         if (iid, d) in out.closes:
             return out.closes[(iid, d)]
-        _, url = bh.url_for("NSE", d)
-        got = f.stored(url, source="nse")
-        if got is None and backfill:
-            try:
-                got = f.get(url, source="nse", headers=u.NSE_HEADERS, content_date=d, allow=(404,),
-                            media_type="application/zip" if url.lower().endswith(".zip") else "text/csv")
-            except FetchError:
-                return None
-        if got is None or got.raw_file_id is None:
+        row = f.db.execute("select open, close from ipo.price where issue_id = %s and trade_date = %s", (iid, d)).fetchone()
+        if row is not None:
+            out.closes[(iid, d)] = row
+            return row
+        got = f.stored(bh.url_for("NSE", d)[1], source="nse")
+        if got is None:
             return None
         try:
-            bhav = bh.parse_bhavcopy(got.body if got.body is not None else f.read(got.raw_file_id))
+            bhav = bh.parse_bhavcopy(f.read(got.raw_file_id))
             picked = bh.pick_rows(bhav)
         except bh.BhavError:
             return None
@@ -278,7 +300,7 @@ class IpoCorporateActions(Task):
         out.closes[(iid, d)] = (found[0].open, found[0].close)
         return out.closes[(iid, d)]
 
-    def _factors(self, f, out: Fetched, backfill: bool) -> None:
+    def _factors(self, f, out: Fetched) -> None:
         groups: dict[tuple[int, date], list[Action]] = {}
         for a in out.actions:
             groups.setdefault((a.issue_id, a.ex_date), []).append(a)
@@ -288,8 +310,8 @@ class IpoCorporateActions(Task):
                 prev = calendars.previous_session(CALENDAR, ex) if calendars.is_session(CALENDAR, ex) else None
             except calendars.CalendarYearError:
                 prev = None
-            p0 = self._close(f, out, iid, prev, backfill) if prev else None
-            p1 = self._close(f, out, iid, ex, backfill) if prev else None
+            p0 = self._close(f, out, iid, prev) if prev else None
+            p1 = self._close(f, out, iid, ex) if prev else None
             c0 = p0[1] if p0 else None
             c1, open1 = (p1[1], p1[0]) if p1 else (None, None)
             price_problem = ("the ex-date isn't a trading session" if prev is None

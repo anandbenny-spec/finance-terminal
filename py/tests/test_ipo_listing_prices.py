@@ -100,6 +100,8 @@ class Source:
     def __init__(self):
         self.skip: dict[date, tuple[str, ...]] = {}
         self.missing: set[date] = set()
+        self.refused: set[date] = set()
+        self.stale: set[date] = set()
         self.prev: dict[date, dict[str, Decimal]] = {}
         self.history_shift = DEC(0)
         self.reuse = False
@@ -110,6 +112,10 @@ class Source:
         self.calls.append(u.path)
         if "/content/historical/EQUITIES/" in u.path:
             d = datetime.strptime(u.path.rsplit("/", 1)[1][2:11], "%d%b%Y").date()
+            if d in self.refused:
+                return httpx.Response(403)
+            if d in self.stale:                                        # the previous session's file under this day's name
+                return httpx.Response(200, content=bhav(calendars.previous_session(CAL, d)))
             if d in self.missing or not calendars.is_session(CAL, d):
                 return httpx.Response(404)
             return httpx.Response(200, content=bhav(d, self.skip.get(d, ()), self.prev.get(d), self.reuse))
@@ -173,6 +179,7 @@ def wipe():
     q("delete from ipo.benchmark")
     q("delete from ops.http_cache where url like %s or url like %s or url like %s",
       "%/historical/EQUITIES/%", "%niftyindices%", "%ind_close_all%")
+    q("delete from ops.http_cache where url like %s", "%corporates-corporateActions%")
 
 
 def forget():
@@ -262,6 +269,57 @@ def test_a_missing_file_or_a_missing_listing_day_row_rolls_the_load_back(s3):
     tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
     assert tr[0] == "checks_failed" and "ZQBETA (2019-03-11)" in checks(tr)["listing_day_rows"]["detail"]
     assert prices() == []
+
+
+@pytest.mark.db
+def test_a_refusal_ends_the_asking_before_any_stored_file_is_read_and_the_next_run_asks_only_for_the_rest(s3, monkeypatch):
+    """27 Dec 2026 (#688): NSE refused the last 23 files after 35 minutes of reading stored ones, and all were asked for."""
+    from ft.jobs.fetch import Fetcher
+    reads = []
+    real = Fetcher.read
+    monkeypatch.setattr(Fetcher, "read", lambda self, i: reads.append(i) or real(self, i))
+    days = calendars.sessions(CAL, D(2019, 3, 5), SAMPLE["until"])
+    first = Source()
+    assert go(first, lp.IpoListingPrices, PRICES, since=D(2019, 1, 1), until=D(2019, 3, 15))[0] == "success"
+    stored = len([d for d in days if d <= D(2019, 3, 15)])
+    q("delete from ipo.price where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+    reads.clear()
+    src = Source()
+    src.refused = {d for d in days if d >= D(2019, 4, 2)}
+    tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    detail = checks(tr)["files_read"]["detail"]
+    ok = len([d for d in days if D(2019, 3, 15) < d < D(2019, 4, 2)])
+    assert tr[0] == "checks_failed" and list(checks(tr)) == ["files_read"] and prices() == []
+    assert detail.startswith("NSE refused 2019-04-02 (HTTP 403)")
+    assert f"{len(src.refused) - 1} more sessions" in detail and f"({ok} fetched before it)" in detail
+    assert len(src.calls) == ok + 1 and not reads                      # one refusal, then silence, and nothing re-read
+    src = Source()
+    assert go(src, lp.IpoListingPrices, PRICES, **SAMPLE)[0] == "success"
+    assert len(src.calls) == len(days) - stored - ok                   # only the files that weren't stored yet
+
+
+@pytest.mark.db
+def test_a_file_of_another_date_is_never_stored_so_a_later_run_asks_again(s3):
+    src = Source()
+    src.stale.add(D(2019, 4, 2))
+    tr = go(src, lp.IpoListingPrices, PRICES, **SAMPLE)
+    assert tr[0] == "checks_failed" and "2019-04-02 (the reply isn't" in checks(tr)["files_read"]["detail"]
+    src = Source()
+    assert go(src, lp.IpoListingPrices, PRICES, **SAMPLE)[0] == "success"
+    assert len(src.calls) == 1
+
+
+@pytest.mark.db
+def test_every_issue_without_a_price_row_is_named(s3):
+    for n in range(15):                                                # more than a shortened list would show
+        q("""insert into ipo.issue (slug, company, symbol, isin, status, opened, closed, listed_on, final_price, bse_first)
+             values (%s, 'Zq None Limited', %s, %s, 'listed', '2019-03-18', '2019-03-20', '2019-03-26', 50, true)""",
+          f"zqnone{n}", f"ZQNONE{n}", f"INE8ZQ{n:03d}012")
+    tr = go(Source(), lp.IpoListingPrices, PRICES, **SAMPLE)
+    assert tr[0] == "success", tr[3] or tr[2]
+    c = checks(tr)["no_prices"]
+    assert not c["passed"] and not c["blocking"] and c["detail"].startswith("15 issues")
+    assert all(f"ZQNONE{n} (2019-03-26)" in c["detail"] for n in range(15)) and "ZQALPHA" not in c["detail"]
 
 
 @pytest.mark.db
@@ -385,6 +443,7 @@ class ActionSource(Source):
     def __init__(self, market=True):
         super().__init__()
         self.market = market
+        self.refuse = False
         self.rows = [
             action("ZQSPLIT", "INE9ZQS01027", D(2019, 6, 3), "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"),
             action("ZQALPHA", "INE9ZQA01011", D(2019, 6, 10), "Bonus 1:1"),
@@ -400,6 +459,8 @@ class ActionSource(Source):
             from urllib.parse import parse_qs
             qs = {k: v[0] for k, v in parse_qs(u.query).items()}
             self.asked.append(qs)
+            if self.refuse:
+                return httpx.Response(403)
             if "symbol" in qs:
                 return httpx.Response(200, json=[r for r in self.rows if r["symbol"] == qs["symbol"]])
             if not self.market:
@@ -414,7 +475,7 @@ class ActionSource(Source):
 
 
 def closes(prices):
-    def fake(self, f, out, iid, d, backfill):
+    def fake(self, f, out, iid, d):
         sym = out.issues[iid].symbol
         return prices.get((sym, d))
     return fake
@@ -441,8 +502,9 @@ def test_a_market_wide_read_matches_actions_by_isin_and_checks_each_factor_again
     assert rows == [("ZQALPHA", D(2019, 6, 10), "bonus", DEC("0.5"), "applied"),
                     ("ZQSPLIT", D(2019, 6, 3), "split", DEC("0.2"), "held")]
     assert "plausibility" in c["held"]["detail"]
+    src.asked.clear()
     again = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
-    assert again[0] == "success" and again[1] == 0
+    assert again[0] == "success" and again[1] == 0 and not src.asked           # the same day's stored replies
     q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
 
 
@@ -460,6 +522,33 @@ def test_without_a_date_range_read_each_issue_is_asked_for_by_its_symbol(s3, mon
                where i.symbol like 'ZQ%%' order by 1""")
     assert got == [("ZQALPHA", "held"), ("ZQSPLIT", "held")]                 # no closes: held, never guessed
     q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+
+
+@pytest.mark.db
+def test_a_refusal_never_falls_back_to_one_request_per_company(s3):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    src = ActionSource()
+    src.refuse = True
+    tr = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
+    assert tr[0] == "checks_failed" and "NSE refused the market-wide request" in checks(tr)["lists_read"]["detail"]
+    assert len(src.asked) == 2 and not any("symbol" in a for a in src.asked)   # the try and its one fresh-cookie retry
+
+
+@pytest.mark.db
+def test_the_closes_come_from_ipo_price_then_a_stored_file_and_never_from_nse(s3):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    assert go(Source(), lp.IpoListingPrices, PRICES, **SAMPLE)[0] == "success"
+    kept, filed = D(2019, 4, 15), D(2019, 4, 23)
+    q("delete from ipo.price where trade_date = %s and issue_id in (select id from ipo.issue where symbol like 'ZQ%%')", filed)
+    src = ActionSource()
+    src.rows = [action("ZQALPHA", "INE9ZQA01011", d, "Bonus 1:1") for d in (kept, filed)]
+    tr = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
+    assert tr[0] == "success", tr[3] or tr[2]
+    got = q("""select a.ex_date, a.reason from ipo.corporate_action a join ipo.issue i on i.id = a.issue_id
+               where i.symbol = 'ZQALPHA' order by 1""")
+    assert [g[0] for g in got] == [kept, filed]
+    assert all(g[1].startswith("the plausibility check failed") for g in got)  # both closes found, and no fall in them
+    assert not any("/EQUITIES/" in p for p in src.calls)
 
 
 def test_a_reply_reads_as_market_wide_only_with_many_companies_all_inside_the_year():

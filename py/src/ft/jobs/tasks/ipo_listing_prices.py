@@ -10,17 +10,22 @@ calendar, so a week still running has none yet.
 Files. The bhavcopies `equity.prices` already stored (no second NSE request): a scheduled run reads only those, up to
 the newest one, and only sessions after an issue's latest stored price. A backfill picks issues by listing date between
 `--since` and `--until`, stops prices at `--until` (or the last closed session), and fetches a session's file that
-isn't stored (the 2016 to 2018 files, Spec 03 §9.3; dev's gap after `equity.prices` last ran).
+isn't stored (the 2016 to 2018 files, Spec 03 §9.3; dev's gap after `equity.prices` last ran). It asks for every
+missing file first, before it reads a stored one, and a file that can't be had ends the run there: the load would roll
+back anyway, and the stored files are over 200 MB of egress. A 403 is NSE refusing, so nothing more is asked for in that
+run (#688: on 27 Dec 2026 the last 23 files were refused after 35 minutes of reading). The files a stopped run did get
+stay stored, and the next run asks only for the rest. Only a bhavcopy of the session's own date is ever stored.
 
 Rows. An issue's row is found by the first nine characters of its ISIN, never by its symbol (Spec 03 §3 item 12): EQUITY_L
 gives today's ISIN, and a split since listing changes only its last three characters (dev's first sample, 27 Dec 2026:
 AFFLE, IRCTC, MAZDOCK and five more had no row by the whole ISIN). An issue with no ISIN is found by its own symbol on
 its listing day only, and takes that row's ISIN; a symbol another company takes later is never read as the issue's. Series EQ, BE and BZ (EQ first, `bhavcopy.pick_rows`). The
 exchange's figures are written once (`ipo.guard_price`); `rel` and the two index lines are IPO-05's, and stay empty.
-Corporate actions (`ipo.corporate_action`) are not read here yet: Spec 03 §9.4's stop and ask, on #688.
+Corporate actions are `ipo.corporate_actions`'.
 
 Checks, B blocking, W warning:
-- (B) `files_read`: every session wanted has a usable NSE file of its own date, else the sessions are named;
+- (B) `files_read`: every session wanted has a usable NSE file of its own date, else the sessions are named (a run
+  stopped by a missing file reports this check alone: it read nothing the others could look at);
 - (B) `listing_day_rows`: a listing-day row for at least 98% of the issues listed in the window, the rest named;
   an issue listed on BSE first (`bse_first`) has no NSE row that day and isn't counted (W `bse_first` names it);
 - (B) `one_row_per_issue`: no day has two rows sharing an issue's nine-character prefix (neither would be used);
@@ -32,6 +37,7 @@ Checks, B blocking, W warning:
 - (W) `prev_close`: the listing day's PREV_CLOSE more than 0.5% from the final price (§5.2: listed elsewhere first),
   apart from issues already marked "Listed on BSE first" and the named exceptions in `config/ipo/listing_prices.yaml`
   (AUBANK, approved by Anand on #688, 27 Dec 2026), which are named as such;
+- (W) `no_prices`: every issue of the window without a single stored price, all named (never cut short);
 - (W) `no_row`: wanted sessions with no row for an issue (a suspension, or it stopped trading), counted and named;
 - (W) `isin_filled`: issues whose ISIN came from their listing-day row.
 """
@@ -49,6 +55,7 @@ from ft.equity import bhavcopy as bh
 from ft.equity import universe as u
 from ft.equity.guard import equity_due
 from ft.jobs.due import Due
+from ft.jobs.fetch import Fetched as FileGot
 from ft.jobs.fetch import FetchError
 from ft.jobs.runner import Check, Context, Task
 from ft.jobs.tasks import register
@@ -78,6 +85,14 @@ def prev_close_exceptions(path: Path | str | None = None) -> dict[str, str]:
             raise ValueError(f"prev_close_exceptions[{i}]: a symbol, a reason and a source")
         out[r["symbol"]] = r["reason"]
     return out
+
+
+def _is_bhavcopy(body: bytes, d: date) -> bool:
+    try:
+        b = bh.parse_bhavcopy(body)
+    except bh.BhavError:
+        return False
+    return b.exchange == "NSE" and b.trade_date == d
 
 
 def anniversary(d: date, years: int) -> date:
@@ -152,6 +167,7 @@ class Fetched:
     changed: list[str] = field(default_factory=list)
     insane: list[str] = field(default_factory=list)
     ambiguous: list[str] = field(default_factory=list)
+    stopped: bool = False                # a wanted file couldn't be had, so no stored file was read
 
 
 @register
@@ -196,8 +212,12 @@ class IpoListingPrices(Task):
             out.wanted[i.id] = want
             for d in want:
                 by_day.setdefault(d, []).append(i.id)
+        have = self._fetch_missing(f, sorted(by_day), out) if backfill else {}
+        if out.failed:
+            out.stopped = True
+            return out
         for d in sorted(by_day):
-            bhav, raw = self._file(f, d, backfill, out)
+            bhav, raw = self._file(f, d, have.pop(d, None), out)
             if bhav is None:
                 continue
             out.files += 1
@@ -232,19 +252,45 @@ class IpoListingPrices(Task):
         return out
 
     @staticmethod
-    def _file(f, d: date, backfill: bool, out: Fetched) -> tuple[bh.Bhav | None, int | None]:
+    def _fetch_missing(f, days: list[date], out: Fetched) -> dict[date, FileGot]:
+        """Each session's stored file, or the file fetched now where none is stored. Every session without one is named
+        in `out.failed`; after a 403 nothing more is asked for."""
+        have: dict[date, FileGot] = {}
+        refused, unasked = None, 0
+        for d in days:
+            _, url = bh.url_for("NSE", d)
+            got = f.stored(url, source="nse")
+            if got is None and refused:
+                unasked += 1
+                continue
+            if got is None:
+                try:
+                    got = f.get(url, source="nse", headers=u.NSE_HEADERS, content_date=d, allow=(404,),
+                                keep=lambda body, d=d: _is_bhavcopy(body, d),
+                                media_type="application/zip" if url.lower().endswith(".zip") else "text/csv")
+                except FetchError as e:
+                    if e.status == 403:
+                        refused = d
+                    else:
+                        out.failed.append(f"{d}: {str(e).removeprefix(e.url + ': ')[:80]}")
+                    continue
+                if got.raw_file_id is None:
+                    out.failed.append(f"{d} (no such file)" if got.status == 404
+                                      else f"{d} (the reply isn't NSE's bhavcopy of that date)")
+                    continue
+                out.fetched += 1
+            have[d] = got
+        if refused:
+            out.failed.insert(0, f"NSE refused {refused} (HTTP 403), so {unasked} more sessions without a stored file "
+                                 f"weren't asked for ({out.fetched} fetched before it)")
+        return have
+
+    @staticmethod
+    def _file(f, d: date, got: FileGot | None, out: Fetched) -> tuple[bh.Bhav | None, int | None]:
         _, url = bh.url_for("NSE", d)
-        got = f.stored(url, source="nse")
-        if got is None and backfill:
-            try:
-                got = f.get(url, source="nse", headers=u.NSE_HEADERS, content_date=d, allow=(404,),
-                            media_type="application/zip" if url.lower().endswith(".zip") else "text/csv")
-                out.fetched += got.raw_file_id is not None
-            except FetchError as e:
-                out.failed.append(f"{d}: {str(e)[:80]}")
-                return None, None
-        if got is None or got.raw_file_id is None:
-            out.failed.append(f"{d} (no stored file)" if got is None else f"{d} (no such file)")
+        got = got or f.stored(url, source="nse")
+        if got is None:
+            out.failed.append(f"{d} (no stored file)")
             return None, None
         try:
             bhav = bh.parse_bhavcopy(got.body if got.body is not None else f.read(got.raw_file_id))
@@ -291,6 +337,8 @@ class IpoListingPrices(Task):
     def checks(self, tx, f: Fetched, task_run_id) -> list[Check]:
         out = [Check("files_read", not f.failed, _names(f.failed) if f.failed else
                      f"{f.files} NSE files read ({f.fetched} fetched), up to {f.last}")]
+        if f.stopped:
+            return out
         due = [i for i in f.issues.values() if i.listed <= (f.last or i.listed) and not i.bse_first]
         elsewhere = [f"{i.symbol} ({i.listed})" for i in f.issues.values() if i.bse_first]
         have = {iid for (iid, d) in f.rows if d == f.issues[iid].listed}
@@ -331,9 +379,15 @@ class IpoListingPrices(Task):
                     excepted.append(f"{i.symbol} ({pc} against {i.final_price}; a named exception)")
                     continue
                 off.append(f"{i.symbol} (final price {i.final_price}, listing-day PREV_CLOSE {pc})")
-        out.append(Check("prev_close", not off, ("more than 0.5% apart: " + _names(off) if off
+        # every name, never cut short: IPO-05 computes no listing gain for an issue named here (#689's review, 27 Dec 2026)
+        out.append(Check("prev_close", not off, ("more than 0.5% apart: " + ", ".join(off) if off
                          else "every listing-day PREV_CLOSE within 0.5% of the final price")
                          + (f"; {_names(excepted)}" if excepted else ""), blocking=False))
+        priced = {r[0] for r in tx.execute("select distinct issue_id from ipo.price where issue_id = any(%s)",
+                                           (list(f.issues),)).fetchall()} if f.issues else set()
+        bare = [f"{i.symbol} ({i.listed})" for i in f.issues.values() if i.id not in priced]
+        out.append(Check("no_prices", not bare, f"{len(bare)} issues without any price row: " + ", ".join(bare) if bare
+                         else f"all {len(f.issues)} issues have price rows", blocking=False))
         gaps = []
         for iid, want in f.wanted.items():
             n = sum(1 for d in want if (iid, d) not in f.rows)
