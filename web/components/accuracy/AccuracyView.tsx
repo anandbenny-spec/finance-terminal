@@ -32,7 +32,7 @@ import { formatDate, formatTableDate } from "@/lib/format";
 import type { EvalSummaryRow, QualitySummaryRow, TaskFreshnessRow } from "@/lib/queries/api";
 import { panelFreshness } from "@/lib/shell/freshness";
 
-export const OWN_RECORDS = "Source: Finance Terminal's own run and check records";
+export const OWN_RECORDS = "Source: this site's own run and check records";
 
 export type AccuracyData = {
   period: Period;

@@ -99,7 +99,7 @@ describe("buildRss", () => {
   it("writes the channel", () => {
     const xml = buildRss([meeting({})], [], ORIGIN, BUILT);
     expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"')).toBe(true);
-    expect(xml).toContain("<title>Finance Terminal</title>");
+    expect(xml).toContain("<title>Anand&apos;s Finance Terminal</title>");
     expect(xml).toContain("<link>https://finance-terminal.example/</link>");
     expect(xml).toContain("<language>en</language>");
     expect(xml).toContain("<lastBuildDate>Mon, 02 Nov 2026 10:00:00 GMT</lastBuildDate>");

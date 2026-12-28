@@ -3,8 +3,9 @@
 import type { Metadata } from "next";
 import { LabellingView } from "@/components/admin/LabellingView";
 import { PageHeader } from "@/components/data/PageHeader";
+import { pageTitle } from "@/lib/site";
 
-export const metadata: Metadata = { title: "Labelling · Finance Terminal", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: pageTitle("Labelling"), robots: { index: false, follow: false } };
 
 export default function LabellingPage() {
   return (

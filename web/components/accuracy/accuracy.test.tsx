@@ -77,7 +77,7 @@ describe("AccuracyView", () => {
 
   it("gives each panel a source line naming the site's own records and a freshness line", () => {
     const out = html(data());
-    expect(out.match(/Source: Finance Terminal&#x27;s own run and check records/g)?.length).toBeGreaterThanOrEqual(7);
+    expect(out.match(/Source: this site&#x27;s own run and check records/g)?.length).toBeGreaterThanOrEqual(7);
     expect(out).toContain("Data to 30 Oct 2026");
   });
 

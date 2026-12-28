@@ -210,7 +210,7 @@ describe("the issue page's title", () => {
     for (const policies of [null, [], policy("hidden")]) {
       gate.mockResolvedValue(policies);
       const meta = await page.generateMetadata(props("orklaindia"));
-      expect(meta.title).toBe("IPO · Finance Terminal");
+      expect(meta.title).toBe("IPO · Anand's Finance Terminal");
       expect(name).not.toHaveBeenCalled();
       name.mockClear();
     }
@@ -220,10 +220,10 @@ describe("the issue page's title", () => {
     gate.mockResolvedValue(policy("shown"));
     name.mockResolvedValue("Orkla India");
     const named = await page.generateMetadata(props("orklaindia"));
-    expect(named.title).toBe("Orkla India · Finance Terminal");
+    expect(named.title).toBe("Orkla India · Anand's Finance Terminal");
     expect(name).toHaveBeenCalledWith("orklaindia");
     name.mockResolvedValue(null);
-    expect((await page.generateMetadata(props("missing"))).title).toBe("IPO · Finance Terminal");
+    expect((await page.generateMetadata(props("missing"))).title).toBe("IPO · Anand's Finance Terminal");
   });
 
   it("is never indexed", async () => {

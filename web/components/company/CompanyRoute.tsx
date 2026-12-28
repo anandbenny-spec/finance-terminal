@@ -8,6 +8,7 @@ import { CompanyError, CompanyView } from "@/components/company/CompanyView";
 import type { CompanyViewSelection, TabId } from "@/lib/equity/company";
 import { readCompanyExists, readCompanyIndexes, readCompanyMarket, readCompanyName, readCompanyPage } from "@/lib/queries/company";
 import { readFreshness } from "@/lib/queries/shell";
+import { pageTitle } from "@/lib/site";
 
 export async function renderCompany(slug: string, tab: TabId, view: CompanyViewSelection) {
   const exists = await readCompanyExists(slug);
@@ -25,7 +26,7 @@ export async function companyMetadata(slug: string): Promise<Metadata> {
   const [name, market, indexes] = await Promise.all([readCompanyName(slug), readCompanyMarket(slug), readCompanyIndexes(slug)]);
   const india = indexes.includes("nifty-50") ? "A Nifty 50 company's" : "An Indian listed company's";
   return {
-    title: `${name ?? "Company"} · Finance Terminal`,
+    title: pageTitle(`${name ?? "Company"}`),
     description:
       market === "US"
         ? "A Dow 30 company's price, key figures, peers, SEC filings and valuation, in dollars. Informational only, not investment advice."

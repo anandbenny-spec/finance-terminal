@@ -14,9 +14,10 @@ import { ipoShown } from "@/lib/ipo/list";
 import type { TaskFreshnessRow } from "@/lib/queries/api";
 import { readIpoGate, readIpoStats } from "@/lib/queries/ipo";
 import { readFreshness } from "@/lib/queries/shell";
+import { pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Statistics · Finance Terminal",
+  title: pageTitle("Statistics"),
   description: "How have mainboard IPOs done on the day they listed? Informational only, not investment advice.",
   robots: { index: false, follow: false },
 };

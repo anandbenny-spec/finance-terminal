@@ -14,6 +14,7 @@ import { PageLoading } from "@/components/data/PageLoading";
 import { readCompanyExists, readHeader } from "@/lib/queries/company";
 import { readFreshness } from "@/lib/queries/shell";
 import { readValueChainPage } from "@/lib/queries/valuechain";
+import { pageTitle } from "@/lib/site";
 
 type Props = PageProps<"/companies/[slug]/value-chain">;
 
@@ -23,7 +24,7 @@ export function generateStaticParams(): { slug: string }[] {
 }
 
 export const metadata: Metadata = {
-  title: "Value chain · Finance Terminal",
+  title: pageTitle("Value chain"),
   description: "Where a company buys from, how it sells and how much of that runs through its own group, from its BRSR filings. Informational only, not investment advice.",
 };
 

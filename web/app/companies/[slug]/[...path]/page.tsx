@@ -8,6 +8,7 @@ import { notFound } from "next/navigation";
 import { companyMetadata, renderCompany } from "@/components/company/CompanyRoute";
 import { rendersWithheld } from "@/lib/calls-delivery/mode";
 import { pathParam } from "@/lib/equity/company";
+import { pageTitle } from "@/lib/site";
 
 type Props = PageProps<"/companies/[slug]/[...path]">;
 
@@ -21,7 +22,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, path } = await params;
   const target = pathParam(path);
   if (target?.tab === "calls" && rendersWithheld()) return {};
-  return target ? companyMetadata(slug) : { title: "Company · Finance Terminal" };
+  return target ? companyMetadata(slug) : { title: pageTitle("Company") };
 }
 
 export default async function Page({ params }: Props) {

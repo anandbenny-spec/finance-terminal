@@ -3,8 +3,9 @@
 import type { Metadata } from "next";
 import { HealthView } from "@/components/admin/HealthView";
 import { PageHeader } from "@/components/data/PageHeader";
+import { pageTitle } from "@/lib/site";
 
-export const metadata: Metadata = { title: "Health · Finance Terminal", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: pageTitle("Health"), robots: { index: false, follow: false } };
 
 export default function HealthPage() {
   return (

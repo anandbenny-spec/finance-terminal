@@ -15,9 +15,10 @@ import { listedDataTo, openDataTo, ipoShown } from "@/lib/ipo/list";
 import { PREVIEW_FEEDS } from "@/lib/feeds";
 import { readIpoPage } from "@/lib/queries/ipo";
 import { readFreshness } from "@/lib/queries/shell";
+import { pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "IPOs · Finance Terminal",
+  title: pageTitle("IPOs"),
   description:
     "Which mainboard IPOs are open or coming, and how has each one since 2016 done since it listed? Informational only, not investment advice.",
   robots: { index: false, follow: false },

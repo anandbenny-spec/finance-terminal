@@ -242,6 +242,6 @@ describe("TopBar and the admin badge (#147)", () => {
     expect(tag).toContain(" gap-3 ");
     expect(tag).toContain("sm:gap-4");
     expect(tag).toContain("px-4");
-    expect(text(out)).toBe("Menu Finance Terminal");
+    expect(text(out)).toBe("Menu Anand's Finance Terminal");
   });
 });

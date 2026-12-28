@@ -13,6 +13,7 @@ import { ipoShown } from "@/lib/ipo/list";
 import type { TaskFreshnessRow } from "@/lib/queries/api";
 import { readIpoDetail, readIpoExists, readIpoGate, readIpoName } from "@/lib/queries/ipo";
 import { readFreshness } from "@/lib/queries/shell";
+import { pageTitle } from "@/lib/site";
 
 type Props = PageProps<"/ipos/[slug]">;
 
@@ -30,7 +31,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const shown = ipoShown(await readIpoGate());
   const name = shown ? await readIpoName(slug) : null;
   return {
-    title: `${name ?? "IPO"} · Finance Terminal`,
+    title: pageTitle(`${name ?? "IPO"}`),
     description: `${DESCRIPTION} Informational only, not investment advice.`,
     robots: { index: false, follow: false },
   };

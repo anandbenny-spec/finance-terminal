@@ -15,6 +15,6 @@ describe("RSS discovery", () => {
   });
 
   it("advertises the feed in the head's metadata", () => {
-    expect(metadata.alternates?.types).toEqual({ "application/rss+xml": [{ url: "/feed.xml", title: "Finance Terminal" }] });
+    expect(metadata.alternates?.types).toEqual({ "application/rss+xml": [{ url: "/feed.xml", title: "Anand's Finance Terminal" }] });
   });
 });

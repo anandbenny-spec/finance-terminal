@@ -130,7 +130,7 @@ describe("/ipos/years", () => {
   it("takes no props, so it stays prerendered, and it is never indexed", () => {
     expect(page.default).toHaveLength(0);
     expect(page.metadata.robots).toEqual({ index: false, follow: false });
-    expect(page.metadata.title).toBe("1 to 5 years after listing · Finance Terminal");
+    expect(page.metadata.title).toBe("1 to 5 years after listing · Anand's Finance Terminal");
     expect(page.metadata.description).toBe(
       "How has each IPO since 2016 done 1, 2, 3, 4 and 5 years after its first day, against the Nifty 50? Informational only, not investment advice.",
     );
