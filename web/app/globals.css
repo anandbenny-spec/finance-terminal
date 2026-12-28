@@ -281,6 +281,22 @@ html.light [data-slot="button"][data-variant="outline"] {
   }
 }
 
+/* The owner's part of the name ("Anand's ") shows from 480 px (28 Dec 2026): below that the whole name runs into the
+   search button, so the bar reads as before and screen readers still get the full name. */
+@media (width < 480px) {
+  .topbar-wordmark-owner {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
     animation-duration: 0.01ms !important;

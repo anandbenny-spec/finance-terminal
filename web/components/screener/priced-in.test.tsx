@@ -79,7 +79,7 @@ describe("PricedInView", () => {
   });
   it("lists held, N/A and no-delivered-figure rows below, each with its reason, and gives them no rank", () => {
     const t = text(html());
-    expect(t).toContain("With no figure");
+    expect(t).toContain("With No Figure");
     expect(t).toContain("faster growth lowers the model's value, so no growth rate matches the price");
     expect(t).toContain("book value doesn't capture an insurer's value");
     expect(t).toContain("Delivered growth is held back: a structural break.");
@@ -158,16 +158,16 @@ describe("/screener", () => {
   };
   it("has no tab, and shows the screener for ?view=priced-in, while no site.priced_in row exists", async () => {
     const t = await render("priced-in");
-    expect(t).not.toContain("What's priced in");
-    expect(t).toContain("Nifty 50 screener");
+    expect(t).not.toContain("What's Priced In");
+    expect(t).toContain("Nifty 50 Screener");
   });
   it("shows the tab and both tables once the row is shown", async () => {
     page.policies = [{ field_key: "site.priced_in", status: "shown", label: null }, ...SHOWN];
     const t = await render("priced-in");
-    expect(t).toContain("What's priced in");
-    expect(t).toContain("Operating companies, by growth gap");
-    expect(t).toContain("Lenders, by ROE gap");
-    expect(await render()).toContain("Nifty 50 screener");
+    expect(t).toContain("What's Priced In");
+    expect(t).toContain("Operating Companies, by Growth Gap");
+    expect(t).toContain("Lenders, by ROE Gap");
+    expect(await render()).toContain("Nifty 50 Screener");
   });
   // #355: a failed equity.valuation run leaves the snapshot on an older run, so the model-implied parts must read "Update delayed".
   const FEED_TASKS = ["equity.universe", "equity.prices", "equity.statements", "equity.metrics", "equity.beta", "equity.valuation", "equity.snapshot"];

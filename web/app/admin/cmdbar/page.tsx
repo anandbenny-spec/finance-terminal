@@ -3,8 +3,9 @@
 import type { Metadata } from "next";
 import { CmdbarExamplesView } from "@/components/admin/CmdbarExamplesView";
 import { PageHeader } from "@/components/data/PageHeader";
+import { pageTitle } from "@/lib/site";
 
-export const metadata: Metadata = { title: "Command bar examples · Finance Terminal", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: pageTitle("Command bar examples"), robots: { index: false, follow: false } };
 
 export default function CmdbarExamplesPage() {
   return (

@@ -15,11 +15,12 @@ import { CommandBarMethodology } from "@/components/cmdbar/MethodologyLines";
 import { PageHeader } from "@/components/data/PageHeader";
 import { Panel, PanelGrid } from "@/components/data/Panel";
 import { Section } from "@/components/data/SectionHeading";
+import { pageTitle, SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Methodology and limitations · Finance Terminal",
+  title: pageTitle("Methodology and limitations"),
   description:
-    "How Finance Terminal's figures and AI-written text are made, checked and traced, what the site cannot do, and who is accountable for it.",
+    `How the figures and AI-written text on ${SITE_NAME} are made, checked and traced, what the site cannot do, and who is accountable for it.`,
 };
 
 type Block = { id: string; title: string; panel: string; paragraphs: ReactNode[] };
@@ -30,7 +31,7 @@ const BLOCKS: Block[] = [
     title: "What this site is",
     panel: "Scope and status",
     paragraphs: [
-      "Finance Terminal is a non-commercial student research project by Anand Benny. It is informational only, not investment advice, and nothing on it is a recommendation to buy or sell anything. It is not a SEBI-registered research analyst or investment adviser.",
+      `${SITE_NAME} is a non-commercial student research project by Anand Benny. It is informational only, not investment advice, and nothing on it is a recommendation to buy or sell anything. It is not a SEBI-registered research analyst or investment adviser.`,
       "It reads published central-bank documents, company filings, earnings-call transcripts and market series, and shows what they say. It makes no forecasts of its own and issues no verdicts or recommendations: the screener only sorts the figures it shows, and model-implied values are labelled as such.",
     ],
   },

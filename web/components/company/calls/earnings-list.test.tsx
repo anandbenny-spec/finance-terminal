@@ -72,7 +72,7 @@ describe("the list", () => {
     expect(t).toContain("Transcript filed on 20 Oct 2026");
   });
 
-  it("links each company to its Earnings calls tab", () => {
+  it("links each company to its Earnings Calls tab", () => {
     for (const r of rows) expect(out).toContain('href="/companies/' + r.company_slug + '/calls"');
   });
 
@@ -93,7 +93,7 @@ describe("the list", () => {
   });
 
   it("has the header, description, source lines and freshness", () => {
-    expect(t).toContain("Earnings calls");
+    expect(t).toContain("Earnings Calls");
     expect(t).toContain(EARNINGS_DESCRIPTION);
     expect(t).toContain("Source: NSE");
     expect(t).toContain("the company's website, linked from its exchange filing");

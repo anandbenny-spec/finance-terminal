@@ -10,6 +10,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { CompanyFinancialRow, FieldPolicyRow, SegmentChangeRow, TaskFreshnessRow } from "@/lib/queries/api";
 import { bannedWordsIn } from "@/tests/banned-words";
 import { financial, page } from "@/tests/company-rows";
+import { titleCase } from "@/lib/title-case";
 
 const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
@@ -60,7 +61,7 @@ function panel(out: string): string {
   return out.slice(start, out.indexOf("</section>", start) + "</section>".length);
 }
 
-describe("the Segment changes panel while equity.segment_changes is hidden", () => {
+describe("the Segment Changes panel while equity.segment_changes is hidden", () => {
   it.each([
     ["no policy row (fails closed)", undefined],
     ["the policy read failed", null],
@@ -68,7 +69,7 @@ describe("the Segment changes panel while equity.segment_changes is hidden", () 
   ])("shows the held note and nothing else: %s", (_, policies) => {
     const p = panel(html([seg(), seg({ change_no: 2, kind: "dropped", segments_before: ["Retail"], segments_after: [] })], policies));
     const t = text(p);
-    expect(t).toContain("Segment changes");
+    expect(t).toContain("Segment Changes");
     expect(t).toContain(SEGMENT_HELD);
     for (const word of ["Petrochemicals", "Oil to Chemicals", "Retail", "Before", "After", "Merged", "Quarter ended", "Latest filing", "Data to", "Update delayed", "As filed"]) {
       expect(t).not.toContain(word);
@@ -79,13 +80,13 @@ describe("the Segment changes panel while equity.segment_changes is hidden", () 
   });
   it("leaves the other panels of the tab as they are", () => {
     const t = text(html(undefined, undefined));
-    expect(t).toContain("Quarterly results");
-    expect(t).toContain("Promoter holding");
-    expect(t).toContain("Corporate actions");
+    expect(t).toContain("Quarterly Results");
+    expect(t).toContain("Promoter Holding");
+    expect(t).toContain("Corporate Actions");
   });
 });
 
-describe("the Segment changes panel once released", () => {
+describe("the Segment Changes panel once released", () => {
   it("shows a merge: the kind in words, its sentence, the segments before and after as filed, each side linked to its filing", () => {
     const p = panel(html([seg()], SHOWN, FRESH));
     const t = text(p);
@@ -112,7 +113,7 @@ describe("the Segment changes panel once released", () => {
       other: { segments_before: ["Cement", "Chemicals"], segments_after: ["Building materials", "Paints"] },
     };
     const t = text(panel(html([seg({ kind, revenue_ratio: kind === "merged" ? 0.9 : null, ...sides[kind] })], SHOWN)));
-    expect(t).toContain(`${KIND_TITLE[kind]} ${KIND_SENTENCE[kind]}`);
+    expect(t).toContain(`${titleCase(KIND_TITLE[kind])} ${KIND_SENTENCE[kind]}`);
     for (const s of [...(sides[kind].segments_before ?? []), ...(sides[kind].segments_after ?? [])]) expect(t).toContain(s);
   });
 
@@ -176,7 +177,7 @@ describe("a flag shows only on the company's latest results (#553, decision 3)",
     const t = text(p);
     expect(t).toContain(NOTE);
     expect(p).toContain('data-state-kind="unavailable"');
-    for (const word of ["Coal", "Solar", "Before", "After", KIND_TITLE.single_to_multi, KIND_SENTENCE.single_to_multi, "against the four quarters before it"]) {
+    for (const word of ["Coal", "Solar", "Before", "After", titleCase(KIND_TITLE.single_to_multi), KIND_SENTENCE.single_to_multi, "against the four quarters before it"]) {
       expect(t).not.toContain(word);
     }
     expect(p).not.toContain("example.test/filing/latest");
@@ -187,20 +188,20 @@ describe("a flag shows only on the company's latest results (#553, decision 3)",
   it("shows the flags as before when the statements' latest consolidated quarter is the one compared", () => {
     const t = text(panel(html(coal, SHOWN, FRESH, later.slice(1))));
     expect(t).not.toContain("Not compared");
-    expect(t).toContain(`${KIND_TITLE.single_to_multi} ${KIND_SENTENCE.single_to_multi}`);
+    expect(t).toContain(`${titleCase(KIND_TITLE.single_to_multi)} ${KIND_SENTENCE.single_to_multi}`);
     expect(t).toContain("After Coal Solar Quarter ended 30 Jun 2026");
     expect(segmentModel(coal, SHOWN, "2026-06-30").kind).toBe("changed");
   });
 
   it("reads the consolidated quarters only, whichever basis the tab shows", () => {
     const standaloneLater = [financial("quarter", "2026-09-30", { basis: "standalone" }), financial("quarter", "2026-06-30")];
-    expect(text(panel(html(coal, SHOWN, FRESH, standaloneLater)))).toContain(`${KIND_TITLE.single_to_multi} ${KIND_SENTENCE.single_to_multi}`);
+    expect(text(panel(html(coal, SHOWN, FRESH, standaloneLater)))).toContain(`${titleCase(KIND_TITLE.single_to_multi)} ${KIND_SENTENCE.single_to_multi}`);
     expect(text(panel(html(coal, SHOWN, FRESH, later, "standalone")))).toContain(NOTE);
   });
 
   it("renders as before when the statements can't tell: no quarterly consolidated rows, or none read", () => {
     for (const statements of [[], [financial("year", "2026-09-30")], [financial("quarter", "2026-09-30", { basis: "standalone" })]]) {
-      expect(text(panel(html(coal, SHOWN, FRESH, statements)))).toContain(`${KIND_TITLE.single_to_multi} ${KIND_SENTENCE.single_to_multi}`);
+      expect(text(panel(html(coal, SHOWN, FRESH, statements)))).toContain(`${titleCase(KIND_TITLE.single_to_multi)} ${KIND_SENTENCE.single_to_multi}`);
     }
     expect(segmentModel(coal, SHOWN).kind).toBe("changed");
     expect(segmentModel(coal, SHOWN, null).kind).toBe("changed");
@@ -234,13 +235,13 @@ describe("the latest quarter on record also comes from the stored filings (0049,
     seg({ period_end: "2026-06-30", kind: "single_to_multi", revenue_ratio: null, segments_before: [], segments_after: ["Coal", "Solar"], previous_period_end: "2026-03-31", latest_filed_period: latest });
   const statementsToJune = [financial("quarter", "2026-06-30"), financial("quarter", "2026-03-31")];
   const NOTE = "Not compared: the segments in the results for the quarter ended 30 Sep 2026 are not on record. The last quarter compared was the quarter ended 30 Jun 2026.";
-  const FLAG = `${KIND_TITLE.single_to_multi} ${KIND_SENTENCE.single_to_multi}`;
+  const FLAG = `${titleCase(KIND_TITLE.single_to_multi)} ${KIND_SENTENCE.single_to_multi}`;
 
   it("shows the note and no flag when the view's filing is later, even though the statements stop at the compared quarter", () => {
     const p = panel(html([coalRow("2026-09-30")], SHOWN, FRESH, statementsToJune));
     const t = text(p);
     expect(t).toContain(NOTE);
-    for (const word of ["Coal", "Solar", "Before", "After", KIND_TITLE.single_to_multi]) expect(t).not.toContain(word);
+    for (const word of ["Coal", "Solar", "Before", "After", titleCase(KIND_TITLE.single_to_multi)]) expect(t).not.toContain(word);
     expect(p).not.toContain("example.test/filing/latest");
     expect(segmentModel([coalRow("2026-09-30")], SHOWN, "2026-06-30")).toEqual({ kind: "not_latest", periodEnd: "2026-06-30", latest: "2026-09-30" });
   });

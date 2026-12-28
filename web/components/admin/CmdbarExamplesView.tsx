@@ -52,7 +52,7 @@ export function ExampleCard({
   const titleId = `panel-example-${example.id}`;
   return (
     <Panel
-      title={example.question}
+      title={<>{example.question}</>} // a question is shown as written, not recased as a heading
       titleId={titleId}
       span={12}
       subtitle={

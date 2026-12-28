@@ -52,18 +52,18 @@ describe("the company page", () => {
   });
 });
 
-// 12 Nov 2026: every company page had the same tab title, "Company · Finance Terminal".
+// 12 Nov 2026: every company page had the same tab title, "Company · Anand's Finance Terminal".
 describe("the company page's title", () => {
   beforeEach(() => name.mockReset());
 
   it("names the company", async () => {
     name.mockResolvedValue("Tata Consultancy Services Ltd.");
-    expect((await route.generateMetadata(props("tcs"))).title).toBe("Tata Consultancy Services Ltd. · Finance Terminal");
+    expect((await route.generateMetadata(props("tcs"))).title).toBe("Tata Consultancy Services Ltd. · Anand's Finance Terminal");
     expect(name).toHaveBeenCalledWith("tcs");
   });
   it("keeps the plain title when the name can't be read or no company has the slug", async () => {
     name.mockResolvedValue(null);
-    expect((await route.generateMetadata(props("nope"))).title).toBe("Company · Finance Terminal");
+    expect((await route.generateMetadata(props("nope"))).title).toBe("Company · Anand's Finance Terminal");
   });
 });
 

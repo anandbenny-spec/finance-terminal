@@ -7,9 +7,10 @@ import { rendersWithheld } from "@/lib/calls-delivery/mode";
 import { EarningsList } from "@/components/company/calls/EarningsList";
 import { readEarningsListPage } from "@/lib/queries/calls";
 import { readFreshness } from "@/lib/queries/shell";
+import { pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Earnings calls · Finance Terminal",
+  title: pageTitle("Earnings calls"),
   description: "The latest earnings call of each Indian company covered here, with its AI summary and the figures management gave. Informational only, not investment advice.",
 };
 

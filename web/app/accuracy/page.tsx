@@ -9,9 +9,10 @@ import { PageLoading } from "@/components/data/PageLoading";
 import { parsePeriod } from "@/lib/accuracy/summary";
 import { readEvalSummary, readQualitySummary } from "@/lib/queries/accuracy";
 import { readFreshness } from "@/lib/queries/shell";
+import { pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Accuracy · Finance Terminal",
+  title: pageTitle("Accuracy"),
   description:
     "How often this site holds something back, and whether its checks work: AI outputs published or stopped, loads rolled back, freshness, drills and evaluation gates. Counts only.",
 };

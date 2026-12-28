@@ -126,11 +126,11 @@ export function VoteDotPlot({
               </span>
             </div>
             <div className="relative h-4 text-meta text-ink-1" aria-hidden>
-              <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: pos(plot.decision) }}>decision</span>
+              <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: pos(plot.decision) }}>Decision</span>
             </div>
             <div className="mt-1 flex justify-between text-meta text-ink-3" aria-hidden>
-              <span>← cut</span>
-              <span>hike →</span>
+              <span>← Cut</span>
+              <span>Hike →</span>
             </div>
           </div>
         </div>

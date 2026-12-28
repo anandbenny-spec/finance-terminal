@@ -44,7 +44,7 @@ function row(over: Partial<RemarksChangeRow> = {}): RemarksChangeRow {
 const tab = (over: Partial<CallsTabData> = {}) =>
   calls({ policies: RELEASED, remarks: [row()], calls: [call(), call({ call_slug: "q1-fy27", fiscal_label: "Q1 FY27", transcript_document_id: 500, official_url: "https://example.test/tcs-q1.pdf", is_newest: false, is_latest_stored: false, is_default: false })], ...over });
 
-describe("the Opening remarks panel", () => {
+describe("the Opening Remarks panel", () => {
   it("is held back while the field is hidden: the note, no figure and no sentence", () => {
     const out = html(calls({ remarks: [] }));
     expect(out).toContain("panel-call-remarks");
@@ -156,7 +156,7 @@ describe("verified quotes (#414)", () => {
   });
 });
 
-describe("the company's ChangeStrip row in the Opening remarks panel (2B-19f, #395)", () => {
+describe("the company's ChangeStrip row in the Opening Remarks panel (2B-19f, #395)", () => {
   const two = [
     row(),
     row({ call_slug: "q1-fy27", fiscal_label: "Q1 FY27", period_end: "2026-06-30", base_call_slug: "q4-fy26", base_fiscal_label: "Q4 FY26", words_base: 100, words_new: 200, words_added: 20, words_removed: 10 }),
@@ -165,7 +165,7 @@ describe("the company's ChangeStrip row in the Opening remarks panel (2B-19f, #3
 
   it("is held back with the panel: no strip markup, no bar, no count", () => {
     const out = panelOf(html(calls({ remarks: two })));
-    expect(out).not.toContain("Opening remarks, call by call");
+    expect(out).not.toContain("Opening Remarks, Call by Call");
     expect(out).not.toContain("role=\"group\"");
     expect(out).not.toContain("share of words, derived");
   });
@@ -173,7 +173,7 @@ describe("the company's ChangeStrip row in the Opening remarks panel (2B-19f, #3
   it("reads the newest bar from the view's counts, naming the call and what it was compared with", () => {
     const out = panelOf(html(tab({ remarks: two })));
     const t = text(out);
-    expect(t).toContain("Opening remarks, call by call");
+    expect(t).toContain("Opening Remarks, Call by Call");
     expect(t).toContain("share of words, derived");
     expect(t).toContain("Q2 FY27, against Q1 FY27");
     expect(t).toContain("+19.0% added (40 of 210 words)");
@@ -185,14 +185,14 @@ describe("the company's ChangeStrip row in the Opening remarks panel (2B-19f, #3
 
   it("keeps module 1's words out of the company's row", () => {
     const out = panelOf(html(tab({ remarks: two })));
-    const strip = out.slice(out.indexOf("Opening remarks, call by call") - 400);
+    const strip = out.slice(out.indexOf("Opening Remarks, Call by Call") - 400);
     expect(text(strip)).not.toMatch(/\b(Fed|RBI|FOMC|MPC|meeting|statement)s?\b/i);
     expect(out).not.toMatch(/text-(gain|loss)|bg-(gain|loss)|#[0-9a-f]{3,6}\b|text-\[|w-\[\d+px\]/i);
   });
 
   it("shows its one bar for a company with one comparison", () => {
     const t = text(html(tab()));
-    expect(t).toContain("Opening remarks, call by call");
+    expect(t).toContain("Opening Remarks, Call by Call");
     expect(t).toContain("Q2 FY27, against Q1 FY27");
     expect(t).not.toContain("no bar");
   });

@@ -35,4 +35,12 @@ describe("tap targets (#437)", () => {
       ["390", "header:has([data-admin-badge]) .topbar-wordmark-name"],
     ]);
   });
+
+  it("adds the owner's part of the name only from 480 px, where the whole name fits beside the search button and the badge", () => {
+    const css = readWeb("app/globals.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = [...css.matchAll(/@media \(width < (\d+)px\)\s*\{\s*([^{]+)\{/g)]
+      .filter(([, , selector]) => selector.includes(".topbar-wordmark-owner"))
+      .map(([, width, selector]) => [width, selector.trim()]);
+    expect(rules).toEqual([["480", ".topbar-wordmark-owner"]]);
+  });
 });

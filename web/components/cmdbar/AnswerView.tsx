@@ -34,13 +34,14 @@ import {
   type PageLink,
 } from "@/lib/cmdbar";
 import { formatDurationMs } from "@/lib/format";
+import { titleCase } from "@/lib/title-case";
 
 /** The sparkle and "AI summary" (Design 01 §1.10): every AI line in the box carries it. */
 export function AiMark() {
   return (
     <span className="inline-flex items-center gap-1.5 text-data font-medium text-ink-1">
       <Sparkles aria-hidden className="size-3.5 text-highlight" />
-      {AI_SUMMARY}
+      {titleCase(AI_SUMMARY)}
     </span>
   );
 }

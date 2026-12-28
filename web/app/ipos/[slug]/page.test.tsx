@@ -151,7 +151,7 @@ describe("/ipos/[slug]", () => {
     expect(name).not.toHaveBeenCalled();
     const markup = text(renderToStaticMarkup(out));
     expect(markup).toContain("Couldn't load this panel. Try again.");
-    expect(markup).not.toContain("Issue structure");
+    expect(markup).not.toContain("Issue Structure");
     expect(markup).not.toContain("Orkla India");
   });
 
@@ -165,7 +165,7 @@ describe("/ipos/[slug]", () => {
     const markup = text(renderToStaticMarkup(out));
     expect(markup).toContain("Couldn't load this panel. Try again.");
     expect(markup).toContain("Orkla India");
-    expect(markup).not.toContain("Issue structure");
+    expect(markup).not.toContain("Issue Structure");
   });
 
   it("names the company and dates the footers from the stored book, in IST", async () => {
@@ -184,7 +184,7 @@ describe("/ipos/[slug]", () => {
       const body = text(markup);
       expect(body).toContain("Orkla India");
       expect(body).toContain("What were this issue's terms, and how has it done since it listed?");
-      expect(body).toContain("Issue structure");
+      expect(body).toContain("Issue Structure");
       expect(body).toContain("Data to 18 Dec 2026");
       expect(body).toContain("Source: SEBI");
       expect(markup.match(/Source: NSE/g)).toHaveLength(7);
@@ -210,7 +210,7 @@ describe("the issue page's title", () => {
     for (const policies of [null, [], policy("hidden")]) {
       gate.mockResolvedValue(policies);
       const meta = await page.generateMetadata(props("orklaindia"));
-      expect(meta.title).toBe("IPO · Finance Terminal");
+      expect(meta.title).toBe("IPO · Anand's Finance Terminal");
       expect(name).not.toHaveBeenCalled();
       name.mockClear();
     }
@@ -220,10 +220,10 @@ describe("the issue page's title", () => {
     gate.mockResolvedValue(policy("shown"));
     name.mockResolvedValue("Orkla India");
     const named = await page.generateMetadata(props("orklaindia"));
-    expect(named.title).toBe("Orkla India · Finance Terminal");
+    expect(named.title).toBe("Orkla India · Anand's Finance Terminal");
     expect(name).toHaveBeenCalledWith("orklaindia");
     name.mockResolvedValue(null);
-    expect((await page.generateMetadata(props("missing"))).title).toBe("IPO · Finance Terminal");
+    expect((await page.generateMetadata(props("missing"))).title).toBe("IPO · Anand's Finance Terminal");
   });
 
   it("is never indexed", async () => {

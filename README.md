@@ -1,4 +1,4 @@
-# Finance Terminal
+# Anand's Finance Terminal
 
 An AI research terminal for Indian and US markets and the Fed–RBI policy cycle.
 

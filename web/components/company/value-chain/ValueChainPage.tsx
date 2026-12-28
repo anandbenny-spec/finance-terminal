@@ -238,18 +238,18 @@ function GroupPanel({ name, currency, data, latestYear, policies, freshness, now
                 </p>
               ) : null}
               <div className="flex flex-col gap-1">
-                <h4 className="text-meta font-medium text-ink-2">Top 5 sales of goods or services</h4>
+                <h4 className="text-meta font-medium text-ink-2">Top 5 Sales of Goods or Services</h4>
                 <RptTable rows={latest ? rptRows(latest.rows, "Sale of goods or services", money) : []} caption="Top five related-party counterparties for sales" empty={none("sales")} />
               </div>
               <div className="flex flex-col gap-1">
-                <h4 className="text-meta font-medium text-ink-2">Top 5 purchases of goods or services</h4>
+                <h4 className="text-meta font-medium text-ink-2">Top 5 Purchases of Goods or Services</h4>
                 <RptTable rows={latest ? rptRows(latest.rows, "Purchase of goods or services", money) : []} caption="Top five related-party counterparties for purchases" empty={none("purchase")} />
               </div>
             </div>
           )}
         </Gated>
         <div className="flex flex-col gap-1 border-t border-line pt-3">
-          <h4 className="text-meta font-medium text-ink-2">Group companies and the share held, as the BRSR lists them</h4>
+          <h4 className="text-meta font-medium text-ink-2">Group Companies and the Share Held, as the BRSR Lists Them</h4>
           <Gated policies={policies} field={VC_GROUP_FIELD} heldBackNote={GROUP_HELD} showLabel={false}>
             {data.group === null ? (
               ERROR

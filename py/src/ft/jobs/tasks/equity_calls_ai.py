@@ -1182,17 +1182,23 @@ class EquityCallsAi(BatchSteps, Task):
             if not good:
                 wrong.append(f"{w.target}: {row[:2] if row else None}")
                 continue
-            # The role rules again, on what is stored: each citation against the call's turns in the database.
+            # The role rules again, on what is stored: each bullet's citations together, against the call's turns.
+            # A named speaker must have spoken one of those turns, so the question and the answer of one analysts
+            # bullet are one check: the answer alone would fail a bullet that names the analyst.
             turns = [Turn(*r) for r in tx.execute(
                 """select turn_no, char_start, char_end, speaker, role, section from equity.call_turn
                     where document_id = %s order by turn_no""", (w.document_id,)).fetchall()]
             answers = cs.answer_turns(turns)
+            by_path: dict[str, list] = {}
             for path, a, b in tx.execute("""select claim_path, char_start, char_end from core.ai_citation
                                              where ai_output_id = %s order by citation_no""", (out_id,)).fetchall():
-                kind = bullets[int(path.rsplit("/", 1)[1])].get("list")
+                by_path.setdefault(path, []).append(summaries.Cited(w.document_id, a, b, "stored"))
+            for path, cited in by_path.items():
+                bullet = bullets[int(path.rsplit("/", 1)[1])]
+                kind = bullet.get("list")
                 if kind not in cs.LISTS:
                     roles.append(f"{w.target}: {path} sits under no list")
-                elif problem := cs.role_problem(kind, [summaries.Cited(w.document_id, a, b, "stored")], turns, answers):
+                elif problem := cs.role_problem(kind, cited, turns, answers, bullet.get("text") or ""):
                     roles.append(f"{w.target}: {path}: {problem}")
         out.append(Check("outputs_stored", not wrong, "; ".join(wrong) or f"{len(published)} published, every bullet cited"))
         out.append(Check("citation_roles", not roles, "; ".join(roles) or

@@ -11,11 +11,12 @@ import { CommandBarLogged } from "@/components/cmdbar/AboutLogged";
 import { PageHeader } from "@/components/data/PageHeader";
 import { Panel, PanelGrid } from "@/components/data/Panel";
 import { Section } from "@/components/data/SectionHeading";
+import { pageTitle, SITE_NAME } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "About and privacy · Finance Terminal",
+  title: pageTitle("About and privacy"),
   description:
-    "Every piece of data on Finance Terminal belongs to its owner, named on each figure. The project is non-commercial. What is logged, and the sources behind the RBI and Fed tracker.",
+    `Every piece of data on ${SITE_NAME} belongs to its owner, named on each figure. The project is non-commercial. What is logged, and the sources behind the RBI and Fed tracker.`,
 };
 
 type Source = { name: string; line: string; used: ReactNode };
@@ -43,7 +44,7 @@ const SOURCES: Source[] = [
     used: "End-of-day levels of the Nifty 50 and Sensex (owned by NSE Indices and BSE Index Services), the S&P 500 and Dow Jones Industrial Average (© S&P Dow Jones Indices LLC), and the Nasdaq Composite and Nasdaq-100 (© Nasdaq, Inc.). End-of-day only, each with its date.",
   },
   {
-    name: "Curated by Finance Terminal",
+    name: `Curated by ${SITE_NAME}`,
     line: "Curated",
     used: "A few facts no official feed publishes in a usable form, such as the usual clock times of decisions and the committee rosters. They are labelled curated.",
   },

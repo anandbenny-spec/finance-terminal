@@ -34,9 +34,9 @@ describe("the flag-off test (Spec 07 §10 item 5): hidden, the top bar is unchan
   it("renders the empty slot exactly as main had it, and nothing of the box", () => {
     const out = html(<TopBar />);
     expect(out.match(/data-slot="command-bar"/g)).toHaveLength(1);
-    expect(out).toContain(`<a class="flex min-h-6 min-w-6 items-center gap-2 font-mono text-ui font-medium whitespace-nowrap text-ink-1 no-underline lg:min-w-50" href="/"><span aria-hidden="true" class="size-2 shrink-0 bg-highlight"></span><span class="topbar-wordmark-name">Finance Terminal</span></a>${MAIN_SLOT}<div class="ml-auto flex items-center justify-end gap-2 md:ml-0 lg:min-w-50">`);
+    expect(out).toContain(`<a class="flex min-h-6 min-w-6 items-center gap-2 font-mono text-ui font-medium whitespace-nowrap text-ink-1 no-underline lg:min-w-50" href="/"><span aria-hidden="true" class="size-2 shrink-0 bg-highlight"></span><span class="topbar-wordmark-name"><span class="topbar-wordmark-owner">Anand&#x27;s </span>Finance Terminal</span></a>${MAIN_SLOT}<div class="ml-auto flex items-center justify-end gap-2 md:ml-0 lg:min-w-50">`);
     expect(out).toContain('aria-label="Switch to light theme"');
-    expect(text(out)).toBe("Menu Finance Terminal");
+    expect(text(out)).toBe("Menu Anand's Finance Terminal");
     expect(out).not.toMatch(/<input|cmdk|Ctrl K|⌘K|Search and ask/);
   });
   it("keeps the hidden slot's classes as main had them", () => {
@@ -127,7 +127,7 @@ describe("the answer states, in Design 01 §4.6's words", () => {
   it("a page: the link the index names, no AI text", () => {
     const out = view({ state: "page", route: "page", pages: [{ item_type: "event", subtype: "policy_meeting", slug: "fomc-2026-09-17", title: "FOMC meeting", parent_slug: "fed" }] as never });
     expect(out).toContain('href="/policy/fed/2026-09-17"');
-    expect(out).not.toContain("AI summary");
+    expect(out).not.toMatch(/ai summary/i);
   });
   it("never shows a raw error: an off-shape answer is the error state's words only", () => {
     const out = view({ state: "error", summary: "Traceback: psycopg.errors.QueryCanceled at 10.0.0.1" });
@@ -151,7 +151,7 @@ describe("a data answer (Design 01 §4.6)", () => {
   it("marks the summary 'AI summary', shows the rows formatted, Show SQL with a copy button, and the view and time", () => {
     const out = view(DATA);
     const t = text(out);
-    expect(t).toContain("AI summary The RBI cut the repo rate by 25 bps on 7 Oct 2026.");
+    expect(t).toContain("AI Summary The RBI cut the repo rate by 25 bps on 7 Oct 2026.");
     expect(t).toContain("decision_date");
     expect(t).toContain("07 Oct 2026");
     expect(t).toContain(`${MINUS}25`);
@@ -169,15 +169,15 @@ describe("a data answer (Design 01 §4.6)", () => {
   });
   it("shows the plain row count unmarked when no AI line passed its check", () => {
     const out = view({ ...DATA, summary: "1 row" });
-    expect(text(out)).not.toContain("AI summary");
+    expect(text(out)).not.toMatch(/ai summary/i);
     expect(text(out)).toMatch(/^1 row /);
   });
 });
 
 describe("a document answer, with citation chips (K-08, #586; Design 01 §1.10, §4.5)", () => {
   const DOCS = [
-    { document_id: 77, bank: "RBI", label: "MPC resolution", title: "Resolution of the Monetary Policy Committee", date: "2026-10-07", event_slug: "mpc-2026-10-07", press_release: "2026-2027/1234", source_url: "https://www.rbi.org.in/x" },
-    { document_id: 41, bank: "Fed", label: "FOMC statement", title: "Federal Reserve issues FOMC statement", date: "2026-09-17", event_slug: "fomc-2026-09-17", press_release: null, source_url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260917a.htm" },
+    { document_id: 77, bank: "RBI", label: "MPC Resolution", title: "Resolution of the Monetary Policy Committee", date: "2026-10-07", event_slug: "mpc-2026-10-07", press_release: "2026-2027/1234", source_url: "https://www.rbi.org.in/x" },
+    { document_id: 41, bank: "Fed", label: "FOMC Statement", title: "Federal Reserve Issues FOMC Statement", date: "2026-09-17", event_slug: "fomc-2026-09-17", press_release: null, source_url: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20260917a.htm" },
   ];
   const DOC = {
     state: "answered" as const,
@@ -192,7 +192,7 @@ describe("a document answer, with citation chips (K-08, #586; Design 01 §1.10, 
 
   it("marks it AI and ends each sentence with its chips, joined to the last word so a chip never sits alone on a line", () => {
     const out = view(DOC as never);
-    expect(text(out)).toContain("AI summary The MPC kept the repo rate unchanged. [1] The FOMC lowered its target range. [2] [1]");
+    expect(text(out)).toContain("AI Summary The MPC kept the repo rate unchanged. [1] The FOMC lowered its target range. [2] [1]");
     expect(out).toContain('<span class="whitespace-nowrap">unchanged.<span> <button type="button"');
     expect(out.match(/aria-label="Source 1: show the cited passage"/g)).toHaveLength(2);
     expect(out.match(/aria-label="Source 2: show the cited passage"/g)).toHaveLength(1);
@@ -202,7 +202,7 @@ describe("a document answer, with citation chips (K-08, #586; Design 01 §1.10, 
   it("lists the cited documents, each opening on this site; a Fed document links to its source, an RBI one is named, never linked", () => {
     const out = view(DOC as never);
     const t = text(out);
-    expect(t).toContain("Cited documents RBI · Resolution of the Monetary Policy Committee · 7 Oct 2026 · Press release 2026-2027/1234 Fed · Federal Reserve issues FOMC statement · 17 Sep 2026 Official source ↗");
+    expect(t).toContain("Cited documents RBI · Resolution of the Monetary Policy Committee · 7 Oct 2026 · Press release 2026-2027/1234 Fed · Federal Reserve Issues FOMC Statement · 17 Sep 2026 Official source ↗");
     expect(out).toContain('href="/documents/77"');
     expect(out).toContain('href="/documents/41"');
     expect(out).toContain('href="https://www.federalreserve.gov/newsevents/pressreleases/monetary20260917a.htm"');
@@ -241,14 +241,14 @@ describe("a chip's passage (CitationChip's Passage, built from the route's verif
       { text: "The MPC kept the repo rate unchanged.", refs: [{ document: 1, char_start: 10, char_end: 60, quote: "keep the policy repo rate unchanged" }] },
     ],
     documents: [
-      { document_id: 41, bank: "Fed", label: "FOMC statement", title: "Federal Reserve issues FOMC statement", date: "2026-09-17", event_slug: null, press_release: null, source_url: "https://www.federalreserve.gov/x.htm" },
-      { document_id: 77, bank: "RBI", label: "MPC resolution", title: "Resolution of the Monetary Policy Committee", date: "2026-10-07", event_slug: null, press_release: "2026-2027/1234", source_url: "https://example.org/mirror.pdf" },
+      { document_id: 41, bank: "Fed", label: "FOMC Statement", title: "Federal Reserve Issues FOMC Statement", date: "2026-09-17", event_slug: null, press_release: null, source_url: "https://www.federalreserve.gov/x.htm" },
+      { document_id: 77, bank: "RBI", label: "MPC Resolution", title: "Resolution of the Monetary Policy Committee", date: "2026-10-07", event_slug: null, press_release: "2026-2027/1234", source_url: "https://example.org/mirror.pdf" },
     ],
   });
   const [fed, rbi] = documentAnswer(answer).lines.map((l) => html(<Passage citation={l.citations[0]} />));
 
   it("a Fed passage: the quote, the document's title and date, Open in document at the span, and Official source ↗", () => {
-    expect(text(fed)).toBe("lower the target range Fed · Federal Reserve issues FOMC statement · 17 Sep 2026 Open in document Official source ↗");
+    expect(text(fed)).toBe("lower the target range Fed · Federal Reserve Issues FOMC Statement · 17 Sep 2026 Open in document Official source ↗");
     expect(fed).toContain('href="/documents/41?span=5-50#cited"');
     expect(fed).toContain('href="https://www.federalreserve.gov/x.htm"');
   });

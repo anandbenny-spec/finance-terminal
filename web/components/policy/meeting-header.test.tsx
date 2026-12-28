@@ -14,7 +14,7 @@ describe("OtherMeetings", () => {
   const previous = { decision_date: "2026-07-29" };
   const next = { decision_date: "2026-11-04" };
 
-  it("keeps What changed: Previous and Next both open that tab", () => {
+  it("keeps What Changed: Previous and Next both open that tab", () => {
     expect(render(<OtherMeetings bank="Fed" tab="changes" previous={previous} next={next} />)).toEqual([
       ["/policy/fed/2026-07-29/changes", "← Previous: 29 Jul 2026"],
       ["/policy/fed/2026-11-04/changes", "Next: 4 Nov 2026 →"],

@@ -11,6 +11,7 @@
 import { ArrowRight, ArrowDown, Table2, Workflow } from "lucide-react";
 import { useState } from "react";
 import type { Flow, FlowItem } from "@/lib/equity/valuechain";
+import { titleCase } from "@/lib/title-case";
 
 /** The one arrow: same size and same stroke wherever it sits; it points right from md, down below. */
 function Arrow() {
@@ -41,7 +42,7 @@ function Item({ item }: { item: FlowItem }) {
 function Column({ title, items, empty }: { title: string; items: FlowItem[]; empty: string }) {
   return (
     <div className="min-w-0">
-      <h4 className="mb-2 text-meta font-medium text-ink-2">{title}</h4>
+      <h4 className="mb-2 text-meta font-medium text-ink-2">{titleCase(title)}</h4>
       {items.length === 0 ? (
         <p className="rounded-md border border-dashed border-line-strong px-3 py-2 text-data text-ink-2">{empty}</p>
       ) : (

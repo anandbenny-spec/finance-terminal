@@ -83,9 +83,9 @@ describe("the pilot's companies", () => {
     expect(html([flag()], SHOWN)).toContain('id="panel-kpi-changes"');
     const other = html([flag({ company_slug: "reliance" })], SHOWN, CALLS, "reliance");
     expect(other).not.toContain('id="panel-kpi-changes"');
-    expect(other).not.toContain("Metrics missing from a release");
+    expect(other).not.toContain("Metrics Missing from a Release");
     const t = text(other);
-    for (const name of ["Quarterly results", "Segment changes", "Promoter holding", "Corporate actions"]) expect(t).toContain(name);
+    for (const name of ["Quarterly Results", "Segment Changes", "Promoter Holding", "Corporate Actions"]) expect(t).toContain(name);
   });
 });
 
@@ -97,7 +97,7 @@ describe("the panel while equity.kpi_changes is hidden", () => {
   ])("shows the held note and nothing else: %s", (_, policies) => {
     const p = panel(html([flag()], policies));
     const t = text(p);
-    expect(t).toContain("Metrics missing from a release (pilot)");
+    expect(t).toContain("Metrics Missing from a Release (Pilot)");
     expect(t).toContain(KPI_HELD);
     for (const word of ["Attrition", "Q2 FY26", "Missing this quarter", "13.8%", "Official source", "Data to", "Update delayed", KPI_PILOT_LINE]) {
       expect(t).not.toContain(word);

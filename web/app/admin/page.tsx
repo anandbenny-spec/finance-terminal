@@ -2,8 +2,9 @@
 import type { Metadata } from "next";
 import { AdminHome } from "@/components/admin/AdminHome";
 import { PageHeader } from "@/components/data/PageHeader";
+import { pageTitle } from "@/lib/site";
 
-export const metadata: Metadata = { title: "Admin · Finance Terminal", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: pageTitle("Admin"), robots: { index: false, follow: false } };
 
 export default function AdminPage() {
   return (

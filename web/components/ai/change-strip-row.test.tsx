@@ -39,7 +39,7 @@ describe("ChangeStripRow for a second user", () => {
   const t = text(markup);
 
   it("shows its own heading, label, link words and counts, and none of module 1's words", () => {
-    expect(t).toContain("Test Co (remarks)");
+    expect(t).toContain("Test Co (Remarks)");
     expect(t).toContain("Q4 FY26");
     expect(t).toContain("Open the call");
     expect(t).toContain("+20.0% added (40 of 200 words)");

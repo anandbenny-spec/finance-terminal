@@ -16,7 +16,10 @@ the bullets, and each list's count is in range (`ranges`). Then the role rules, 
   follow an analyst's turn directly, several executives answering one question included, until anyone else speaks);
 - a bullet of the third list cites only turns whose role couldn't be read;
 - a citation that touches a turn of another role (a moderator's included) or text before the first turn fails its bullet;
-  so does one that runs from a turn of the right role into another.
+  so does one that runs from a turn of the right role into another;
+- a bullet that names a speaker of this call fails unless that person spoke one of the cited turns. A name counts only
+  as written with capital letters; titles and initials can still name (`Mr. Rao`, `R. Rao`). The matching rules are on
+  `role_problem`.
 A role-held call (more than 10% unknown-role words) keeps every list but may leave a list out when none of its speakers can
 support it, with at least three bullets in all; a call whose roles are read has the first two lists in full. A reply with any
 dropped bullet, a missing or misplaced list or a count out of range isn't published: the task retries it once with a note
@@ -320,13 +323,184 @@ def answer_turns(turns: Sequence[Turn]) -> set[int]:
     return out
 
 
-def role_problem(kind: str, cited: Sequence[Cited], turns: Sequence[Turn], answers: set[int]) -> str | None:
+# Speaker matching for `role_problem`. A bullet names a person of this call under these rules:
+# 1. A name counts only as written with capital letters in the bullet. Possessive 's is removed before splitting
+#    into words. Dots are dropped, so "S.K. Kumar" and "S K Kumar" are the same tokens.
+# 2. Drop titles wherever they stand: Mr, Ms, Mrs, Dr, Shri, Smt, Sh, Sri, Prof, Professor, with or without a period.
+# 3. The full name matches when every token matches in order. A single letter is an initial only when it is a capital
+#    next to a written-out part of the name, never "a", "I" or "M&A" ("R. Rao" = "Ravi Rao").
+# 4. A label ending in one letter is matched only by the full label.
+# 5. A last name alone counts only if it has 3 or more letters, only one speaker has it, and it stands beside a title
+#    or a speech verb (said, asked, added, noted, stated, explained, reaffirmed, recalled, named, put, told).
+# 6. Two labels for one person count as one ("Jain" and "Manoj Jain"; "A.S. Kumar" and "Arun Sunder Kumar").
+# 7. Generic labels (Management, Analyst, Participant, Moderator, Operator) are roles, not people: the word
+#    "management" in a bullet does not name a speaker labelled Management.
+# A bullet that names nobody is left to the role rules alone. A named speaker must have spoken at least one cited turn.
+_GENERIC_SPEAKERS = frozenset({"management", "analyst", "participant", "moderator", "operator"})
+_TITLES = frozenset({"mr", "ms", "mrs", "dr", "shri", "smt", "sh", "sri", "prof", "professor"})
+_SPEECH_VERBS = frozenset({"said", "asked", "added", "noted", "stated", "explained", "reaffirmed", "recalled",
+                           "named", "put", "told"})
+_POSSESSIVE = re.compile(r"(?<=[A-Za-z])['\u2019]s\b")
+_LABEL_TOKEN = re.compile(r"[a-z0-9]+")
+_BULLET_WORD = re.compile(r"[A-Za-z]+")
+
+
+def _label_tokens(label: str) -> list[str]:
+    """A speaker label as name tokens, titles, dots and possessives dropped."""
+    s = " ".join(label.split()).casefold()
+    s = _POSSESSIVE.sub("", s)
+    s = s.replace(".", " ").replace("'", " ").replace("\u2019", " ").replace("-", " ")
+    return [t for t in _LABEL_TOKEN.findall(s) if t not in _TITLES]
+
+
+def _bullet_words(text: str) -> list[str]:
+    """The bullet as words, possessive 's removed first. Capitals are kept: a name counts only as written with them."""
+    return _BULLET_WORD.findall(_POSSESSIVE.sub("", text))
+
+
+def _label_token_match(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if len(a) == 1 and b.startswith(a):
+        return True
+    return len(b) == 1 and a.startswith(b)
+
+
+def _label_full_match(a: Sequence[str], b: Sequence[str]) -> bool:
+    return bool(a) and len(a) == len(b) and all(_label_token_match(x, y) for x, y in zip(a, b, strict=True))
+
+
+def _is_name_word(word: str) -> bool:
+    return bool(word) and word[0].isupper() and word.casefold() not in _TITLES
+
+
+def _window_matches(window: Sequence[str], spoken: Sequence[str]) -> bool:
+    """True if these bullet words are the spoken name. A label ending in one letter needs the full label."""
+    if not spoken or len(window) != len(spoken) or any(not _is_name_word(w) for w in window):
+        return False
+    full_only = len(spoken[-1]) == 1
+    written = [len(w) > 1 for w in window]
+    for i, (word, token) in enumerate(zip(window, spoken, strict=True)):
+        said = word.casefold()
+        if said == token:
+            continue
+        if full_only or len(said) != 1 or len(token) == 1 or not token.startswith(said):
+            return False
+        left = i > 0 and written[i - 1]
+        right = i + 1 < len(window) and written[i + 1]
+        if not (left or right):
+            return False
+    return True
+
+
+def _beside_title_or_verb(words: Sequence[str], i: int) -> bool:
+    for j in (i - 1, i + 1):
+        if 0 <= j < len(words) and words[j].casefold() in _TITLES | _SPEECH_VERBS:
+            return True
+    return False
+
+
+class _Person:
+    """One person of the call: every label that names them, and those labels' tokens."""
+
+    def __init__(self, label: str, tokens: list[str]):
+        self.labels = {label}
+        self.forms = [tokens]
+
+    def add(self, label: str, tokens: list[str]) -> None:
+        self.labels.add(label)
+        if tokens not in self.forms:
+            self.forms.append(tokens)
+
+    @property
+    def last(self) -> str:
+        return max(self.forms, key=len)[-1]
+
+
+def _people_of(turns: Sequence[Turn]) -> tuple[list[_Person], dict[str, int]]:
+    """Each named person of the call once, and each stored label's person index. Generic role labels are left out."""
+    labels: list[tuple[str, list[str]]] = []
+    seen: set[str] = set()
+    for t in turns:
+        tokens = _label_tokens(t.speaker)
+        if not tokens or tokens[0] in _GENERIC_SPEAKERS or t.speaker in seen:
+            continue
+        seen.add(t.speaker)
+        labels.append((t.speaker, tokens))
+    parent = list(range(len(labels)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(i: int, j: int) -> None:
+        ri, rj = find(i), find(j)
+        if ri != rj:
+            parent[rj] = ri
+
+    for i, (_, a) in enumerate(labels):
+        for j in range(i + 1, len(labels)):
+            if _label_full_match(a, labels[j][1]):
+                union(i, j)
+    longer_last: dict[str, set[int]] = {}
+    for i, (_, tokens) in enumerate(labels):
+        if len(tokens) > 1:
+            longer_last.setdefault(tokens[-1], set()).add(find(i))
+    for i, (_, tokens) in enumerate(labels):
+        if len(tokens) == 1 and len(longer_last.get(tokens[0], ())) == 1:
+            union(i, next(iter(longer_last[tokens[0]])))
+    people: list[_Person] = []
+    root_at: dict[int, int] = {}
+    by_label: dict[str, int] = {}
+    for i, (label, tokens) in enumerate(labels):
+        root = find(i)
+        if root not in root_at:
+            root_at[root] = len(people)
+            people.append(_Person(label, tokens))
+        else:
+            people[root_at[root]].add(label, tokens)
+        by_label[label] = root_at[root]
+    return people, by_label
+
+
+def _named_in(text: str, turns: Sequence[Turn]) -> list[int]:
+    """The call's people named in `text`, as indices into `_people_of`, under the matching rules above."""
+    words = _bullet_words(text)
+    people, _ = _people_of(turns)
+    last_count: dict[str, int] = {}
+    for person in people:
+        last_count[person.last] = last_count.get(person.last, 0) + 1
+    named = []
+    for pid, person in enumerate(people):
+        hit = False
+        for tokens in person.forms:
+            n = len(tokens)
+            if n and any(_window_matches(words[i:i + n], tokens) for i in range(len(words) - n + 1)):
+                hit = True
+                break
+        last = person.last
+        if (not hit and len(last) >= 3 and last_count[last] == 1
+                and all(len(form[-1]) > 1 for form in person.forms)):
+            hit = any(_is_name_word(w) and w.casefold() == last and _beside_title_or_verb(words, i)
+                      for i, w in enumerate(words))
+        if hit:
+            named.append(pid)
+    return named
+
+
+def role_problem(kind: str, cited: Sequence[Cited], turns: Sequence[Turn], answers: set[int],
+                 text: str = "") -> str | None:
     """Why a bullet of this list (`LISTS`) rests on turns it may not, or None. Every turn a citation touches must be one
-    the list allows."""
+    the list allows. When `text` is given, a speaker the bullet names must have spoken one of those turns: the role check
+    alone would keep a management quote attributed to the wrong executive. See the matching rules above `_label_tokens`."""
     who, what = {"management": ("a management bullet", "management turns only"),
                  "analysts": ("an analysts bullet", "an analyst's question or the management answer that follows it only"),
                  "unknown": ("a bullet on participants whose role couldn't be read",
                              "turns whose role couldn't be read only")}[kind]
+    _, by_label = _people_of(turns)
+    speakers: set[int] = set()
     for c in cited:
         hit = [t for t in turns if t.char_start < c.end and c.start < t.char_end]
         if not hit:
@@ -336,6 +510,12 @@ def role_problem(kind: str, cited: Sequence[Cited], turns: Sequence[Turn], answe
                        else t.role == "unknown" if kind == "unknown" else (t.role == "analyst" or t.turn_no in answers))
             if not allowed:
                 return f"{who} cites a turn whose role is {t.role} ({what})"
+            if t.speaker in by_label:
+                speakers.add(by_label[t.speaker])
+    if text:
+        for pid in _named_in(text, turns):
+            if pid not in speakers:
+                return "names a speaker who did not speak the cited turn"
     return None
 
 
@@ -565,7 +745,7 @@ def check(reply: Reply, sources: tuple[Source, ...], turns: Sequence[Turn], *, r
         if b.section is None:
             b.problem = "outside the lists"
         elif b.problem is None:
-            b.problem = role_problem(b.section, b.citations, turns, answers)
+            b.problem = role_problem(b.section, b.citations, turns, answers, b.text)
         if b.problem is None and b.citations:
             doc = b.citations[0].document_id
             e = apply_echo(b.text, [text_of[c.document_id][c.start:c.end] for c in b.citations], transcripts[doc])
@@ -654,7 +834,7 @@ def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping
     if extra := summaries.unsupported_figures(text, passages):
         b.problem = "numbers not in its cited passages: " + ", ".join(extra)
         return b
-    b.problem = role_problem(kind, b.citations, call.turns, answers)
+    b.problem = role_problem(kind, b.citations, call.turns, answers, text)
     hit = turns_hit(b.citations, call.turns) if strict else []
     if b.problem is None and strict:
         b.problem = one_turn_problem(kind, hit)
@@ -708,6 +888,7 @@ def check_json(answer, call: CallDoc, *, version: str | None = None) -> Checked:
 # tests run `check` on crafted bad replies and assert each phrase still lands where it says). Regexes, case-insensitive.
 REASON_PHRASES: dict[str, tuple[str, ...]] = {
     "citation": (r"cites a turn whose role is", r"cites text outside any speaker turn",
+                 r"names a speaker who did not speak the cited turn",
                  r"isn't in the transcript exactly once", r"a quote is over \d+ characters",
                  r"a firm verb \(.+\) that none of its quotes says",
                  r"an extent word \(.+\) in a quote that its text leaves out",

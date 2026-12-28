@@ -25,7 +25,7 @@ describe("RefreshControl", () => {
 
   it("a visitor's panel header has no refresh button", () => {
     const out = html(
-      <Panel title="Latest Fed decision" titleId="p" refresh={["policy.fed_documents"]}>
+      <Panel title="Latest Fed Decision" titleId="p" refresh={["policy.fed_documents"]}>
         body
       </Panel>,
     );

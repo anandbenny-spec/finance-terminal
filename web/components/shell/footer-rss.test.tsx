@@ -8,13 +8,13 @@ vi.mock("@/app/fonts", () => ({ plexSans: { variable: "" }, plexMono: { variable
 const { metadata } = await import("@/app/layout");
 
 describe("RSS discovery", () => {
-  it("shows a plain RSS link to /feed.xml after Methodology and limitations", () => {
+  it("shows a plain RSS link to /feed.xml after Methodology and Limitations", () => {
     const markup = renderToStaticMarkup(<Footer />);
     expect(markup).toContain('href="/feed.xml"');
-    expect(markup.indexOf("Methodology and limitations")).toBeLessThan(markup.indexOf(">RSS<"));
+    expect(markup.indexOf("Methodology and Limitations")).toBeLessThan(markup.indexOf(">RSS<"));
   });
 
   it("advertises the feed in the head's metadata", () => {
-    expect(metadata.alternates?.types).toEqual({ "application/rss+xml": [{ url: "/feed.xml", title: "Finance Terminal" }] });
+    expect(metadata.alternates?.types).toEqual({ "application/rss+xml": [{ url: "/feed.xml", title: "Anand's Finance Terminal" }] });
   });
 });

@@ -48,8 +48,8 @@ describe("AccuracyView", () => {
   it("asks its question and shows one section per module, with every panel", () => {
     const out = text(html(data()));
     expect(out).toContain("How often does this site hold something back, and do its checks work?");
-    expect(out).toContain("RBI and Fed policy tracker");
-    for (const panel of ["AI outputs", "Loads", "Freshness", "Drills", "Evaluation gates", "Fields held back", "Passing evaluation runs"]) {
+    expect(out).toContain("RBI and Fed Policy Tracker");
+    for (const panel of ["AI Outputs", "Loads", "Freshness", "Drills", "Evaluation Gates", "Fields Held Back", "Passing Evaluation Runs"]) {
       expect(out).toContain(panel);
     }
   });
@@ -77,7 +77,7 @@ describe("AccuracyView", () => {
 
   it("gives each panel a source line naming the site's own records and a freshness line", () => {
     const out = html(data());
-    expect(out.match(/Source: Finance Terminal&#x27;s own run and check records/g)?.length).toBeGreaterThanOrEqual(7);
+    expect(out.match(/Source: this site&#x27;s own run and check records/g)?.length).toBeGreaterThanOrEqual(7);
     expect(out).toContain("Data to 30 Oct 2026");
   });
 
@@ -97,7 +97,7 @@ describe("AccuracyView", () => {
   it("adds a section for each further module, module 1 first", () => {
     const rows = [...rowsFor("equity", "30d", 5), ...rowsFor("policy", "30d", 100)];
     const out = text(html(data({ quality: { ok: true, rows } })));
-    expect(out.indexOf("RBI and Fed policy tracker")).toBeLessThan(out.indexOf("Equity screener and valuation"));
+    expect(out.indexOf("RBI and Fed Policy Tracker")).toBeLessThan(out.indexOf("Equity Screener and Valuation"));
   });
 
   it("has an empty state with no rows for the period, and an error state when a read failed", () => {
@@ -134,7 +134,7 @@ describe("AccuracyView", () => {
   it("records the US slice's go-live check: its date, counts and the judge named by model, never Anand (US-09, #408)", () => {
     for (const d of [data(), data({ quality: { ok: false }, evals: { ok: false } }), data({ quality: { ok: true, rows: [] } })]) {
       const out = text(html(d));
-      expect(out).toContain("Checked before going live");
+      expect(out).toContain("Checked Before Going Live");
       expect(out).toContain("Who checked the US companies' figures before they were published, and what passed?");
       expect(out).toContain(
         "Checked on 14 Nov 2026 by an AI model, Claude Opus 5.5, in a separate session that built none of the US slice: " +

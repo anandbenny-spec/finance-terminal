@@ -29,9 +29,10 @@ import { indexesIn } from "@/lib/equity/screener";
 import { readPricedInPage, readScreenerPage } from "@/lib/queries/equity";
 import { readFreshness } from "@/lib/queries/shell";
 import { panelFreshness } from "@/lib/shell/freshness";
+import { pageTitle } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Screener · Finance Terminal",
+  title: pageTitle("Screener"),
   description: "Filter Indian companies by size, valuation multiples, returns, growth, leverage and promoter holding. Informational only, not investment advice.",
 };
 

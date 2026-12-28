@@ -12,7 +12,7 @@ describe("scrollLeftFor", () => {
   it("leaves the bar alone when the tab is already inside it", () => {
     expect(scrollLeftFor(bar, { left: 10, right: 90 }, 0)).toBe(0);
   });
-  it("scrolls right so a tab past the right edge ends inside it (Earnings calls at 352 to 439 px on a 320 px bar)", () => {
+  it("scrolls right so a tab past the right edge ends inside it (Earnings Calls at 352 to 439 px on a 320 px bar)", () => {
     const next = scrollLeftFor(bar, { left: 352, right: 439 }, 0);
     expect(next).toBeGreaterThanOrEqual(439 - 320);
     expect(439 - next).toBeLessThanOrEqual(320);

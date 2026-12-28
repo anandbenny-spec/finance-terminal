@@ -41,6 +41,7 @@ import {
   type SearchHit,
 } from "@/lib/cmdbar";
 import { formatCount } from "@/lib/format";
+import { titleCase } from "@/lib/title-case";
 
 /** The longest question the route takes (`ft.api.cmdbar`: 500 characters once whitespace is collapsed). */
 const MAX_QUESTION = 500;
@@ -202,7 +203,7 @@ function CommandBox({
     body = (
       <>
         {groups.map(({ group, hits: list }) => (
-          <CommandGroup key={group} heading={group}>
+          <CommandGroup key={group} heading={titleCase(group)}>
             {list.map((h) => (
               <CommandItem key={h.key} value={h.key} onSelect={() => go(h.href)}>
                 <span className="min-w-0 flex-1 truncate">{h.title}</span>

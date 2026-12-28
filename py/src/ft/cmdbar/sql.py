@@ -16,8 +16,10 @@ own transaction: `BEGIN READ ONLY`, `SET LOCAL statement_timeout = '3s'` (and `s
 sets: stated again so the transaction pooler can't lose it), the query, `ROLLBACK`. `sql_reader` always logs in as itself
 (CLAUDE.md §4), over the transaction pooler, so the connection prepares no statements (`prepare_threshold=None`).
 
-**The data route's own check** (`constant_column`): a query that writes a value as a column (`select 6.5 as repo_rate`, a
-VALUES list) is refused like a guard rejection, since its rows would hold a number the database didn't return.
+**The data route's own check** (`constant_column`): a query that writes a value as a column (`select 6.5 as repo_rate`,
+`select 6.5 + 0`, `abs(-6.5)`, `coalesce(null, 6.5)`, `max(6.5)`, a VALUES list) is refused like a guard rejection, since its rows
+would hold a number the database didn't return. A column that reads table data passes, including `count(*)`, `count` of a
+constant, and `sum(1)`, which count rows.
 
 **One retry**: after a guard rejection, the constant-column check or a database error, one more request on Sonnet 5.5, told the error's class only (such
 as "guard: relation not allowed" or "database: UndefinedColumn"), never the raw message. A second failure is "can't answer".
@@ -208,16 +210,66 @@ _FILTER_SUBLINKS = frozenset({SubLinkType.EXISTS_SUBLINK, SubLinkType.ANY_SUBLIN
                                SubLinkType.ROWCOMPARE_SUBLINK})
 
 
+def _has_constant(node) -> bool:
+    """True if the tree holds a written constant or a null."""
+    if isinstance(node, (list, tuple)):
+        return any(_has_constant(n) for n in node)
+    if not isinstance(node, ast.Node):
+        return False
+    if isinstance(node, ast.A_Const):
+        return True
+    return any(_has_constant(getattr(node, attr)) for attr in node)
+
+
+def _func_name(node: ast.FuncCall) -> str:
+    parts = [p.sval for p in (node.funcname or ())]
+    return parts[-1] if parts else ""
+
+
+def _const_is_one(node) -> bool:
+    while isinstance(node, ast.TypeCast):
+        node = node.arg
+    if not isinstance(node, ast.A_Const) or node.isnull:
+        return False
+    val = node.val
+    return isinstance(val, ast.Integer) and val.ival == 1
+
+
+def _reads_table(node) -> bool:
+    """True if the expression reads a column, a row count (`count(*)`, `count` of a constant, `sum(1)`), or a SQL value
+    such as CURRENT_DATE."""
+    if isinstance(node, (list, tuple)):
+        return any(_reads_table(n) for n in node)
+    if not isinstance(node, ast.Node):
+        return False
+    if isinstance(node, (ast.ColumnRef, ast.A_Star, ast.SQLValueFunction)):
+        return True
+    if isinstance(node, ast.FuncCall):
+        name = _func_name(node)
+        if node.agg_star or name == "count":
+            return True
+        if name == "sum" and node.args and len(node.args) == 1 and _const_is_one(node.args[0]):
+            return True
+    return any(_reads_table(getattr(node, attr)) for attr in node)
+
+
+def _constant_output(node) -> bool:
+    """True if this SELECT target is built only from constants: it holds a written value and reads no table data."""
+    return node is not None and _has_constant(node) and not _reads_table(node)
+
+
 def constant_column(sql: str) -> bool:
-    """True if any SELECT in the query lists a bare constant (or a cast of one) as a column, or reads a VALUES list: a value the
+    """True if any SELECT in the query lists a column built only from constants, or reads a VALUES list: a value the
     query writes itself instead of reading it from a view. The guard allows constants (thresholds, dates, `round(x, 1)`), so
-    this is the data route's own check after it: a query like `select 6.5 as repo_rate` would put a number the database
-    didn't return in the rows (CLAUDE.md §1; decided by Claude under the standing delegation, 16 Nov 2026, #582: it only
-    tightens; the first dev run wrote a company name as a constant column). A constant inside an expression (CASE, round,
-    arithmetic on a column) is a column of the data and passes. So does a constant inside an EXISTS, IN, ANY, ALL or row
-    comparison subquery (`where exists (select 1 from …)`): those rows only filter and never reach the output, so only the
-    left-hand side of such a test is checked (16 Nov 2026, #582, on the takeover review). A scalar or ARRAY subquery is still
-    checked, since its value can be a column."""
+    this is the data route's own check after it: a query like `select 6.5 as repo_rate`, `select 6.5 + 0`, `abs(-6.5)`,
+    `coalesce(null, 6.5)` or `max(6.5)` would put a number the database didn't return in the rows (CLAUDE.md §1; decided by
+    Claude under the standing delegation, 16 Nov 2026, #582: it only tightens; the first dev run wrote a company name as a
+    constant column). A constant inside an expression that also reads a column (CASE, round, arithmetic on a column) is a
+    column of the data and passes. So do `count(*)`, `count` of a constant, and `sum(1)`, which count rows. So does a
+    constant inside an EXISTS, IN, ANY, ALL or row comparison subquery
+    (`where exists (select 1 from …)`): those rows only filter and never reach the output, so only the left-hand side of
+    such a test is checked (16 Nov 2026, #582, on the takeover review). A scalar or ARRAY subquery is still checked, since
+    its value can be a column."""
     found = False
 
     def walk(node):
@@ -238,10 +290,7 @@ def constant_column(sql: str) -> bool:
                 found = True
                 return
             for t in node.targetList or ():
-                v = getattr(t, "val", None)
-                while isinstance(v, ast.TypeCast):
-                    v = v.arg
-                if isinstance(v, ast.A_Const):
+                if _constant_output(getattr(t, "val", None)):
                     found = True
                     return
         for attr in node:
