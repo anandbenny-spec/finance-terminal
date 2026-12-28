@@ -168,7 +168,7 @@ describe("/ipos", () => {
     expect(at("/ipos/years")).toBeLessThan(at("/ipos/statistics"));
     expect(at("/ipos/statistics")).toBeLessThan(at("/ipos/pipeline"));
     expect(markup).toContain(">IPOs<");
-    expect(markup).toContain(">1 to 5 years<");
+    expect(markup).toContain(">1 to 5 Years<");
     expect(markup).toContain(">Statistics<");
     expect(markup).toContain(">Pipeline<");
   });

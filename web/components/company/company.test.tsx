@@ -61,7 +61,7 @@ describe("the header", () => {
     expect(t).not.toContain("+1.67%");
     expect(t).toContain("spin-off");
   });
-  it("offers the Overview, Financials, Valuation and Rate decisions tabs, the current one marked (2A-25 adds the last)", () => {
+  it("offers the Overview, Financials, Valuation and Rate Decisions tabs, the current one marked (2A-25 adds the last)", () => {
     expect(out).toContain('aria-current="page"');
     expect(out).toContain('href="/companies/tcs/financials"');
     expect(out).toContain('href="/companies/tcs/valuation"');
@@ -77,7 +77,7 @@ describe("the Overview", () => {
   it("names the date earlier prices are held back to", () => {
     const t = text(html(page({ overview: { prices: [price("2026-09-30", 100, null), price("2026-10-01", 105, 105)], metrics: [], peers: [] } })));
     expect(t).toContain("Prices up to 30 Sep 2026 are held back while a corporate action is checked.");
-    expect(t).toContain("Price, excluding dividends");
+    expect(t).toContain("Price, Excluding Dividends");
   });
   it("says there are no prices yet when none are stored", () => {
     expect(text(html(page()))).toContain("No prices are published for this company yet.");
@@ -147,10 +147,10 @@ describe("the Financials tab", () => {
   it("shows the statements in crore with dated columns linked to their filings, EBIT labelled derived", () => {
     const out = html(base());
     const t = text(out);
-    expect(t).toContain("Quarterly results");
-    expect(t).toContain("Annual results");
-    expect(t).toContain("Balance sheet");
-    expect(t).toContain("Cash flow");
+    expect(t).toContain("Quarterly Results");
+    expect(t).toContain("Annual Results");
+    expect(t).toContain("Balance Sheet");
+    expect(t).toContain("Cash Flow");
     expect(t).toContain("30 Jun 2026");
     expect(t).toContain("₹65,000 cr");
     expect(t).toContain("EBIT derived");
@@ -174,7 +174,7 @@ describe("the Financials tab", () => {
     ];
     const out = html(page({ tab: "financials", overview: null, company: company({ valuation_family: "lender" }), financials: { financials: bankRows, metrics, promoter: [] } }));
     const t = text(out);
-    expect(t).toContain("Bank ratios");
+    expect(t).toContain("Bank Ratios");
     expect(t).toContain("Gross NPA ratio");
     expect(t).toContain("1.24%");
     expect(t).toContain("17.25%");
@@ -185,7 +185,7 @@ describe("the Financials tab", () => {
     expect(t).toContain("Interest earned");
   });
   it("has no bank ratios panel for a company that isn't a lender", () => {
-    expect(text(html(base()))).not.toContain("Bank ratios");
+    expect(text(html(base()))).not.toContain("Bank Ratios");
   });
   it("tells the promoter note for a corrected quarter in words, linked to the filing, and a missing view", () => {
     const rows = [promoter("2021-12-31", { promoter_pct: 66.13, correction: "percent_for_fraction", label_kind: "derived", filed_pct: 6613, share_ratio_pct: 66.13, nse_pct: 66.1 }), promoter("2026-06-30")];

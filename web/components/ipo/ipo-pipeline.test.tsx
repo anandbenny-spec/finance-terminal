@@ -59,12 +59,12 @@ function classTokens(tag: string): string[] {
 }
 
 const TITLES = [
-  "Under process",
-  "Clarification awaited from the lead manager",
-  "Exchange approval awaited",
-  "Comments awaited from other regulators",
-  "Kept in abeyance",
-  "Observations issued, withdrawn or returned this week",
+  "Under Process",
+  "Clarification Awaited from the Lead Manager",
+  "Exchange Approval Awaited",
+  "Comments Awaited from Other Regulators",
+  "Kept in Abeyance",
+  "Observations Issued, Withdrawn or Returned This Week",
 ];
 
 describe("an empty pipeline list", () => {

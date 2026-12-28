@@ -119,5 +119,5 @@ export function GuidanceTable({ rows, caption, withRate = true }: { rows: Guidan
     { id: "page", header: "Page", cell: (r) => (r.page ? <PageLink page={r.page} /> : <span className="text-ink-3">{NOT_AVAILABLE}</span>) },
   ];
   const columns = withRate ? all : all.filter((c) => !RATE_COLUMNS.has(c.id));
-  return <DataTable columns={columns} rows={rows} rowKey={(r) => r.key} caption={caption} focusable empty={<StateNote kind="empty">No targets in this group</StateNote>} />;
+  return <DataTable columns={columns} rows={rows} rowKey={(r) => r.key} caption={caption} focusable empty={<StateNote kind="empty">No targets in this group.</StateNote>} />;
 }

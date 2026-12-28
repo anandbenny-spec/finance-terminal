@@ -36,14 +36,14 @@ import { POLICY_START, type Bank } from "@/lib/queries/policy";
 import type { Read } from "@/lib/queries/shell";
 
 const RBI_SOURCE = "Source: Reserve Bank of India";
-const HERO_LINES = ["An AI line that can't be cited isn't shown", "Every figure names its source and date", "End-of-day data, checked daily"] as const;
+const HERO_LINES = ["An AI line that can't be cited isn't shown.", "Every figure names its source and date.", "End-of-day data, checked daily."] as const;
 
 type Policies = Parameters<typeof Gated>[0]["policies"];
 
 function Hero({ year }: { year: string }) {
   return (
     <header className="max-w-(--reading-width)">
-      <p className="font-mono text-meta text-ink-3">Start here</p>
+      <p className="font-mono text-meta text-ink-3">Start Here</p>
       <h1 className="mt-1.5 text-page text-ink-1">{SITE_TAGLINE}</h1>
       <p className="mt-2 text-read text-ink-2">
         Every FOMC and RBI decision since {year}: what each bank decided, what changed in its statement sentence by sentence, and how each member voted. Every AI
@@ -141,7 +141,7 @@ function ChangesPanel({ bank, latest, changes, policies, now, footer }: { bank: 
       )}
       {!fed && numbers.kind !== "none" && (
         <section className="flex flex-col gap-2">
-          <h3 className="text-title text-ink-1">Numbers that changed</h3>
+          <h3 className="text-title text-ink-1">Numbers That Changed</h3>
           {numbers.kind === "error" ? (
             note("error", "Couldn't load this panel. Try again.")
           ) : numbers.kind === "unavailable" ? (
@@ -215,14 +215,14 @@ export function FrontView({ front }: { front: Front }) {
     <>
       <Hero year={POLICY_START.slice(0, 4)} />
 
-      <Section id="front-what-changed" tour="front-what-changed" title="What changed in the latest statements" note="the bank's own words, compared sentence by sentence">
+      <Section id="front-what-changed" tour="front-what-changed" title="What changed in the latest statements" note="The bank's own words, compared sentence by sentence.">
         <PanelGrid>
           <ChangesPanel bank="Fed" latest={o.fed} changes={fedChanges} policies={policies} now={now} footer={changesFoot("Fed")} />
           <ChangesPanel bank="RBI" latest={o.rbi} changes={rbiChanges} policies={policies} now={now} footer={changesFoot("RBI")} />
         </PanelGrid>
       </Section>
 
-      <Section id="front-votes" tour="front-votes" title="How the members voted" note="one dot per member, at the change they voted for">
+      <Section id="front-votes" tour="front-votes" title="How the members voted" note="One dot per member, at the change they voted for.">
         <PanelGrid>
           {votes("Fed")}
           {votes("RBI")}

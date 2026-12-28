@@ -325,8 +325,8 @@ describe("a document answer's chips and documents (K-08, #586)", () => {
   const FED = {
     document_id: 41,
     bank: "Fed",
-    label: "FOMC statement",
-    title: "Federal Reserve issues FOMC statement",
+    label: "FOMC Statement",
+    title: "Federal Reserve Issues FOMC Statement",
     date: "2026-09-17",
     event_slug: "fomc-2026-09-17",
     press_release: null,
@@ -335,7 +335,7 @@ describe("a document answer's chips and documents (K-08, #586)", () => {
   const RBI = {
     document_id: 77,
     bank: "RBI",
-    label: "MPC resolution",
+    label: "MPC Resolution",
     title: "Resolution of the Monetary Policy Committee",
     date: "2026-10-07",
     event_slug: "mpc-2026-10-07",
@@ -389,7 +389,7 @@ describe("a document answer's chips and documents (K-08, #586)", () => {
     const [fed, rbi] = [documentAnswer(answer).lines[0].citations[0], documentAnswer(answer).lines[1].citations[0]];
     expect(fed.href).toBe("/documents/41?span=100-180#cited");
     expect(fed.officialUrl).toBe(FED.source_url);
-    expect(fed.documentTitle).toBe("Fed · Federal Reserve issues FOMC statement · 17 Sep 2026");
+    expect(fed.documentTitle).toBe("Fed · Federal Reserve Issues FOMC Statement · 17 Sep 2026");
     expect(rbi.href).toBe("/documents/77?span=10-400#cited");
     expect(rbi.officialUrl).toBeNull();
     expect(rbi.documentTitle).toBe("RBI · Resolution of the Monetary Policy Committee · 7 Oct 2026 · Press release 2026-2027/1234");
@@ -406,7 +406,7 @@ describe("a document answer's chips and documents (K-08, #586)", () => {
     const { documents } = documentAnswer(answer);
     expect(documents.map((d) => d.document_id)).toEqual([41, 77]);
     expect(documents.map(documentLine)).toEqual([
-      "Fed · Federal Reserve issues FOMC statement · 17 Sep 2026",
+      "Fed · Federal Reserve Issues FOMC Statement · 17 Sep 2026",
       "RBI · Resolution of the Monetary Policy Committee · 7 Oct 2026 · Press release 2026-2027/1234",
     ]);
     expect(documentLine({ ...RBI, date: null, press_release: null })).toBe("RBI · Resolution of the Monetary Policy Committee");

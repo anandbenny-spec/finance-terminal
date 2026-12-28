@@ -36,7 +36,7 @@ const vote = (slug: string, name: string, bps: number, dissent = false): PolicyV
   meeting_slug: slug, member_slug: name, member_name: name, voted_change_bps: bps, stance_vote: null, is_dissent: dissent, dissent_text: null,
 });
 const doc = (id: number, bank: "Fed" | "RBI", date: string, slug: string, url: string): DocumentRow => ({
-  id, doc_type: bank === "Fed" ? "fomc_statement" : "mpc_resolution", doc_type_label: bank === "Fed" ? "FOMC statement" : "MPC resolution",
+  id, doc_type: bank === "Fed" ? "fomc_statement" : "mpc_resolution", doc_type_label: bank === "Fed" ? "FOMC Statement" : "MPC Resolution",
   entity_slug: bank.toLowerCase(), event_slug: slug, title: "Decision document", source_url: url,
   attribution: bank === "Fed" ? "Source: Federal Reserve Board" : "Source: Reserve Bank of India", published_at: `${date}T12:00:00+00:00`, version_no: 1,
 });
@@ -60,7 +60,7 @@ const diff = (id: number, base: number, newSentence: string): DocumentDiffRow =>
   },
 });
 const summary = (id: number, docId: number, text: string) => ({
-  output: { id, task: "statement_diff_summary", document_id: docId, event_slug: null, scope: "", body: "", output_label: null, display_label: "What changed", model: "claude-haiku-5-5", created_at: "2026-09-17T18:31:00+00:00", content: { bullets: [{ text, citations: [1] }] } } as AiOutputRow,
+  output: { id, task: "statement_diff_summary", document_id: docId, event_slug: null, scope: "", body: "", output_label: null, display_label: "What Changed", model: "claude-haiku-5-5", created_at: "2026-09-17T18:31:00+00:00", content: { bullets: [{ text, citations: [1] }] } } as AiOutputRow,
   citations: [{ ai_output_id: id, citation_no: 1, claim_path: "/bullets/0", document_id: docId, document_title: "Decision document", source_url: "https://www.federalreserve.gov/x.htm", char_start: 10, char_end: 60, quote: "decided to lower the target range" }] as AiCitationRow[],
 });
 
@@ -113,7 +113,7 @@ describe("the front page (/)", () => {
 
   it("leads with the positioning, the way the site works and the two buttons", () => {
     expect(out).toMatch(/<h1[^>]*>An AI research terminal for Indian and US markets and the Fed–RBI policy cycle\.<\/h1>/);
-    expect(t).toContain("Start here");
+    expect(t).toContain("Start Here");
     expect(t).toContain("Every FOMC and RBI decision since 2019");
     expect(t).toContain("An AI line that can't be cited isn't shown");
     expect(t).toContain("Every figure names its source and date");
@@ -132,19 +132,19 @@ describe("the front page (/)", () => {
   });
 
   it("has its four sections in this order", () => {
-    const heads = [...out.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((m) => text(m[1]).replace(/ the bank's own words.*| one dot per member.*/, ""));
-    expect(heads).toEqual(["What changed in the latest statements", "How the members voted", "How much each statement changed", "Where rates stand"]);
+    const heads = [...out.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((m) => text(m[1]).replace(/ The bank's own words.*| One dot per member.*/, ""));
+    expect(heads).toEqual(["What Changed in the Latest Statements", "How the Members Voted", "How Much Each Statement Changed", "Where Rates Stand"]);
   });
 
-  it("shows each bank's What changed: decision, tally, release time, cited summary, three Key changes rows and the link to the rest", () => {
-    expect(t).toContain("FOMC statement 17 Sep 2026 vs 29 Jul 2026");
-    expect(t).toContain("MPC resolution 7 Oct 2026 vs 6 Aug 2026");
+  it("shows each bank's What Changed: decision, tally, release time, cited summary, three Key changes rows and the link to the rest", () => {
+    expect(t).toContain("FOMC Statement 17 Sep 2026 vs 29 Jul 2026");
+    expect(t).toContain("MPC Resolution 7 Oct 2026 vs 6 Aug 2026");
     expect(t).toContain("Cut 25 bps to 3.25–3.50%");
     expect(t).toContain("Hike 25 bps to 5.50%");
     expect(t).toContain("Statement 14:00 ET (23:30 IST)");
-    expect(t).toMatch(/What changed .*The Committee moved from hold to cut\. \[1\]/);
-    expect(t).toMatch(/What changed .*The MPC raised the repo rate\. \[1\]/);
-    expect(t).toContain("Numbers that changed");
+    expect(t).toMatch(/What Changed .*The Committee moved from hold to cut\. \[1\]/);
+    expect(t).toMatch(/What Changed .*The MPC raised the repo rate\. \[1\]/);
+    expect(t).toContain("Numbers That Changed");
     // three rows, in Key changes' own order (decision first), then the others
     expect(t).toContain("Fed monitoring sentence.");
     expect(t).not.toContain("A fifth changed sentence.");
@@ -169,7 +169,7 @@ describe("the front page (/)", () => {
   it("never links the RBI's pages, shows no hawk/dove and no verdict", () => {
     expect(out).not.toContain("rbi.org.in");
     expect(t).not.toMatch(/hawk|dove|buy|sell|upside/i);
-    expect(t).toContain("Source: Reserve Bank of India · MPC resolution · 7 Oct 2026");
+    expect(t).toContain("Source: Reserve Bank of India · MPC Resolution · 7 Oct 2026");
   });
 
   it("is marked informational: no panel is blank and every panel has a source line", () => {
@@ -193,7 +193,7 @@ describe("the front page between a tally statement and its minutes (#159)", () =
     return { out, t: text(out) };
   };
 
-  it("shows the dissenters and the minutes copy in both the What changed and the votes panels, with no count", () => {
+  it("shows the dissenters and the minutes copy in both the What Changed and the votes panels, with no count", () => {
     const { out, t } = page([vote(OCT.slug, "Lisa D. Cook", 25, true), vote(OCT.slug, "Beth M. Hammack", 25, true)]);
     const line = `Dissent: Lisa D. Cook (preferred +25 bps), Beth M. Hammack (preferred +25 bps) ${NOTE}`;
     expect(t.split(line)).toHaveLength(3); // twice: the statement panel's Vote row, and "How the members voted"
@@ -218,7 +218,7 @@ describe("the front page between a tally statement and its minutes (#159)", () =
 });
 
 describe("the front page when a read fails", () => {
-  it("leaves the other bank's What changed whole when one bank's part failed", () => {
+  it("leaves the other bank's What Changed whole when one bank's part failed", () => {
     const t = text(html(<FrontView front={front({ fed: { kind: "error" } })} />));
     expect(t).toContain("Couldn't load this panel. Try again.");
     expect(t).toContain("The MPC raised the repo rate. [1]");
@@ -236,7 +236,7 @@ describe("the front page when a read fails", () => {
     const t = text(html(<FrontView front={front({ fed: { kind: "no-decision" } }, { fed: no, history: no, changes: no, fieldPolicy: no })} />));
     expect(t).toContain("No decision is published yet.");
     expect(t).toContain("Couldn't load this panel. Try again.");
-    expect(t).toContain("Where rates stand");
+    expect(t).toContain("Where Rates Stand");
     expect(t).toContain("Couldn't load this rate.");
   });
 
@@ -247,7 +247,7 @@ describe("the front page when a read fails", () => {
   });
 });
 
-describe("the front page's What changed panels keep their own height (R05-4, #434)", () => {
+describe("the front page's What Changed panels keep their own height (R05-4, #434)", () => {
   // The panels share a grid row; without self-start the shorter one stretches to the taller one's height.
   const own = (markup: string, id: string) => {
     const tag = markup.match(new RegExp(`<section[^>]*aria-labelledby="${id}"[^>]*>`));
@@ -269,7 +269,7 @@ describe("the front page's What changed panels keep their own height (R05-4, #43
   });
 });
 
-describe("the front page's Where rates stand footer checks on the daily tasks (#440)", () => {
+describe("the front page's Where Rates Stand footer checks on the daily tasks (#440)", () => {
   const row = (task_key: string, last_success_at: string, status: "ok" | "failed" = "ok") => ({ task_key, status, last_success_at, last_checked_at: last_success_at });
   const rowsWith = (calendarStatus: "ok" | "failed") => [
     row("policy.calendar", "2026-10-01T10:00:00Z", calendarStatus),

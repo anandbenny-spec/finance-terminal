@@ -1,6 +1,8 @@
 // web/lib/site.ts: what the site says about itself in a link's preview card (Brief §10, the stage 1 launch
 // checklist; #86), and the origin those absolute URLs hang off.
 
+import { titleCase } from "./title-case";
+
 /** The name in two parts: the top bar drops the owner's part on narrow screens, where the full name doesn't fit. */
 export const SITE_OWNER = "Anand's";
 export const SITE_PRODUCT = "Finance Terminal";
@@ -9,7 +11,7 @@ export const SITE_NAME = `${SITE_OWNER} ${SITE_PRODUCT}`;
 
 /** A page's tab title, such as "Screener · " and the name. */
 export function pageTitle(page: string): string {
-  return `${page} · ${SITE_NAME}`;
+  return `${titleCase(page)} · ${SITE_NAME}`;
 }
 
 /**

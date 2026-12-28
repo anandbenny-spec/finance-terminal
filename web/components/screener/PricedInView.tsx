@@ -92,7 +92,7 @@ function Table({ spec, rows, policies, footer }: { spec: Spec; rows: readonly Pr
             )}
             {unranked.length > 0 && (
               <div className="border-t border-line px-3 py-2 text-meta text-ink-2">
-                <h3 className="mb-1 text-ui text-ink-1">With no figure</h3>
+                <h3 className="mb-1 text-ui text-ink-1">With No Figure</h3>
                 <ul className="flex flex-col gap-1">
                   {unranked.map((r) => (
                     <li key={r.slug}>

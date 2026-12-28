@@ -9,13 +9,13 @@ export function Footer({ sources }: { sources?: string[] }) {
       <span>Informational only, not investment advice.</span>
       {sources && sources.length > 0 && <span>Sources: {sources.join(" · ")}</span>}
       <Link prefetch={false} href="/about" className="inline-flex min-h-6 min-w-6 items-center underline">
-        About and privacy
+        About and Privacy
       </Link>
       <Link prefetch={false} href="/accuracy" className="inline-flex min-h-6 min-w-6 items-center underline">
         Accuracy
       </Link>
       <Link prefetch={false} href="/methodology" className="inline-flex min-h-6 min-w-6 items-center underline">
-        Methodology and limitations
+        Methodology and Limitations
       </Link>
       <a href="/feed.xml" className="inline-flex min-h-6 min-w-6 items-center underline">
         RSS

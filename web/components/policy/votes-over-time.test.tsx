@@ -22,7 +22,7 @@ const html = renderToStaticMarkup(<VotesOverTimePanel data={data} footer={<span>
 
 describe("VotesOverTimePanel", () => {
   it("draws one strip per meeting, newest first, each linking to its meeting page", () => {
-    expect(html).toContain("RBI: how members voted over time");
+    expect(html).toContain("RBI: How Members Voted Over Time");
     expect(html.indexOf("/policy/rbi/2026-10-07")).toBeLessThan(html.indexOf("/policy/rbi/2026-08-06"));
     expect(html.match(/<li /g)).toHaveLength(2);
     expect(html).toContain("bg-series-2"); // the bank's own colour, edge included

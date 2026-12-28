@@ -12,6 +12,7 @@ import { cn } from "cn";
 import { useAdmin } from "@/components/shell/admin";
 import { TakeTourButton } from "@/components/shell/GuidedTour";
 import { activeHref, visibleGroups, type NavIcon } from "@/lib/shell/nav";
+import { titleCase } from "@/lib/title-case";
 
 const ICONS: Record<NavIcon, LucideIcon> = { home: House, policy: Landmark, screener: Table2, about: Info, admin: LayoutDashboard, health: HeartPulse, labelling: Tags, accuracy: BadgeCheck, earnings: Mic };
 
@@ -21,7 +22,7 @@ export function NavList({ active, onNavigate }: { active: string | null; onNavig
     <div className="flex flex-col">
       {visibleGroups(isAdmin).map((group) => (
         <div key={group.heading} className="mt-4 flex flex-col first:mt-1">
-          <h2 className="mx-2 mb-1.5 text-meta text-ink-3">{group.heading}</h2>
+          <h2 className="mx-2 mb-1.5 text-meta text-ink-3">{titleCase(group.heading)}</h2>
           <ul className="flex flex-col gap-0.5">
             {group.items.map((item) => {
               const Icon = ICONS[item.icon];
@@ -39,7 +40,7 @@ export function NavList({ active, onNavigate }: { active: string | null; onNavig
                     )}
                   >
                     <Icon aria-hidden className="size-4 shrink-0" />
-                    <span>{item.label}</span>
+                    <span>{titleCase(item.label)}</span>
                   </Link>
                   {item.sections && (
                     <ul className="mt-0.5 flex flex-col">
@@ -54,7 +55,7 @@ export function NavList({ active, onNavigate }: { active: string | null; onNavig
                             onClick={onNavigate}
                             className="flex h-7 items-center rounded-md pr-2.5 pl-9.5 text-ui text-ink-2 no-underline hover:bg-raised hover:text-ink-1"
                           >
-                            {section.label}
+                            {titleCase(section.label)}
                           </Link>
                         </li>
                       ))}

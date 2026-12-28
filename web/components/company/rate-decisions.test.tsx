@@ -21,11 +21,11 @@ const html = (r: RateTabData | null, window: "d1" | "d5" = "d1") =>
     </TooltipProvider>,
   );
 
-describe("the Rate decisions tab", () => {
+describe("the Rate Decisions tab", () => {
   it("is a tab in the URL, marked current", () => {
     const out = html(rates());
     expect(out).toContain('href="/companies/tcs/rate-decisions"');
-    expect(out).toMatch(/aria-current="page"[^>]*>Rate decisions</);
+    expect(out).toMatch(/aria-current="page"[^>]*>Rate Decisions</);
   });
 
   it("shows the bank × decision table from stored rows, with n, median, mean, middle half and share positive", () => {
@@ -42,7 +42,7 @@ describe("the Rate decisions tab", () => {
     const t = text(out);
     expect(t).toContain("Fed (FOMC) · Hike 3");
     expect(out).toContain("Fewer than 5 decisions: no statistics, the moves are listed instead.");
-    expect(t).toContain("Decisions listed one by one");
+    expect(t).toContain("Decisions Listed One by One");
     expect(t).toContain("15 Jun 2022");
     expect(t).toContain("26 Jul 2023");
     expect(t).toContain("−1.25%");
@@ -58,7 +58,7 @@ describe("the Rate decisions tab", () => {
 
   it("lists the cycles with their dates, n and the stock's, the Nifty 50's and the excess, an ongoing one labelled", () => {
     const t = text(html(rates()));
-    expect(t).toContain("Rate cycles");
+    expect(t).toContain("Rate Cycles");
     expect(t).toContain("RBI (MPC) Easing (ongoing) 7 Feb 2025 to 5 Dec 2025 4 +12.50% +9.50% +3.00%");
   });
 

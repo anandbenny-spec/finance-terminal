@@ -8,6 +8,7 @@ import { Cited } from "@/components/ai/CitationChip";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatCheckedTime } from "@/lib/format";
 import type { AiBlockData, Citation } from "@/lib/policy/ai";
+import { titleCase } from "@/lib/title-case";
 
 /** The quotes under one bullet: one blockquote per citation, in citation order, with its page link where the view has one. */
 function BulletQuotes({ citations }: { citations: Citation[] }) {
@@ -51,7 +52,7 @@ export function AIBlock({
     <div>
       <div className="flex items-center gap-1.5 text-data font-medium text-ink-1">
         <Sparkles aria-hidden className="size-3.5 text-highlight" />
-        {block.label}
+        {titleCase(block.label)}
         <Tooltip>
           <TooltipTrigger asChild>
             <button type="button" className="grid size-6 place-items-center rounded-sm text-ink-3 hover:text-ink-1" aria-label={`About this AI text: ${about}`}>

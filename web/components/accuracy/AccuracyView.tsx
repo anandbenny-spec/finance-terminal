@@ -185,7 +185,7 @@ export function AccuracyView({ data }: { data: AccuracyData }) {
 
       {/* The one-time checks a judge ran before a hidden feature went live (US-09, #408; Plan 05 §5): the judge named by
           model, never Anand. A fixed record (lib/accuracy/checks.ts), so its footer dates the check, not a load. */}
-      <Section id="go-live" title="Checked before going live" note="one-time checks">
+      <Section id="go-live" title="Checked before going live" note="One-time checks">
         <PanelGrid>
           {GO_LIVE_CHECKS.map((c) => (
             <Panel
@@ -206,7 +206,7 @@ export function AccuracyView({ data }: { data: AccuracyData }) {
         </PanelGrid>
       </Section>
 
-      <Section id="evaluations" title="Passing evaluation runs" note="all modules">
+      <Section id="evaluations" title="Passing evaluation runs" note="All modules">
         <PanelGrid>
           <Panel
             title="Evaluation runs"

@@ -91,7 +91,7 @@ beforeEach(() => {
   state.evalReads = 0;
 });
 
-describe("About's \"What is logged\" names every ops.cmdbar_log column and nothing else (Spec 07 §10 item 5)", () => {
+describe("About's \"What Is Logged\" names every ops.cmdbar_log column and nothing else (Spec 07 §10 item 5)", () => {
   const columns = logColumns();
 
   it("reads the log's columns from the migrations", () => {
@@ -137,7 +137,7 @@ describe("About's \"What is logged\" names every ops.cmdbar_log column and nothi
     expect(html(await GatedLogged())).toBe(html(<LoggedView shown />));
   });
 
-  it("the About page: hidden it is unchanged; shown only its command bar paragraph changes, inside \"What is logged\"", () => {
+  it("the About page: hidden it is unchanged; shown only its command bar paragraph changes, inside \"What Is Logged\"", () => {
     state.shown = false;
     const hidden = html(<AboutPage />);
     expect(text(hidden)).toContain("command bar is not live on this link");
@@ -214,8 +214,8 @@ describe("/methodology's command bar section (Spec 07 §7)", () => {
     expect(out).toContain(`<h2 id="${SECTION_ID}"`);
     const heading = text(/<h2 id="cmdbar"[^>]*>([\s\S]*?)<\/h2>/.exec(out)?.[1] ?? "");
     const panel = text(/<h3 id="cmdbar-title"[^>]*>([\s\S]*?)<\/h3>/.exec(out)?.[1] ?? "");
-    expect(heading).toBe("The command bar");
-    expect(panel).toBe("Questions and answers");
+    expect(heading).toBe("The Command Bar");
+    expect(panel).toBe("Questions and Answers");
   });
 
   it("hidden: nothing at all, and no eval read", async () => {

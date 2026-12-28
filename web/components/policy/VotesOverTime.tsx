@@ -162,8 +162,8 @@ function Strips({
               ))}
           </div>
           <div className="flex justify-between">
-            <span>← cut</span>
-            <span>hike →</span>
+            <span>← Cut</span>
+            <span>Hike →</span>
           </div>
         </div>
       </div>

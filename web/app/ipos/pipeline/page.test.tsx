@@ -104,7 +104,7 @@ describe("/ipos/pipeline", () => {
     const markup = renderToStaticMarkup(await page.default());
     const body = text(markup);
     expect(body).toContain("No pipeline list is in the record yet.");
-    expect(body).not.toContain("Under process");
+    expect(body).not.toContain("Under Process");
     expect(body).not.toContain("No company is in this section.");
     expect(markup.match(/<table\b/g)).toBeNull();
     expect(body.match(/Source: SEBI/g)).toHaveLength(1);
@@ -115,12 +115,12 @@ describe("/ipos/pipeline", () => {
     const markup = renderToStaticMarkup(await page.default());
     const body = text(markup);
     const titles = [
-      "Under process",
-      "Clarification awaited from the lead manager",
-      "Exchange approval awaited",
-      "Comments awaited from other regulators",
-      "Kept in abeyance",
-      "Observations issued, withdrawn or returned this week",
+      "Under Process",
+      "Clarification Awaited from the Lead Manager",
+      "Exchange Approval Awaited",
+      "Comments Awaited from Other Regulators",
+      "Kept in Abeyance",
+      "Observations Issued, Withdrawn or Returned This Week",
     ];
     titles.reduce((at, title) => {
       const next = body.indexOf(title);

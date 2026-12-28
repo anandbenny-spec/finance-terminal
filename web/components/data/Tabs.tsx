@@ -5,6 +5,7 @@
 // company page, #483), which adds one tiny client part that scrolls the bar so the current tab is in view on a phone.
 import Link from "next/link";
 import { ScrollCurrentTab } from "@/components/data/ScrollCurrentTab";
+import { titleCase } from "@/lib/title-case";
 
 export type TabItem = { id: string; label: string; href: string };
 
@@ -20,7 +21,7 @@ export function Tabs({ label, items, current, prefetch, scrollCurrent }: { label
               aria-current={t.id === current ? "page" : undefined}
               className="-mb-px inline-block border-b-2 border-transparent py-2 text-ui text-ink-2 no-underline hover:text-ink-1 aria-[current=page]:border-highlight aria-[current=page]:text-ink-1"
             >
-              {t.label}
+              {titleCase(t.label)}
             </Link>
           </li>
         ))}

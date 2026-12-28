@@ -41,10 +41,10 @@ describe("hidden", () => {
   it("shows no panel and no word of it while equity.results_move is hidden or has no row", () => {
     for (const policies of [hidden(), SHOWN]) {
       const t = text(html(withRows([row(), d5()], policies)));
-      expect(t).not.toContain("Results and the first move");
+      expect(t).not.toContain("Results and the First Move");
       expect(t).not.toContain(RESULTS_NOT_A_FORECAST);
     }
-    expect(text(html(calls({ policies: HELD })))).not.toContain("Results and the first move");
+    expect(text(html(calls({ policies: HELD })))).not.toContain("Results and the First Move");
   });
 });
 
@@ -52,7 +52,7 @@ describe("shown", () => {
   it("shows both windows' figures from the rows, each with its sign and triangle", () => {
     const out = html(withRows([row(), d5()]));
     const t = text(out);
-    expect(t).toContain("Results and the first move");
+    expect(t).toContain("Results and the First Move");
     expect(t).toContain("First close after the release");
     expect(t).toContain("Fifth close after the release");
     expect(t).toContain("+3.50%");
@@ -142,14 +142,14 @@ describe("shown", () => {
 
   it("holds back only this panel when its read failed", () => {
     const t = text(html(calls({ policies: open(), results: { state: "error" } })));
-    expect(t).toContain("Results and the first move");
+    expect(t).toContain("Results and the First Move");
     expect(t).toContain("Couldn't load this panel. Try again.");
-    expect(t).toContain("Guidance record");
+    expect(t).toContain("Guidance Record");
   });
 
   it("carries the field's label when it is labelled, and none when it is shown", () => {
-    expect(text(html(withRows([row(), d5()], open("labelled"))))).toMatch(/Results and the first move[^]*derived/);
-    expect(text(html(withRows([row(), d5()], open("shown"))))).toContain("Results and the first move");
+    expect(text(html(withRows([row(), d5()], open("labelled"))))).toMatch(/Results and the First Move[^]*derived/);
+    expect(text(html(withRows([row(), d5()], open("shown"))))).toContain("Results and the First Move");
   });
 });
 

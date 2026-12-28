@@ -12,7 +12,7 @@ const text = markup.replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;/g, "'").repla
 
 describe("/methodology", () => {
   it("renders every section", () => {
-    for (const h of ["What this site is", "Where the data comes from", "How AI is used", "Human oversight and accountability", "Kill switches", "Source traceability", "Testing and monitoring", "The US slice (Dow 30)", "Limitations", "Accountability and contact"]) {
+    for (const h of ["What This Site Is", "Where the Data Comes From", "How AI Is Used", "Human Oversight and Accountability", "Kill Switches", "Source Traceability", "Testing and Monitoring", "The US Slice (Dow 30)", "Limitations", "Accountability and Contact"]) {
       expect(text).toContain(h);
     }
   });

@@ -31,22 +31,22 @@ describe("ChangeStrip", () => {
   const t = text(markup);
 
   it("names the question it answers, and keeps its footer and the table switch", () => {
-    expect(t).toContain("How much each statement changed");
+    expect(t).toContain("How Much Each Statement Changed");
     expect(t).toContain("Which statements were rewritten the most?");
     expect(t).toContain("Source line");
     expect(markup).toContain('aria-label="View as table"');
   });
 
   it("reads each bank's newest bar first, as shares with a true minus and the stored word counts", () => {
-    expect(t).toContain("Fed (FOMC statements)");
-    expect(t).toContain("RBI (MPC resolutions)");
+    expect(t).toContain("Fed (FOMC Statements)");
+    expect(t).toContain("RBI (MPC Resolutions)");
     expect(t).toContain("+20.0% added (100 of 500 words)");
     expect(t).toContain("−12.5% removed (50 of 400 words)");
     expect(t).toContain("+5.0% added (30 of 600 words)");
     expect(t).toContain("−10.0% removed (60 of 600 words)");
   });
 
-  it("links each row to its newest meeting's What changed tab", () => {
+  it("links each row to its newest meeting's What Changed tab", () => {
     expect(markup).toContain('href="/policy/fed/2026-03-18/changes"');
     expect(markup).toContain('href="/policy/rbi/2026-02-06/changes"');
   });

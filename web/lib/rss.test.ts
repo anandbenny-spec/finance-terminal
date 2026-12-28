@@ -43,7 +43,7 @@ describe("feedItems", () => {
     expect(items.some((i) => i.guid.endsWith("no-change"))).toBe(false);
   });
 
-  it("links to the meeting's What changed tab, absolute", () => {
+  it("links to the meeting's What Changed tab, absolute", () => {
     const [item] = feedItems([meeting({})], [], ORIGIN, BUILT);
     expect(item.link).toBe("https://finance-terminal.example/policy/fed/2026-09-17/changes");
   });

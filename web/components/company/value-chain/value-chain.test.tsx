@@ -48,7 +48,7 @@ function panel(out: string, id: string): string {
   return out.slice(start, out.indexOf("</section>", start) + "</section>".length);
 }
 
-describe("the Value chain panel while equity.brsr_values is hidden", () => {
+describe("the Value Chain panel while equity.brsr_values is hidden", () => {
   it.each([
     ["no policy row (fails closed)", [] as FieldPolicyRow[]],
     ["the policy read failed", null],
@@ -56,7 +56,7 @@ describe("the Value chain panel while equity.brsr_values is hidden", () => {
   ])("shows the held note and nothing else: %s", (_, policies) => {
     const p = panel(overview(undefined, policies), "panel-value-chain");
     const t = text(p);
-    expect(t).toContain("Value chain");
+    expect(t).toContain("Value Chain");
     expect(t).toContain(VC_HELD);
     for (const word of ["90.4%", "Automotive", "Within India", "Official source", "Years, group and peers", "Filed 4 Jul", "Data to", "Update delayed", "Suppliers", "Customers"]) expect(t).not.toContain(word);
     expect(p).toContain('data-state-kind="held"');
@@ -72,11 +72,11 @@ describe("the Value chain panel while equity.brsr_values is hidden", () => {
   it("leaves the other Overview panels as they are", () => {
     const t = text(overview(undefined, VALUES_HIDDEN));
     expect(t).toContain("Peers");
-    expect(t).toContain("Key figures");
+    expect(t).toContain("Key Figures");
   });
 });
 
-describe("the Value chain panel once released", () => {
+describe("the Value Chain panel once released", () => {
   const out = overview();
   const p = panel(out, "panel-value-chain");
   const t = text(p);
@@ -235,7 +235,7 @@ describe("ValueChainFlow", () => {
     expect((out.match(/data-flow-arrow/g) ?? []).length).toBe(2);
     expect(out).toContain("Suppliers");
     expect(out).toContain("Customers");
-    expect(out).toContain("Within the group");
+    expect(out).toContain("Within the Group");
   });
   it("builds the table view from the same figures", () => {
     expect(flow.table.find((r) => r.label.startsWith("Dealers and distributors"))?.value).toBe("4,480");
@@ -288,7 +288,7 @@ describe("the sub-page while everything is hidden", () => {
   it("shows the header and one held note per panel, no figure", () => {
     const out = sub(pageData({ policies: [] }));
     const t = text(out);
-    expect(t).toContain("Mahindra & Mahindra Ltd.: value chain");
+    expect(t).toContain("Mahindra & Mahindra Ltd.: Value Chain");
     for (const note of ["Value chain held back until it passes review", "Related-party counterparties held back until they pass review", "Group companies held back until they pass review", "Segments held back until they pass review", "Peer comparison held back until the value chain passes review"]) expect(t).toContain(note);
     for (const word of ["90.4%", "Mahindra Defence", "Mahindra Lifespace", "Automotive", "4,480", "Official source"]) expect(t).not.toContain(word);
   });

@@ -20,6 +20,7 @@ import { sourceLineFor } from "@/lib/equity/company";
 import { PREVIEW_FEEDS } from "@/lib/feeds";
 import { dateInZone, formatCount, formatDate } from "@/lib/format";
 import type { SegmentChangeRow, TaskFreshnessRow } from "@/lib/queries/api";
+import { titleCase } from "@/lib/title-case";
 
 export const SEGMENT_FIELD = "equity.segment_changes";
 export const SEGMENT_HELD = "Segment changes held back until they pass review";
@@ -143,7 +144,7 @@ function Flag({ row }: { row: SegmentChangeRow }) {
   const kind = row.kind as Kind;
   return (
     <li className="py-3 first:pt-0 last:pb-0">
-      <h4 className="text-data font-semibold text-ink-1">{KIND_TITLE[kind]}</h4>
+      <h4 className="text-data font-semibold text-ink-1">{titleCase(KIND_TITLE[kind])}</h4>
       <p className="mt-0.5 text-data text-ink-2">{KIND_SENTENCE[kind]}</p>
       <dl className="mt-2 flex flex-col gap-2 text-data">
         <Side

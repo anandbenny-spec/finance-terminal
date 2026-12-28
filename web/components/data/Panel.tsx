@@ -12,6 +12,7 @@
 import { cn } from "cn";
 import { RefreshButton } from "@/components/admin/RefreshButton";
 import type { ReactNode } from "react";
+import { titleCase } from "@/lib/title-case";
 
 export type PanelSpan = 12 | 8 | 6 | 4;
 
@@ -74,7 +75,7 @@ export function Panel({
       {title && (
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line-strong bg-raised pr-2 pl-3">
           <h3 id={titleId} className="truncate text-data font-semibold text-ink-1">
-            {title}
+            {typeof title === "string" ? titleCase(title) : title}
           </h3>
           {qualifier}
           {(actions || refresh) && (

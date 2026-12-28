@@ -20,7 +20,7 @@ describe("DocumentView", () => {
   const paras = paragraphs("The Committee met.\n\nIt decided to lower the range.\n\nVoting for the action were A, B.");
 
   it("gives every paragraph its ¶ anchor and link", () => {
-    const out = renderToStaticMarkup(<DocumentView paragraphs={paras} label="FOMC statement" />);
+    const out = renderToStaticMarkup(<DocumentView paragraphs={paras} label="FOMC Statement" />);
     expect(out).toContain('id="p-1"');
     expect(out).toContain('id="p-3"');
     expect(out).toContain('href="#p-2"');
@@ -180,9 +180,9 @@ describe("VoteDotPlot", () => {
     expect(out).toContain("bg-series-1");
     expect(out).toContain('aria-label="View as table"');
     expect(text(out)).toContain("Hold");
-    expect(text(out)).toContain("decision");
-    expect(text(out)).toContain("← cut");
-    expect(text(out)).toContain("hike →");
+    expect(text(out)).toContain("Decision");
+    expect(text(out)).toContain("← Cut");
+    expect(text(out)).toContain("Hike →");
     expect(text(out)).toContain("Beta");
   });
 

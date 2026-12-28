@@ -20,7 +20,7 @@ const between = (from: string, to: string): string => {
   return source.slice(start, end);
 };
 
-describe("the What changed panel", () => {
+describe("the What Changed panel", () => {
   const changes = between("async function Changes(", "\nasync function NumbersPart(");
 
   it("doesn't cap its whole body at the reading width", () => {
@@ -50,7 +50,7 @@ describe("the What changed panel", () => {
   });
 });
 
-describe("Policy Day's What changed panel shows a preview and doesn't scroll inside itself (R05-6, #441)", () => {
+describe("Policy Day's What Changed panel shows a preview and doesn't scroll inside itself (R05-6, #441)", () => {
   const changes = between("async function Changes(", "\nasync function NumbersPart(");
   const keys = between("{model.keys && model.redline ? (", "The redline isn&apos;t available");
 
@@ -59,7 +59,7 @@ describe("Policy Day's What changed panel shows a preview and doesn't scroll ins
     expect(changes).not.toContain("overflow-auto");
   });
 
-  it("when flat, Key changes is the preview: three rows and a link to the meeting's What changed tab", () => {
+  it("when flat, Key changes is the preview: three rows and a link to the meeting's What Changed tab", () => {
     const flat = keys.slice(keys.indexOf("flat ? ("), keys.indexOf(") : ("));
     expect(flat).toContain("limit={3}");
     expect(flat).toContain('seeAllHref={meetingTabHref(ctx.bank, ctx.m.decision_date, "changes")}');

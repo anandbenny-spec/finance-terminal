@@ -188,7 +188,7 @@ describe("open and upcoming", () => {
   const markup = html();
 
   it("orders open, then upcoming, then awaiting listing, in those words and with no colour", () => {
-    const open = between(markup, "Open and upcoming", "Listed since 2016");
+    const open = between(markup, "Open and Upcoming", "Listed Since 2016");
     const live = open.indexOf("Live Book");
     const soon = open.indexOf("No Price");
     const closed = open.indexOf("Closed One");
@@ -204,7 +204,7 @@ describe("open and upcoming", () => {
 
   it("shows the price band, one price when the ends match, a dash when there is none, and the book's time", () => {
     expect(markup).toContain(`₹700.00${EN_DASH}₹742.00`);
-    const closed = between(markup, "Closed One", "Listed since 2016");
+    const closed = between(markup, "Closed One", "Listed Since 2016");
     expect(closed).toContain("₹100.00");
     expect(closed).not.toContain(EN_DASH);
     expect(markup).toContain('title="Not available"');
@@ -217,7 +217,7 @@ describe("open and upcoming", () => {
 
   it("shows a dash when the low of a price band is above the high", () => {
     const inverted = html([ipo({ slug: "bad", company: "Inverted Band", status: "open", price_low: 800, price_high: 700, issue_price: 10 })]);
-    const open = between(inverted, "Open and upcoming", "Listed since 2016");
+    const open = between(inverted, "Open and Upcoming", "Listed Since 2016");
     expect(open).toContain("Inverted Band");
     expect(open).toContain('title="Not available"');
     expect(open).not.toContain("₹800.00");
@@ -235,7 +235,7 @@ describe("listed since 2016", () => {
   const markup = html();
 
   it("lists the newest listing first and counts the rows", () => {
-    const listed = markup.slice(markup.indexOf("Listed since 2016"));
+    const listed = markup.slice(markup.indexOf("Listed Since 2016"));
     expect(listed.indexOf("01 Jun 2024")).toBeLessThan(listed.indexOf("15 Jan 2024"));
     expect(text(markup)).toContain("6 of 6 IPOs");
   });
