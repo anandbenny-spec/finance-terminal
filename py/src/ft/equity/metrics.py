@@ -37,6 +37,11 @@ the new shares are allotted weeks after the ex-date, so the count, and the marke
 on it, are held until it comes from a filing for a period ending at least 42 days after the ex-date, for Indian and US
 companies alike (Bharti Airtel's 2021 filing for the quarter to three days after its ex-date still had the old count).
 The new count is never estimated. A dividend paid before a rights issue holds the dividend yield too.
+
+**An Indian share count needs a second source** (Anand, 26 Dec 2026, #674): the shareholding filing's total, or the count
+the filing's own profit and EPS imply. One of them within 15% is enough; when none that can be compared agrees, the count
+is held (`_sources_agree`). The checks above compare a filing only with the same company's other filings, so the same
+mistake filed twice could pass them. US companies are left out (`ft/equity/us_metrics.py` says why).
 """
 from __future__ import annotations
 
@@ -131,6 +136,20 @@ class Action:
 
 
 @dataclass(frozen=True)
+class Holding:
+    """One `equity.shareholding` row: the shares the company told the exchange it has, at a date."""
+    document_id: int
+    as_of: date
+    total: Decimal
+    filed_at: datetime | None = None
+
+    @property
+    def order(self) -> tuple:
+        """Latest filed last, as `ft/equity/shareholding.py` tells readers to pick a revised pattern."""
+        return (self.filed_at is not None, self.filed_at.timestamp() if self.filed_at else 0.0, self.document_id)
+
+
+@dataclass(frozen=True)
 class Break:
     """A structural break: a demerger or merger in the record, or a curated row (structural_breaks.yaml)."""
     kind: str
@@ -156,6 +175,7 @@ class Data:
     actions: list[Action] = field(default_factory=list)
     breaks: list[Break] = field(default_factory=list)
     leases: dict[int, Lease] = field(default_factory=dict)       # document id -> its lease payments
+    holdings: list[Holding] = field(default_factory=list)        # the shareholding filings' totals (India)
 
 
 @dataclass(frozen=True)
@@ -769,6 +789,82 @@ def _shares_agree(c: Calc, d: Data, rows: list[Fin], f: Fin) -> None:
         raise Held(SHARES_HELD)
 
 
+SOURCE_GAP = Decimal("0.15")       # a source agrees when the filed count is within 15% of its count (#674)
+EPS_LEAST = Decimal("0.10")        # EPS is filed to the paisa, so below this its rounding alone moves the count over 5%
+HOLDING_DAYS = 100                 # a shareholding filing is compared at most about one quarter from the period end
+SOURCES_HELD = {
+    ("eps", "shareholding"): "The latest filing's share count agrees with neither the company's shareholding filing nor "
+                             "the filing's own earnings per share.",
+    ("shareholding",): "The latest filing's share count doesn't agree with the company's shareholding filing.",
+    ("eps",): "The latest filing's share count doesn't agree with the filing's own earnings per share.",
+}
+
+
+def _within(filed: Decimal, other: Decimal) -> bool:
+    return abs(filed / other - 1) <= SOURCE_GAP
+
+
+def _eps_source(f: Fin) -> dict | None:
+    """The count the filing's own row implies: profit to owners ÷ basic EPS (the period's weighted average). Where that
+    profit line is missing or contradicts the profit for the period (`owners_disagree`), either line can still confirm
+    the count, but neither can refute it: the profit is what's wrong (BSE and Nestlé India, #674). None when EPS tells
+    nothing: a line missing or zero, or an EPS too small for its rounding."""
+    n, eps, owners = f.values["shares_outstanding"], f.values.get("eps_basic"), owners_line(f, "pat_owners")
+    if eps is None or abs(eps) < EPS_LEAST:
+        return None
+    sure = owners is not None and not owners_disagree(f)
+    for profit in (owners[0] if owners else None, None if sure else f.values.get("pat")):
+        if profit and (sure or _within(n, profit / eps)):
+            return {"document_id": f.document_id, "period_end": f.end.isoformat(), "profit": str(profit),
+                    "eps": str(eps), "shares": profit / eps}
+    return None
+
+
+def _holding_source(d: Data, f: Fin, t: date) -> dict | None:
+    """The shareholding filing's total nearest the period end (that date's latest filed), on the basis of the period
+    end: the applied split, bonus and consolidation factors between the two dates scale it. One across a rights issue, a
+    merger or a share action under review isn't comparable, and the next nearest is tried."""
+    best: dict[date, Holding] = {}
+    for h in d.holdings:
+        if h.total > 0 and h.as_of <= t and abs((h.as_of - f.end).days) <= HOLDING_DAYS and \
+                (h.as_of not in best or h.order > best[h.as_of].order):
+            best[h.as_of] = h
+    for h in sorted(best.values(), key=lambda h: (abs((h.as_of - f.end).days), h.as_of)):
+        lo, hi = min(h.as_of, f.end), max(h.as_of, f.end)
+        if any(lo < a.ex_date <= hi and a.kind in ("rights", "merger") for a in d.actions) or \
+                any(lo < b.effective <= hi and b.kind == "merger" for b in d.breaks):
+            continue
+        try:
+            prod, _ = _factor_span(d, lo, hi, "")
+        except Held:
+            continue
+        return {"document_id": h.document_id, "as_of": h.as_of.isoformat(), "filed": str(h.total), "factors": str(prod),
+                "shares": h.total / prod if h.as_of <= f.end else h.total * prod}
+    return None
+
+
+def _sources_agree(c: Calc, d: Data, f: Fin, t: date) -> None:
+    """The filed count against two sources that don't come from its paid-up capital and face value: the shareholding
+    filing and the filing's EPS. One within SOURCE_GAP is enough; if none that can be compared agrees, the count is held.
+    With neither to compare it is used as before and marked `unchecked` (the task's `shares_unchecked` warning counts
+    these). Bajaj Finserv's Jun and Sep 2026 filings are why (#223, #671): the second repeated the first's mistake, so the
+    company's own filings agreed (#674). Both are needed: a count filed on the basis of a split just after the period end
+    agrees only with EPS, and one beside a misfiled profit only with the shareholding filing."""
+    sources = {k: v for k, v in (("eps", _eps_source(f)), ("shareholding", _holding_source(d, f, t))) if v is not None}
+    if not sources:
+        c.extra["shares_sources"] = {"status": "unchecked"}
+        return
+    agree = []
+    for name, s in sources.items():
+        r = f.values["shares_outstanding"] / s["shares"]
+        if _within(f.values["shares_outstanding"], s["shares"]):
+            agree.append(name)
+        s.update(shares=str(s["shares"].quantize(Decimal(1))), ratio=str(r.quantize(Decimal("0.0001"))))
+    c.extra["shares_sources"] = {"status": "agrees" if agree else "disagrees", "agrees_with": agree, **sources}
+    if not agree:
+        raise Held(SOURCES_HELD[tuple(sources)])
+
+
 def _latest(book: Book, kind: str, upto: date, *, where=None) -> date | None:
     ends = [e for e in book.ends(kind, where=where) if e <= upto]
     return ends[-1] if ends else None
@@ -793,6 +889,7 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
         _no_rights_since(c, d, f, t)
         prod, used = _factor_span(d, f.end, t, "A corporate action since the last filing is under review.")
         c.extra["factors"] = used
+        _sources_agree(c, d, f, t)                  # last, so a count held above keeps its own reason
         return (filed / prod).quantize(Decimal(1))
 
     n_shares = out.put("shares_today", "none", M, t, shares)
