@@ -95,6 +95,7 @@ def test_the_rubric_defines_the_passage_the_reader_and_doubt_once_and_borderline
     assert "or weaker (could, might, may, should, for a speaker who said expects or will)" in RUBRIC
     assert "every change given with a figure, flat included, names its base" in RUBRIC and "count as one word each" in RUBRIC
     assert "A direction with no figure (worsening, a slowdown, neutral to positive) needs no base." in RUBRIC   # Anand, 27 Dec, 23:17 IST
+    assert "In an analysts bullet too, each figure the analyst gives (an amount, a share, a rate) names its subject and measure" in RUBRIC
     template = (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
     assert "can't tell whether it meets a line; name the line" not in template    # round 1's "unsure" BORDERLINE
     assert "BORDERLINE: only where line 7 names it" not in template and "BORDERLINE is code's verdict on that count" in template
@@ -189,9 +190,9 @@ def test_a_good_reply_in_its_own_words_passes_v14_and_the_fixtures_copied_first_
 # A change to any of them is a change to what the writer is told or the judge scores, so it is made on purpose: update the hash here in the
 # same commit, and say why on the job's issue (Anand, 27 Dec 2026, 18:34 IST: a criterion added to the brief alone passed every test).
 PINNED = {
-    "judge-brief-v14.md": "d58ee9e6a0a1e06f9c7cd5c6f07f66e4d153f197195140cf4aa7512a8dcd203e",
-    "rubric-v14.md": "aaef94e95b917c2e63bd39a2be174dd705bfaca2266272466830c8d23ab7d9ba",
-    "v14.md": "ff644c333488c3e77b58d23dab03b98c42aba1cbebd178c0b6a0d044ce0c0c6b",
+    "judge-brief-v14.md": "cd9d14a100396305a9f4ec4e2468a35bc2fef01c8642f546be5f116f86bff2d6",
+    "rubric-v14.md": "c9602f72df971f0070ccd0246055b48fbbe1fbd2cdd6e3b00f56ae5b9bf35845",
+    "v14.md": "bd5b0ef8d84c61d2f1dec23bf2b604c1d8d26093e1b5d2a97e915ba8b1c98317",
 }
 
 
@@ -239,6 +240,10 @@ WIDGET_EXPECT = "We expect widget sales to rise in the second half."
     ("Management said widget margin stayed unchanged at its 20 per cent target.", False),         # a guide said to be unchanged
     ("Management said 610 crore of widget growth opportunities are under review.", False),        # growth as a modifier
     ("Management said widget capex may fall between 500 crore and 610 crore.", False),           # lands in a range
+    ("Management said widget revenue rose 15 per cent this year.", False),                       # a full year carries its base
+    ("Management said widget revenue rose 15 per cent in the first half of this year.", True),   # part of a year doesn't (28 Dec 2026)
+    ("Management said widget sales grew 32 per cent last year and by more than 15 per cent in the first 45 days of this year.", True),
+    ("Management said widget revenue rose 14 per cent year on year, and 3 per cent in constant currency.", False),
 ])
 def test_rubric_line_5_a_change_with_a_figure_names_its_base(text, fails):
     assert (cs.base_problem("management", text) is not None) is fails, text
@@ -305,4 +310,5 @@ def test_the_counted_parts_reasons_land_in_the_citation_category(reason):
 def test_the_brief_tells_the_judge_which_parts_code_decides():
     template = (DIR / "judge-brief-v14.md").read_text(encoding="utf-8")
     assert "## What code decides" in template and '"verdict": "PASS|FAIL"' in template
-    assert "Line 5: whether a change in a management or unknown bullet names its base." in template
+    assert "Line 5: whether the text of a management or unknown bullet names a base for each change it gives with a figure." in template
+    assert "don't count copied words" in template and "The 40-word limit and plain English are yours." in template

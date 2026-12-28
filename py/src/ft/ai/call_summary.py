@@ -573,30 +573,56 @@ def _sized_change(clause: str) -> str | None:
     return None
 
 
+# A full year is a base ("rose 15% this year"), part of one isn't ("in the first 45 days of this year"; Coal India's round 3 bullet 5,
+# Anand's "yes fix", 28 Dec 2026, 14:25 IST): where a clause names part of a year, its year words name no base.
+_PART_YEAR = re.compile(r"\b(?:(?:first|last|past|next|initial|opening)\s+(?:\d+|few|couple of|two|three|four|five|six|seven|eight|nine|ten)"
+                        r"\s+(?:days|weeks|months)|(?:first|second) half|first (?:quarter|nine months)|so far|year[- ]to[- ]date|ytd)\b",
+                        re.IGNORECASE)
+_YEAR_ONLY = re.compile(r"\b(?:full[- ]year|for the (?:full )?year|over the year|(?:this|next|current) year"
+                        r"|(?:this|next|coming|current|the) (?:financial|fiscal) year|(?:for|in|over|during|of) (?:the )?(?:fy|financial year|fiscal))\b"
+                        r"|(?<!q[1-4] )(?<!h[12] )\bfy\s?'?\d{2,4}\b", re.IGNORECASE)
+_ELIDED = re.compile(r"^\s*(?:by\s+)?(?:more than|about|around|nearly|over|close to|almost|roughly)?\s*[\d₹$]", re.IGNORECASE)
+
+
+def _names_base(clause: str) -> bool:
+    """Whether a clause names a base, its year words not counting where it names part of a year."""
+    if _PART_YEAR.search(clause):
+        clause = _YEAR_ONLY.sub(" ", clause)
+    return bool(BASE_WORDS.search(clause) or FULL_YEAR.search(clause))
+
+
 def base_problem(kind: str, text: str) -> str | None:
     """Rubric line 5's base, the counted part (v14 on): why a management or unknown bullet gives a change with a figure ("rose 26.5%") and
     names no base, or None. A base is a comparison word (year on year, sequentially, against Q1, from a figure, a full year such as FY27)
     in the change's clause or after it, so a list that ends "year on year" carries its base; a base given before a second change doesn't
-    carry to it. A direction with no figure ("worsening", "a slowdown") needs no base (Anand, 27 Dec 2026, 23:17 IST), nor does a
-    guide said to be unchanged, a part of a change named before it ("15 bps of the fall"), or the same change restated on another basis
-    (adjusted, in constant currency). An analysts bullet reports a question, so it isn't checked."""
+    carry to it, and part of a year ("the first 45 days of this year") is no base. A clause that only goes on with the change before it
+    ("and by more than 15%") is that change again. A direction with no figure ("worsening", "a slowdown") needs no base (Anand, 27 Dec
+    2026, 23:17 IST), nor does a guide said to be unchanged, a part of a change named before it ("15 bps of the fall"), or the same
+    change restated on another basis (adjusted, in constant currency). An analysts bullet reports a question, so it isn't checked."""
     if kind not in FIRM_LISTS:
         return None
     starts = [0] + [m.end() for m in _CLAUSE.finditer(text)]
     ends = [m.start() for m in _CLAUSE.finditer(text)] + [len(text)]
-    based = False
-    for st, en in zip(starts, ends):
-        clause, rest = text[st:en], text[st:]
-        has = bool(BASE_WORDS.search(clause) or FULL_YEAR.search(clause))
+    clauses = [text[st:en] for st, en in zip(starts, ends)]
+    based, last, last_ok = False, None, False
+    for i, clause in enumerate(clauses):
+        has = _names_base(clause)
         word = _sized_change(clause)
+        if word is None and last is not None and _ELIDED.match(clause) and not CHANGE_WORD.search(clause):
+            if last_ok and not (_PART_YEAR.search(clause) or _YEAR_ONLY.search(clause)):
+                continue                              # "... up 39% year on year, and 3.47% ...": it goes on with the change before
+            word = last                               # "grew 32% last year and by more than 15% in the first 45 days": a period of its own
+        if CHANGE_WORD.search(clause) or word:
+            last, last_ok = word, False
         if word is None:
             based = based or has
             continue
+        last_ok = True
         if (word in FLAT_WORDS and _GUIDE.search(clause)) or _PART_OF.search(clause) or (based and _RESTATED.search(clause)):
             continue
         if _GUIDE.search(clause) and (FULL_YEAR.search(text) or BASE_WORDS.search(text)):
             continue                                  # a growth guide for a named year carries its base
-        if not (BASE_WORDS.search(rest) or FULL_YEAR.search(rest)):
+        if not any(_names_base(c) for c in clauses[i:]):
             return f'a change ("{word}") given with a figure and no base (rubric line 5)'
         based = based or has
     return None
