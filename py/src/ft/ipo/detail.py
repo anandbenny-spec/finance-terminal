@@ -4,6 +4,8 @@ passes the reply dict. `bidDetails` is ignored (that block is NSE's alone).
 Figures are Decimal, never float. `number` reads plain digits, a decimal point or an exponent (`1.41E7` is 14100000,
 not 1.41). Empty or the word null is None. Anything else raises ValueError, and a cell that raises makes the book
 broken: a damaged offered such as a leading quote is never stripped down to digits and turned into a subscription.
+The one exception is a row whose whole figures sit inside a matching pair of quotes and are confirmed by its own
+stated times (`_figures`).
 
 The book keeps a row whose srNo is digits or digits.digits, and the Total row, and skips the header. A srNo with a
 letter (1(a), 2.1(b)) is not kept. "Individuals(Other than RIIs)" contains the letters RII and is not the retail row:
@@ -50,6 +52,7 @@ IST = ZoneInfo("Asia/Kolkata")
 _SUM_TOL = Decimal("0.001")       # parts within 0.1% of the total; equal to 0.1% still agrees
 _TIMES_TOL = Decimal("0.01")      # 1% of bid / offered
 _TIMES_ABS = Decimal("0.005")     # NSE prints a stated times to two decimals; within 0.005 still agrees
+_CELLS = (("noOfShareOffered", "offered"), ("noOfSharesBid", "bid"), ("noOfTotalMeant", "times"))
 
 _NUMBER = re.compile(r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 _MONTHS = {name: i for i, name in enumerate(
@@ -359,6 +362,30 @@ def _times_far(stated: Decimal, bid: Decimal | None, offered: Decimal | None) ->
     return abs(stated - ratio) > max(ratio * _TIMES_TOL, _TIMES_ABS)
 
 
+def _quoted(value) -> str | None:
+    """The text inside a value wrapped in one matching pair of double quotes, else None."""
+    if isinstance(value, str):
+        text = value.strip()
+        if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
+            return text[1:-1]
+    return None
+
+
+def _figures(item: dict, label: str) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    """One row's offered, bid and times. NSE wraps some rows' whole figures in double quotes (NYKAA and STARHEALTH,
+    2021). Such a row is read without the quotes only when its own stated times confirms it: offered above zero, bid
+    and times present, and times agreeing with bid / offered. Otherwise the wrapped cell is still not a number, as a
+    single quote mark always is, so a cut-off figure is never read (Anand approved this, 27 Dec 2026; #690)."""
+    raw = [item.get(key) for key, _ in _CELLS]
+    inside = [_quoted(value) for value in raw]
+    offered, bid, stated = (_cell(value if text is None else text, name, label)
+                            for value, text, (_, name) in zip(raw, inside, _CELLS, strict=True))
+    wrapped = [name for text, (_, name) in zip(inside, _CELLS, strict=True) if text is not None]
+    if wrapped and (not offered or bid is None or stated is None or _times_far(stated, bid, offered)):
+        raise ValueError(f"{wrapped[0]} on {label!r} is not a number")
+    return offered, bid, stated
+
+
 def parse_book(active_cat) -> Book:
     """The subscription book. A bad cell, a sum outside 0.1%, or a stated times further than max(1% of the ratio,
     0.005) is broken and carries no rows, so a damaged offered is never shown as bid / offered."""
@@ -378,9 +405,7 @@ def parse_book(active_cat) -> Book:
         if _header(sr, label) or not (label.casefold() == "total" or _SR_KEEP.fullmatch(sr)):
             continue
         try:
-            offered = _cell(item.get("noOfShareOffered"), "offered", label)
-            bid = _cell(item.get("noOfSharesBid"), "bid", label)
-            stated = _cell(item.get("noOfTotalMeant"), "times", label)
+            offered, bid, stated = _figures(item, label)
         except ValueError as exc:
             return Book("broken", as_on, (), str(exc))
         held.append(_Held(sr, label, _key(label), offered, bid, stated))
