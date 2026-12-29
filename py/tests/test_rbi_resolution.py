@@ -4,6 +4,7 @@ the repo). The last tests read the 49 resolutions saved in data/fixtures/rbi (th
 this machine, and check the spot values of Prompt 01 B6's done-when."""
 import csv
 import os
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 from policy_docs import mpc_new, mpc_old, mpc_title, rbi_page
 
+from ft.engines.document.text import sentence_spans
 from ft.policy import rbi_resolution as rr
 
 FIXTURES = Path(os.environ.get("FT_FIXTURES", Path(__file__).resolve().parents[2] / "data" / "fixtures"))
@@ -299,6 +301,41 @@ def test_the_page_checks_refuse_a_wrong_corridor_floor_date_or_title():
         rr.parse(b"<html><body><p>Press Releases</p></body></html>", URL)
 
 
+# ---- a projection that says "it" (#705: 30 Sep 2022's Q1 2023-24 GDP was dropped without a trace)
+def figures(text: str) -> tuple[dict, list[str]]:
+    found, unparsed = rr.read_projections(text)
+    return ({(p.variable, p.target_label): str(p.value) for p in found}, [text[s:e] for s, e in unparsed])
+
+
+@pytest.mark.parametrize(("what", "variable"), [("real GDP growth", "gdp"), ("CPI inflation", "cpi")])
+def test_a_sentence_saying_it_takes_what_the_sentence_before_projected(what, variable):
+    text = (f"Taking these factors into consideration, {what} for 2040-41 is projected at 7.0 per cent with Q2 at 6.3 "
+            "per cent, and risks broadly balanced. For Q1:2041-42, it is projected at 7.2 per cent (Chart 2). "
+            "For Q2:2041-42, it is projected at 7.1 per cent.")
+    got, unparsed = figures(text)
+    assert got == {(variable, "FY 2040-41"): "7.0", (variable, "Q2 2040-41"): "6.3",
+                   (variable, "Q1 2041-42"): "7.2", (variable, "Q2 2041-42"): "7.1"}
+    assert unparsed == []
+
+
+@pytest.mark.parametrize("text", [
+    # Nothing before it says what "it" is.
+    "For Q1:2041-42, it is projected at 7.2 per cent.",
+    # Another sentence came between.
+    ("CPI inflation is projected at 5.0 per cent for 2040-41. Output was firm. For Q1:2041-42, it is projected at 4.8 "
+     "per cent."),
+    # The sentence before was about core inflation, which isn't stored: "it" must not reach past it.
+    ("Real GDP growth is projected at 7.0 per cent for 2040-41. Core inflation is projected at 4.0 per cent in Q4. "
+     "For Q1:2041-42, it is projected at 4.2 per cent."),
+    # A quarter's projection that names nothing at all.
+    "For Q3:2040-41, the figure is now placed at 6.1 per cent.",
+])
+def test_a_projection_that_names_nothing_is_listed_never_dropped(text):
+    got, unparsed = figures(text)
+    assert not [k for k in got if k[1].endswith("2041-42") or k[1] == "Q3 2040-41"]
+    assert len(unparsed) == 1 and ("it is projected" in unparsed[0] or "is now placed" in unparsed[0])
+
+
 def test_the_rss_feed_and_links():
     feed = ("﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\"><channel><title>PRESS RELEASES FROM RBI"
             "</title><item><title><![CDATA[Monetary Policy Statement, 2040-41 Resolution of the Monetary Policy Committee"
@@ -368,4 +405,26 @@ def test_every_saved_resolution_passes_and_the_spot_checks_hold():
     none = {d for d, (r, _, _) in by.items() if not r.projections}
     assert none == {date(2020, 3, 27), date(2020, 5, 22), date(2020, 8, 6), date(2022, 5, 4)}
     assert all({p.variable for p in r.projections} == {"cpi", "gdp"} for r, _, _ in by.values() if r.projections)
-    assert sum(len(r.projections) for r, _, _ in by.values()) == 419
+    assert sum(len(r.projections) for r, _, _ in by.values()) == 420       # 419 until #705's missed sentence
+    sep22 = {(p.variable, p.target_label): p.value for p in by[date(2022, 9, 30)][0].projections}
+    assert sep22[("gdp", "Q1 2023-24")] == Decimal("7.2")
+
+
+@pytest.mark.skipif(not (RBI / "INDEX.tsv").exists(), reason="the saved pages aren't checked out (data/fixtures)")
+def test_no_saved_projection_for_a_quarter_is_dropped_in_silence():
+    """Every sentence giving a current figure for a quarter ends up read or listed as unparsed (#705: "For Q1:2023-24,
+    it is projected at 7.2 per cent" was neither, so nothing flagged it). Its own pattern, not the reader's."""
+    says = re.compile(r"\b(?:is|are)\s+(?:now\s+)?(?:projected|placed|retained|revised)\b")
+    not_stored = re.compile(r"\bcore\b|\bexcluding\b|\bGVA\b")
+    looked = 0
+    for d, r in saved():
+        text = r.text.text
+        for s, e in sentence_spans(text):
+            sent = text[s:e]
+            if not (says.search(sent) and re.search(r"per\s*cent", sent) and re.search(r"\bQ[1-4]\b", sent)):
+                continue
+            if not_stored.search(sent):
+                continue
+            looked += 1
+            assert any(s <= p.span[0] < e for p in r.projections) or (s, e) in r.unparsed, (d, sent)
+    assert looked > 80

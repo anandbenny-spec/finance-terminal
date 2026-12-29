@@ -518,13 +518,19 @@ _EARLIER = re.compile(r"\bfrom\s+[^;]*?\b(?:policy|resolution|projected\s+in\b[^
 _SKIP_SUBJECT = re.compile(r"\b(?:core|food|fuel)\s+inflation\b|\bexcluding\b|\bGVA\b|\bgross value added\b",
                            re.IGNORECASE)
 _SUBJECT = re.compile(r"(?P<gdp>\b(?:real\s+)?GDP\s+growth\b)|(?P<cpi>\binflation\b)", re.IGNORECASE)
+# "For Q1:2023-24, it is projected at 7.2 per cent" (30 Sep 2022, #705): the sentence names its period but not what it
+# projects. "it" is what the sentence just before projected. A sentence with a current figure for part of a year that
+# can't be told this way is listed as unparsed: one that names nothing is never dropped in silence.
+_IT = re.compile(r"\bit\s+(?:is|has\s+been)\s+(?:now\s+)?(?:projected|placed|revised|retained|expected\s+to\s+be)\b",
+                 re.IGNORECASE)
+_PART_YEAR = re.compile(r"\b(?:Q[1-4]|H[12])\b")
 _RESPECTIVELY = re.compile(r"(?P<periods>(?:Q[1-4]|H[12])(?:\s?:\s?" + _FY + r")?(?:,\s*(?:Q[1-4]|H[12]))*\s+and\s+"
                            r"(?:Q[1-4]|H[12])(?:\s?:\s?" + _FY + r")?)\s+(?:are|is)\s+(?:now\s+)?(?:projected|revised"
                            r"(?:\s+\w+)?)\s+(?:to\s+be\s+)?(?:at|to)\s+(?P<values>.+?),?\s+respectively", re.IGNORECASE)
 _EACH = re.compile(r"(?P<periods>(?:Q[1-4]|H[12])(?:,\s*(?:Q[1-4]|H[12]))*\s+and\s+(?:Q[1-4]|H[12]))\s+at\s+"
                    + _NUM.format(i=1) + r"\s*per\s*cent\s+each", re.IGNORECASE)
 _LINK_AFTER = re.compile(r"^\s*(?:in|for|during)\s+(?:the\s+range\s+of\s+)?$", re.IGNORECASE)
-_LINK_BEFORE = re.compile(r"^\s*,?\s*(?:(?:is|are|has been|have been)\s+)?(?:now\s+|also\s+)?(?:(?:projected|placed|"
+_LINK_BEFORE = re.compile(r"^\s*,?\s*(?:it\s+)?(?:(?:is|are|has been|have been)\s+)?(?:now\s+|also\s+)?(?:(?:projected|placed|"
                           r"revised|retained|expected)(?:\s+\w+){0,2}?\s+)?(?:(?:negative|positive)\s+)?"
                           r"(?:to\s+be(?:\s+at)?|at|to|as)\s*$", re.IGNORECASE)
 
@@ -554,11 +560,10 @@ def _norm_fy(fy: str) -> str:
     return re.sub(r"\s?[-–]\s?", "-", fy)
 
 
-def _projection_sentence(text: str, s: int, e: int, para_fy: str | None, out: list[Projection]) -> tuple[bool, str | None]:
-    """Projections in one sentence. Returns (fully read, the last FY named) and appends to `out`."""
+def _projection_sentence(text: str, s: int, e: int, para_fy: str | None, out: list[Projection],
+                         variable: str) -> tuple[bool, str | None]:
+    """Projections of `variable` in one sentence. Returns (fully read, the last FY named) and appends to `out`."""
     sent = text[s:e]
-    subj = _SUBJECT.search(sent)
-    variable = "gdp" if subj and subj.lastgroup == "gdp" else "cpi"
     work = _EARLIER.sub(lambda m: " " * len(m.group(0)), sent)     # earlier vintages ("from 7.0 per cent in …")
     work = re.sub(r"\b(?:level|target|band)\s+of\s+[\d.]+\s*per\s*cent", lambda m: " " * len(m.group(0)), work)
     periods = []
@@ -634,18 +639,35 @@ def _projections(ex: Extracted, problems: list[str]) -> tuple[tuple[Projection, 
     para_fy: dict[int, str] = {}
     for b in ex.blocks:
         last = None
+        given = None                     # what the sentence just before projected, when it was read
         for s, e in sentence_spans(text, b.start, b.end):
+            before, given = given, None
             sent = text[s:e]
-            if not (_CURRENT.search(sent) and _SUBJECT.search(sent) and re.search(r"per\s*cent", sent)):
+            if not (_CURRENT.search(sent) and re.search(r"per\s*cent", sent)):
                 continue
             if re.match(r"^\s*(?:\d+\.\s+)?In the\b", sent) or re.search(r"\bwas\s+(?:\w+\s+)?projected\b", sent):
                 continue
-            subj = _SUBJECT.search(sent)
-            if _SKIP_SUBJECT.search(sent[:subj.end() + 5]) or re.search(r"per\s*cent\s+of\s+GDP", sent):
+            if re.search(r"per\s*cent\s+of\s+GDP", sent):
                 continue
-            ok, last = _projection_sentence(text, s, e, last, found)
+            subj = _SUBJECT.search(sent)
+            if subj is None:
+                it = _IT.search(sent)
+                if not (_PERIOD.search(sent) and (it or _PART_YEAR.search(sent))) or _SKIP_SUBJECT.search(sent):
+                    continue
+                variable = before if it else None
+                if variable is None:
+                    unparsed.append((s, e))
+                    continue
+            elif _SKIP_SUBJECT.search(sent[:subj.end() + 5]):
+                continue
+            else:
+                variable = subj.lastgroup
+            n = len(found)
+            ok, last = _projection_sentence(text, s, e, last, found, variable)
             if not ok:
                 unparsed.append((s, e))
+            elif len(found) > n:
+                given = variable
         para_fy[b.start] = last
     out: dict[tuple, Projection] = {}
     for p in found:
