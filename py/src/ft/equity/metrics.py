@@ -897,8 +897,7 @@ def _partly_paid(c: Calc, d: Data, f: Fin, t: date) -> None:
 
 
 COUNTS_GAP = Decimal("0.01")       # the two filings' counts of the same shares are within this: 0.155% at most on dev
-BEHIND_HELD = ("The latest results filing reports more shares than the shareholding filing, so the shareholding filing may be "
-               "out of date.")
+BEHIND_HELD = "New shares were issued around the date of the shareholding filing, so its share count may be out of date."
 COUNTED_HELD = ("The shareholding filing may already count a bonus, split or consolidation, so its share count can't be "
                 "adjusted for it.")
 
@@ -909,7 +908,11 @@ def _on_one_basis(d: Data, h: Holding, f: Fin, n: Decimal, results: Decimal) -> 
     - the results count is the larger, and the shareholding filing isn't dated after it, or a share action falls between
       the two: a merger or an issue came after the pattern, or the pattern on an ex-date is still on the old basis. A
       later pattern may be smaller with no action: a buyback;
+      A merger on record between them is held outright;
     - the filed total, not adjusted for the actions since its date, already is the results count: it carries them."""
+    if any(h.as_of < a.ex_date <= f.end and a.kind == "merger" for a in d.actions) or \
+            any(h.as_of < b.effective <= f.end and b.kind == "merger" for b in d.breaks):
+        raise Held(BEHIND_HELD)                                 # whatever the counts say: a trust's shares can hide the gap
     if not _within(results, n):
         return                                                  # a misfiled results count says nothing (EPS agreed)
     between = any(a.kind in SHARE_KINDS and f.end < a.ex_date <= h.as_of for a in d.actions)

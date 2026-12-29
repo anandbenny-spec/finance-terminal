@@ -88,6 +88,10 @@ def test_shares_issued_after_the_shareholding_filing_hold_the_market_cap():
     more, december = rows(last("1120"), "1120"), [holding("1000", D(2025, 12, 31))]
     held(values(more, december), mx.BEHIND_HELD)
     held(values(more, december, [mx.Action("x-merger", "merger", D(2026, 2, 10))]), mx.BEHIND_HELD)
+    # a trust's shares hide the gap: 1,000 with 100 in a trust, then 108 more, so the results show 1,008
+    hidden, merger = rows(last("1008"), "1008"), D(2026, 2, 10)
+    held(values(hidden, december, [mx.Action("x-merger", "merger", merger)]), mx.BEHIND_HELD)
+    held(values(hidden, december, breaks=[mx.Break("merger", merger, "m")]), mx.BEHIND_HELD)
     assert values(more, [*december, holding("1130", END, 51)])[CAP].value == 80 * 1130          # March's pattern arrives
 
 
