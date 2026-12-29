@@ -149,7 +149,7 @@ def history_days(y: int) -> list[date]:
 @pytest.fixture(scope="module")
 def s3():
     with psycopg.connect(JOB, autocommit=True) as c:
-        for k in (PRICES, BENCH, "test.ipo_corporate_actions"):
+        for k in (PRICES, BENCH, "test.ipo_corporate_actions", "test.ipo_price_files"):
             c.execute("""insert into ops.task (key, module, description, workflows, min_interval, overdue_after, enabled)
                          values (%s, 'test', 'ipo prices test', '{weekly,daily}', '16 hours', '10 days', false)
                          on conflict (key) do nothing""", (k,))
@@ -208,6 +208,21 @@ def task(cls, key):
     t = T()
     t.workflows = ("weekly", "daily", "backfill")
     return t
+
+
+class FileStore(lp.IpoListingPrices):
+    """Stores the bhavcopies of a window, as `equity.prices` does, and nothing else."""
+
+    def fetch(self, ctx):
+        out = lp.Fetched(ctx.now)
+        self._fetch_missing(ctx.fetcher, calendars.sessions(CAL, ctx.since, ctx.until), out)
+        return out
+
+    def load(self, tx, f, task_run_id):
+        return 0
+
+    def checks(self, tx, f, task_run_id):
+        return [lp.Check("stored", not f.failed, str(f.failed))]
 
 
 def go(src, cls, key, since=None, until=None, workflow="backfill"):
@@ -358,6 +373,70 @@ def test_a_scheduled_run_reads_only_stored_files_and_only_sessions_after_the_lat
     tr = go(src, lp.IpoListingPrices, PRICES, workflow="daily")
     assert tr[0] == "success", tr[3] or tr[2]
     assert tr[1] == 0 and len(prices()) == before and not src.calls     # nothing newer stored, no request made
+
+
+@pytest.mark.db
+def test_a_scheduled_run_reads_a_file_once_and_reads_back_only_for_an_issue_that_trades_again(s3, monkeypatch):
+    """Companies that stopped trading made every daily run read all their later files again (#689's review, 29 Dec 2026)."""
+    import sys
+    reads: list[date] = []
+    real = lp.IpoListingPrices._file
+    monkeypatch.setattr(lp.IpoListingPrices, "_file", staticmethod(lambda f, d, got, out: (reads.append(d), real(f, d, got, out))[1]))
+    q("update ops.task_run set started_at = '2018-01-01' where task_key = %s", PRICES)    # other tests' runs
+    src = Source()
+    src.reuse = True                                           # the files hold ZQGONE's rows before its listing is known
+    days = calendars.sessions(CAL, D(2019, 4, 1), D(2019, 6, 28))
+    gone, back = D(2019, 4, 5), D(2019, 5, 13)                 # ZQALPHA has no row after 5 Apr until 13 May; ZQGAMMA none at all
+    for d in days:                                            # after 22 Apr
+        src.skip[d] = tuple(["ZQALPHA"] * (gone < d < back) + ["ZQGAMMA"] * (d > D(2019, 4, 22)))
+
+    def evening(d):
+        return datetime(d.year, d.month, d.day, 16, tzinfo=UTC)                   # 21:30 IST
+
+    def daily(d):
+        """The scheduled run on the evening of `d`: the files it read, and its checks."""
+        monkeypatch.setattr(sys.modules[__name__], "NOW", evening(d))
+        monkeypatch.setattr(lp, "newest_stored_session", lambda db: d)
+        reads.clear()
+        tr = go(src, lp.IpoListingPrices, PRICES, workflow="daily")
+        assert tr[0] == "success", tr[3] or tr[2]
+        q("update ops.task_run set started_at = %s where id = (select max(id) from ops.task_run where task_key = %s)", NOW, PRICES)
+        return list(reads), checks(tr)["no_row"]["detail"]
+
+    def stored(a, b):
+        """The files of a..b, stored by another task before the evening run of `b`."""
+        monkeypatch.setattr(sys.modules[__name__], "NOW", evening(b) - timedelta(minutes=30))
+        probe = go(src, FileStore, "test.ipo_price_files", since=a, until=b)
+        assert probe[0] == "success", probe[3]
+
+    a30 = D(2019, 4, 30)
+    monkeypatch.setattr(sys.modules[__name__], "NOW", evening(a30) - timedelta(minutes=30))
+    assert go(src, lp.IpoListingPrices, PRICES, since=D(2019, 1, 1), until=a30)[0] == "success"
+    first, _ = daily(a30)                                       # no scheduled run has read them for every issue yet: once
+    assert first == calendars.sessions(CAL, D(2019, 4, 8), a30)
+    assert daily(a30)[0] == []
+    new = [d for d in days if d > a30]
+    for d in new[:4]:                                           # the days after: the new file and nothing else
+        stored(d, d)
+        got, said = daily(d)
+        assert got == [d], got
+        assert "ZQALPHA (2019-04-05)" in said and "ZQGAMMA (2019-04-22)" in said
+    stored(new[4], back)                                        # three days' runs missed, and ZQALPHA trades again
+    got, said = daily(back)
+    late = calendars.sessions(CAL, new[4], back)
+    gap = [d for d in days if gone < d < new[4]]
+    assert sorted(got) == sorted(late + gap) and len(got) == len(set(got))          # its gap read back, once
+    assert max(r[1] for r in prices() if r[0] == "ZQALPHA") == back
+    assert "ZQALPHA (" not in said and "ZQGAMMA (2019-04-22)" in said
+    nxt = calendars.next_session(CAL, back)
+    stored(nxt, nxt)
+    assert daily(nxt)[0] == [nxt]
+    # a listing that reaches ipo.issue late: its earlier sessions are read back too
+    q("""insert into ipo.issue (slug, company, symbol, isin, status, opened, closed, listed_on, final_price)
+         values ('zqgone', 'Zq Gone Limited', 'ZQGONE', 'INE9ZQO01012', 'listed', '2019-05-02', '2019-05-06', %s, 900)""", new[2])
+    then = calendars.next_session(CAL, nxt)
+    stored(then, then)
+    assert set(calendars.sessions(CAL, new[2], then)) == set(daily(then)[0])
 
 
 @pytest.mark.db

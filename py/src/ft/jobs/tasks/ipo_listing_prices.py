@@ -8,7 +8,10 @@ each 2nd to 5th anniversary of the listing date (29 Feb becomes 28 Feb). A week'
 calendar, so a week still running has none yet.
 
 Files. The bhavcopies `equity.prices` already stored (no second NSE request): a scheduled run reads only those, up to
-the newest one, and only sessions after an issue's latest stored price. A backfill picks issues by listing date between
+the newest one, and only sessions after an issue's latest stored price. It reads a file once: a session an earlier
+scheduled run already read, without a row for the issue, is read again only when the issue has a row in a newer file (it
+trades again, or its listing came to `ipo.issue` late), and then once. A company that stopped trading so costs nothing (five
+of them made every daily run read 205 stored files, 30 MB, for no row: #689's review, 29 Dec 2026). A backfill picks issues by listing date between
 `--since` and `--until`, stops prices at `--until` (or the last closed session), and fetches a session's file that
 isn't stored (the 2016 to 2018 files, Spec 03 §9.3; dev's gap after `equity.prices` last ran). It asks for every
 missing file first, before it reads a stored one, and a file that can't be had ends the run there: the load would roll
@@ -38,7 +41,8 @@ Checks, B blocking, W warning:
   apart from issues already marked "Listed on BSE first" and the named exceptions in `config/ipo/listing_prices.yaml`
   (AUBANK, approved by Anand on #688, 27 Dec 2026), which are named as such;
 - (W) `no_prices`: every issue of the window without a single stored price, all named (never cut short);
-- (W) `no_row`: wanted sessions with no row for an issue (a suspension, or it stopped trading), counted and named;
+- (W) `no_row`: wanted sessions with no row for an issue (a suspension, or it stopped trading), counted and named, and the
+  issues whose earlier sessions a scheduled run didn't read again, each with its last stored price's date;
 - (W) `isin_filled`: issues whose ISIN came from their listing-day row.
 """
 from __future__ import annotations
@@ -167,6 +171,7 @@ class Fetched:
     changed: list[str] = field(default_factory=list)
     insane: list[str] = field(default_factory=list)
     ambiguous: list[str] = field(default_factory=list)
+    asleep: dict[int, date | None] = field(default_factory=dict)  # sessions read before, no row since: latest price's day
     stopped: bool = False                # a wanted file couldn't be had, so no stored file was read
 
 
@@ -200,6 +205,8 @@ class IpoListingPrices(Task):
             (last, ctx.since if backfill else None, ctx.since if backfill else None)).fetchall()
         latest = dict(db.execute("select issue_id, max(trade_date) from ipo.price group by 1").fetchall())
         by_day: dict[date, list[int]] = {}
+        older: dict[int, dict[date, bool]] = {}          # wanted, but an earlier scheduled run read the file already
+        read_by = None if backfill else self._last_scheduled(db, self.key)
         for r in rows:
             i = Issue(*r)
             if i.listed.year < first_year:
@@ -210,12 +217,52 @@ class IpoListingPrices(Task):
             if not backfill and i.id in latest:
                 want = {d: w for d, w in want.items() if d > latest[i.id]}
             out.wanted[i.id] = want
+        if read_by is not None:
+            read = self._read_already(db, {d for want in out.wanted.values() for d in want}, read_by)
+            for iid, want in out.wanted.items():
+                i = out.issues[iid]
+                # an issue without an ISIN is known only by its listing day's row, so that one file is always looked at
+                older[iid] = {d: w for d, w in want.items() if d in read and not (i.key is None and d == i.listed)}
+                out.wanted[iid] = {d: w for d, w in want.items() if d not in older[iid]}
+        for iid, want in out.wanted.items():
             for d in want:
-                by_day.setdefault(d, []).append(i.id)
+                by_day.setdefault(d, []).append(iid)
         have = self._fetch_missing(f, sorted(by_day), out) if backfill else {}
         if out.failed:
             out.stopped = True
             return out
+        self._read(f, by_day, have, out)
+        found = {iid for iid, _ in out.rows}
+        again: dict[date, list[int]] = {}
+        for iid, want in older.items():
+            if not want:
+                continue
+            if iid not in found:
+                out.asleep[iid] = latest.get(iid)
+                continue
+            out.wanted[iid] = dict(sorted({**out.wanted[iid], **want}.items()))
+            for d in want:
+                again.setdefault(d, []).append(iid)
+        self._read(f, again, {}, out)
+        return out
+
+    @staticmethod
+    def _last_scheduled(db, key: str) -> datetime | None:
+        """When the last scheduled run that passed started. A backfill covers only the issues it was asked for."""
+        return db.execute("""select max(t.started_at) from ops.task_run t join ops.job_run j on j.id = t.job_run_id
+                             where t.task_key = %s and t.status = 'success' and j.workflow <> 'backfill'""",
+                          (key,)).fetchone()[0]
+
+    @staticmethod
+    def _read_already(db, days: set[date], started: datetime) -> set[date]:
+        """The sessions whose stored file that run had: it read them for every issue then listed."""
+        upto = last_closed_session(started)
+        urls = {bh.url_for("NSE", d)[1]: d for d in days if d <= upto}
+        return {urls[url] for (url,) in db.execute("select url from ops.http_cache where url = any(%s) and fetched_at < %s",
+                                                   (list(urls), started)).fetchall()}
+
+    def _read(self, f, by_day: dict[date, list[int]], have: dict[date, FileGot], out: Fetched) -> None:
+        """Each session's file, once, and the row of every issue that wants it."""
         for d in sorted(by_day):
             bhav, raw = self._file(f, d, have.pop(d, None), out)
             if bhav is None:
@@ -249,7 +296,6 @@ class IpoListingPrices(Task):
                         row = None                       # a row without an ISIN can't be followed
                 if row is not None:
                     out.rows[(iid, d)] = (row, raw)
-        return out
 
     @staticmethod
     def _fetch_missing(f, days: list[date], out: Fetched) -> dict[date, FileGot]:
@@ -393,8 +439,11 @@ class IpoListingPrices(Task):
             n = sum(1 for d in want if (iid, d) not in f.rows)
             if n:
                 gaps.append(f"{f.issues[iid].symbol} {n}")
-        out.append(Check("no_row", not gaps, ("sessions with no row: " + _names(gaps)) if gaps
-                         else "a row on every session wanted", blocking=False))
+        asleep = [f"{f.issues[i].symbol} ({d or 'no price yet'})" for i, d in f.asleep.items()]
+        out.append(Check("no_row", not gaps and not asleep, "; ".join(
+            (["sessions with no row: " + _names(gaps)] if gaps else [])
+            + (["no row since their last price, so earlier files weren't read again: " + _names(asleep)] if asleep else []))
+            or "a row on every session wanted", blocking=False))
         out.append(Check("isin_filled", not f.isin_found, _names(
             [f"{f.issues[i].symbol} {v}" for i, v in f.isin_found.items()]) if f.isin_found
             else "no ISIN filled", blocking=False))
