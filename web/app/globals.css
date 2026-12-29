@@ -250,11 +250,11 @@ html.light [data-slot="button"][data-variant="outline"] {
 }
 
 /* The top bar hides the wordmark's visible text where the command bar's search button would overlap
-   it: below 360 px for a visitor, and below 390 px when the admin badge is in the bar (it moves the
-   search button 36 px left). The name stays in the accessibility tree, and the link keeps its 24 px
-   minimum width. From 390 px up the row is unchanged. Named media queries, not bracketed utilities:
+   it: below 375 px for a visitor, and below 412 px when the admin badge is in the bar (it moves the
+   search button 36 px left). They were 360 and 390 px until the notifications bell took 32 px (30 Dec 2026). The name stays in the accessibility tree, and the link keeps its 24 px
+   minimum width. From 412 px up the row is unchanged. Named media queries, not bracketed utilities:
    components take no arbitrary values. */
-@media (width < 360px) {
+@media (width < 375px) {
   .topbar-wordmark-name {
     position: absolute;
     width: 1px;
@@ -267,7 +267,7 @@ html.light [data-slot="button"][data-variant="outline"] {
     border-width: 0;
   }
 }
-@media (width < 390px) {
+@media (width < 412px) {
   header:has([data-admin-badge]) .topbar-wordmark-name {
     position: absolute;
     width: 1px;
