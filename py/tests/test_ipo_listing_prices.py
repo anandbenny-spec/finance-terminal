@@ -849,10 +849,11 @@ def test_the_kept_sessions_never_change_behind_the_newest_one():
 @pytest.mark.db
 def test_daily_runs_store_every_session_of_an_anniversary_window(s3, monkeypatch):
     import sys
-    q("delete from ipo.issue where symbol like 'ZQ%%' and symbol <> 'ZQALPHA'")
-    listed = D(2019, 3, 5)
-    before = D(2021, 2, 19)
-    window = calendars.sessions(CAL, D(2021, 2, 1), lp.anniversary(listed, 2))[-6:]
+    q("delete from ipo.issue where symbol like 'ZQ%%' and symbol <> 'ZQGAMMA'")
+    listed = ISSUES["ZQGAMMA"][3]                # its 2nd anniversary is a Thursday: a Friday's weekly row falls inside
+    before = D(2021, 3, 5)
+    window = calendars.sessions(CAL, D(2021, 3, 1), lp.anniversary(listed, 2))[-6:]
+    assert lp.anniversary(listed, 2).weekday() == 3 and window[1].weekday() == 4
     src = Source()
 
     def evening(d):
