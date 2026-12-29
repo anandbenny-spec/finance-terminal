@@ -6,7 +6,8 @@ Fetches, for every observed series of the `fred` and `yfinance` sources in core.
 - daily (every 20 hours): FRED with a 14-day look-back, Yahoo with a one-month look-back (Architecture 02 §1.5: late
   publications and revisions are caught, and logged by the revision trigger);
 - backfill (`--workflow backfill --task policy.market_series`): from `--since`, else 1 Dec 2018, to `--until`, else
-  today, one request per series.
+  today, one request per series. A `--since` before 1 Dec 2018 reaches back for the Nifty 50 only
+  (`BEFORE_HISTORY_START`).
 FRED through its API (`FRED_API_KEY`, sent as a secret parameter, never recorded); Yahoo through its chart API, the
 endpoint the yfinance library reads, so both go through the shared HTTP client (pacing, retries, counts) and every
 response is stored as a raw file before the load (B2's open question 4, decided here: issue #13). Yahoo refused a
@@ -69,6 +70,10 @@ from ft.jobs.tasks import register
 from ft.policy import series_sources as src
 
 HISTORY_START = date(2018, 12, 1)                 # Prompt 01 B4: history from 1 Dec 2018
+# The Yahoo codes a backfill may take further back: the Nifty 50 is what every IPO since 2016 is set against (Spec 03
+# §1; #713). Every other series starts at HISTORY_START whatever `--since` says, so asking for the Nifty 50 from 2016
+# doesn't also load three more years of everything else.
+BEFORE_HISTORY_START = frozenset({"^NSEI"})
 LOOKBACK = {"fred": timedelta(days=14), "yfinance": timedelta(days=31)}
 # A monthly series is dated at the start of its month and published weeks later (INDIRLTLT01STM: September's value,
 # dated 1 Sep, came out in October), so a 14-day look-back would never reach a new value: 100 days covers its
@@ -145,6 +150,7 @@ def yahoo_crumb(fetcher) -> tuple[str | None, str]:
 
 @register
 class MarketSeries(Task):
+    before_history_start = BEFORE_HISTORY_START
     key = "policy.market_series"
     series_like: tuple[str, ...] = ("fred.%", "yf.%")     # tests point this at their own series
     cross_check: tuple[str, str] = ("yf.^GSPC", "fred.SP500")
@@ -176,6 +182,8 @@ class MarketSeries(Task):
         for s in series:
             back = MONTHLY_LOOKBACK if s.frequency == "M" else LOOKBACK[s.source]
             start = (ctx.since or HISTORY_START) if full else end - back
+            if full and s.code not in self.before_history_start:
+                start = max(start, HISTORY_START)
             if s.source == "fred":
                 if key is None:
                     key = os.environ.get("FRED_API_KEY")
