@@ -26,6 +26,7 @@ Checks, B blocking, W warning:
 - (B) `constant_currency`: no revenue growth or revenue direction scored or pending for a company whose calls say "constant
   currency";
 - (B) `growth_direction`: no direction on a growth rate scored or pending (#702);
+- (B) `guidance_direction`: no direction in words about guidance or a target scored or pending (#704);
 - (W) `not_scored`: targets not scored, counted by reason (always passes);
 - (W) `definition`: companies whose definition check failed, named with the median and n;
 - (W) `units`: a filed fraction outside 0 to 1 (held, never rescaled), named;
@@ -327,6 +328,7 @@ class EquityGuidanceScores(Task):
                          f"forecasts on unattributed statements: {forecasts}; outcomes on them: {outcomes}"))
         out.append(self._constant_currency(tx, f))
         out.append(self._growth_direction(tx, f))
+        out.append(self._guidance_direction(tx, f))
         reasons = Counter(o.reason for o in f.outcomes if o.outcome == "not_scored")
         out.append(Check("not_scored", True, "targets not scored by reason: " + (
             ", ".join(f"{r} {n}" for r, n in reasons.most_common()) or "none")
@@ -377,6 +379,22 @@ class EquityGuidanceScores(Task):
         return Check("growth_direction", not bad,
                      ("a direction on a growth rate is scored: " + _names([f"{s} guidance {g}" for s, g in bad])) if bad
                      else "no direction on a growth rate is scored")
+
+    def _guidance_direction(self, tx, f: Fetched) -> Check:
+        """Asked of the stored rows, as `growth_direction` is: no direction whose quote or metric speaks of guidance or a target
+        is scored, or waiting to be (#704)."""
+        bad = tx.execute(
+            r"""select e.slug, g.id from equity.guidance_outcome o
+                  join equity.guidance g on g.id = o.guidance_id join core.entity e on e.id = g.entity_id
+                  join core.ai_output a on a.id = g.ai_output_id
+                  left join lateral (select t->>'quote' as quote from jsonb_array_elements(a.content->'targets') t
+                                      where t->>'citation_no' = g.citation_no::text limit 1) q on true
+                 where g.entity_id = any(%s) and g.kind = 'direction' and o.outcome <> 'not_scored'
+                   and regexp_replace(concat_ws(' ', q.quote, g.metric_text), '[[:space:]-]+', '', 'g') ~* %s
+                 order by g.id""", (sorted(f.companies), sc.GUIDANCE_WORDS)).fetchall()
+        return Check("guidance_direction", not bad,
+                     ("a direction about guidance itself is scored: " + _names([f"{s} guidance {g}" for s, g in bad])) if bad
+                     else "no direction about guidance or a target is scored")
 
     def _inputs(self, tx, f: Fetched, slug: dict, ent: dict) -> Check:
         bad = []
