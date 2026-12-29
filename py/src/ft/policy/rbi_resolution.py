@@ -35,7 +35,10 @@ Q2 … at 3.9 per cent and 4.0 per cent, respectively". Only this resolution's p
 revised", "is retained", "is placed"), never the earlier vintages it restates ("In the October policy, … was
 projected …", "from 7.0 per cent in the June policy"). A projection sentence the regex can't fully read is listed
 for `projection_extraction` (AI, B7 part 2), which re-reads the stored text (`read_projections`) and checks the
-model's periods and figures with the same grammar (`target_dates`, `quoted_pairs`).
+model's periods and figures with the same grammar (`target_dates`, `quoted_pairs`). A sentence
+saying "it" is read only in the shape "For <period>, it is projected at N per cent" straight after a sentence about
+one measure; any other quarter or half figure the regex won't read is listed too (`_about`). Two figures for one
+period are both held back and `projection_stated_twice` warns.
 """
 from __future__ import annotations
 
@@ -518,12 +521,20 @@ _EARLIER = re.compile(r"\bfrom\s+[^;]*?\b(?:policy|resolution|projected\s+in\b[^
 _SKIP_SUBJECT = re.compile(r"\b(?:core|food|fuel)\s+inflation\b|\bexcluding\b|\bGVA\b|\bgross value added\b",
                            re.IGNORECASE)
 _SUBJECT = re.compile(r"(?P<gdp>\b(?:real\s+)?GDP\s+growth\b)|(?P<cpi>\binflation\b)", re.IGNORECASE)
-# "For Q1:2023-24, it is projected at 7.2 per cent" (30 Sep 2022, #705): the sentence names its period but not what it
-# projects. "it" is what the sentence just before projected. A sentence with a current figure for part of a year that
-# can't be told this way is listed as unparsed: one that names nothing is never dropped in silence.
-_IT = re.compile(r"\bit\s+(?:is|has\s+been)\s+(?:now\s+)?(?:projected|placed|revised|retained|expected\s+to\s+be)\b",
-                 re.IGNORECASE)
+# Wider than _CURRENT on purpose: a sentence that claims a current figure in words the reader doesn't read must still
+# be found, so it can be listed. "higher than expected" compares and claims nothing.
+_CLAIM = (r"(?:is|are|has\s+been|have\s+been)\s+(?:\w+\s+){0,2}?(?<!than )"
+          r"(?:projected|placed|revised|retained|expected|seen|forecast)\b")
+_SAYS = re.compile(r"\b" + _CLAIM + r"|\bprojections?\s+(?:is|are)\s+retained\b", re.IGNORECASE)
 _PART_YEAR = re.compile(r"\b(?:Q[1-4]|H[12])\b")
+_OF_GDP = re.compile(r"per\s*cent\s+of\s+GDP")
+_STORED_BY_NAME = re.compile(r"\b(?:CPI|headline)\s+inflation\b|\bGDP\s+growth\b", re.IGNORECASE)
+# "For Q1:2023-24, it is projected at 7.2 per cent (Chart 2)." (30 Sep 2022, #705) names its period but not what it
+# projects. "it" is read only in this whole shape, straight after a sentence about one measure: anywhere else it may
+# stand for something else (exports, the current account deficit), so the sentence is listed instead.
+_IT_SAYS = re.compile(r"\bit\s+" + _CLAIM, re.IGNORECASE)
+_IT_SHAPE = re.compile(r"\s*(?:\d{1,3}\.\s+)?For\s+(?:" + _PERIOD.pattern + r"),\s+it\s+is\s+(?:now\s+)?projected\s+at\s+"
+                       + _NUM.format(i=1) + r"\s*per\s*cent(?:\s*\(Chart\s+\w+\))?\s*\.?\s*", re.IGNORECASE)
 _RESPECTIVELY = re.compile(r"(?P<periods>(?:Q[1-4]|H[12])(?:\s?:\s?" + _FY + r")?(?:,\s*(?:Q[1-4]|H[12]))*\s+and\s+"
                            r"(?:Q[1-4]|H[12])(?:\s?:\s?" + _FY + r")?)\s+(?:are|is)\s+(?:now\s+)?(?:projected|revised"
                            r"(?:\s+\w+)?)\s+(?:to\s+be\s+)?(?:at|to)\s+(?P<values>.+?),?\s+respectively", re.IGNORECASE)
@@ -632,6 +643,32 @@ def _projection_sentence(text: str, s: int, e: int, para_fy: str | None, out: li
     return complete, last_fy
 
 
+_LIST = "list"
+
+
+def _about(sent: str, before: str | None) -> str | None:
+    """What to do with one sentence: 'cpi' or 'gdp', read its figures as that; _LIST, it gives a figure the reader
+    won't read; None, it gives no current figure that's stored. `before`: what the sentence just before projected, if
+    that sentence was read and is about that one measure. A quarter's or half's current figure is never None unless
+    it's about something not stored (core, food or fuel inflation, GVA, a share of GDP) (#705)."""
+    says = _SAYS.search(sent)
+    if says is None or not re.search(r"per\s*cent", sent):
+        return None
+    if _IT_SAYS.search(sent):
+        return before if before and _IT_SHAPE.fullmatch(sent) else _LIST
+    subj = _SUBJECT.search(sent)
+    unread = _LIST if _PART_YEAR.search(sent) else None
+    skip = _SKIP_SUBJECT.search(sent if subj is None else sent[:subj.end() + 5])
+    if skip:                # silent only if the unstored thing comes first and no stored measure is named at all
+        return None if skip.start() < says.start() and not _STORED_BY_NAME.search(sent) else unread
+    if subj is None:
+        return None if _OF_GDP.search(sent) else unread
+    restated = re.match(r"^\s*(?:\d+\.\s+)?In the\b", sent) or re.search(r"\bwas\s+(?:\w+\s+)?projected\b", sent)
+    if _CURRENT.search(sent) and not restated and not _OF_GDP.search(sent):
+        return subj.lastgroup
+    return unread
+
+
 def _projections(ex: Extracted, problems: list[str]) -> tuple[tuple[Projection, ...], tuple[tuple[int, int], ...]]:
     text = ex.text
     found: list[Projection] = []
@@ -639,34 +676,22 @@ def _projections(ex: Extracted, problems: list[str]) -> tuple[tuple[Projection, 
     para_fy: dict[int, str] = {}
     for b in ex.blocks:
         last = None
-        given = None                     # what the sentence just before projected, when it was read
+        given = None                     # the one measure the sentence just before projected, when it was read
         for s, e in sentence_spans(text, b.start, b.end):
             before, given = given, None
             sent = text[s:e]
-            if not (_CURRENT.search(sent) and re.search(r"per\s*cent", sent)):
+            variable = _about(sent, before)
+            if variable is None:
                 continue
-            if re.match(r"^\s*(?:\d+\.\s+)?In the\b", sent) or re.search(r"\bwas\s+(?:\w+\s+)?projected\b", sent):
+            if variable == _LIST:
+                unparsed.append((s, e))
                 continue
-            if re.search(r"per\s*cent\s+of\s+GDP", sent):
-                continue
-            subj = _SUBJECT.search(sent)
-            if subj is None:
-                it = _IT.search(sent)
-                if not (_PERIOD.search(sent) and (it or _PART_YEAR.search(sent))) or _SKIP_SUBJECT.search(sent):
-                    continue
-                variable = before if it else None
-                if variable is None:
-                    unparsed.append((s, e))
-                    continue
-            elif _SKIP_SUBJECT.search(sent[:subj.end() + 5]):
-                continue
-            else:
-                variable = subj.lastgroup
             n = len(found)
             ok, last = _projection_sentence(text, s, e, last, found, variable)
             if not ok:
                 unparsed.append((s, e))
-            elif len(found) > n:
+            elif len(found) > n and not _SKIP_SUBJECT.search(sent) and len(
+                    {m.lastgroup for m in _SUBJECT.finditer(sent)}) <= 1:
                 given = variable
         para_fy[b.start] = last
     out: dict[tuple, Projection] = {}
@@ -894,6 +919,9 @@ def checks(r: Resolution, decision_date: date) -> list[Result]:
         Result("resolution_date", r.page_date == decision_date,
                f"the page is dated {r.page_date}, the decision {decision_date}"),
     ]
+    # Two figures for one period: both are held back, and this says so.
+    twice = [p for p in r.problems if "stated twice" in p and p.startswith(("cpi", "gdp"))]
+    out.append(Result("projection_stated_twice", not twice, "; ".join(twice), blocking=False))
     rate_problems = [p for p in r.problems if "stated twice" in p and not p.startswith(("cpi", "gdp"))
                      or "without a direction" in p]
     repo = r.repo

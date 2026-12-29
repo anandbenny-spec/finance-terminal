@@ -387,6 +387,7 @@ def test_backfill_stores_resolutions_rates_votes_projections_and_diffs_and_rerun
     assert (code, r["status"]) == (0, "success"), r["error"]
     assert r["checks"]["resolutions_stored"]["passed"], r["checks"]["resolutions_stored"]["detail"]
     assert r["checks"]["meetings_failed"]["passed"]
+    assert r["checks"]["projection_stated_twice"]["passed"]
     assert f"POST {rbi_calendar.ANNUAL_POLICY} hdnYear=2012" in sites.seen     # the earlier fiscal year, by form post
 
     # Part 3: the Governor's statements after the baseline (never the baseline's: its decision document only), the

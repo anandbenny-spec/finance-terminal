@@ -131,6 +131,12 @@ def fiscal_end(d: date) -> int:
     return d.year + 1 if d.month >= 4 else d.year
 
 
+# The warnings a run reports, one check per name, over every document it loaded: a warning not named here is never seen.
+WARN_CHECKS = ("stance_label", "between_meetings", "votes_wait", "voter_terms", "roster_six", "cpi_projection",
+               "projection_unparsed", "projection_stated_twice", "meeting_no", "minutes_roster", "minutes_changed_vote",
+               "minutes_resolution_copy")
+
+
 class SiteUnreachable(Exception):
     """rbi.org.in didn't answer (a network error after the retries, 403, 418, 429 or 5xx): the run fails, and three
     days of it raise `rbi_site_unreachable` (Arch 02 §2)."""
@@ -1277,9 +1283,7 @@ class RbiDocuments(Task):
             for c in o.checks:
                 if not c.blocking and not c.passed:
                     warn.setdefault(c.name, []).append(c.detail)
-        for name in ("stance_label", "between_meetings", "votes_wait", "voter_terms", "roster_six", "cpi_projection",
-                     "projection_unparsed", "meeting_no", "minutes_roster", "minutes_changed_vote",
-                     "minutes_resolution_copy"):
+        for name in WARN_CHECKS:
             out.append(Check(name, name not in warn, "; ".join(warn.get(name, [])), blocking=False))
         if self.result.get("gate") is not None:
             out.append(self.result["gate"])
