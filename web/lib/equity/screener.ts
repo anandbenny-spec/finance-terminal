@@ -120,6 +120,16 @@ export function columnLabel(rows: readonly ScreenerRow[], column: string): strin
   return null;
 }
 
+/** How a market cap's note names its share count's filing (py/src/ft/equity/metrics.py, FULL_LABEL), then an ISO date. */
+const FULL_COUNT = /^share count from the shareholding filing for (\d{4}-\d{2}-\d{2})$/;
+
+/** The first and last dates of the shareholding filings behind the rows' market caps; null unless every one names its filing. */
+export function shareCountDates(rows: readonly ScreenerRow[]): { first: string; last: string } | null {
+  const capped = rows.filter((r) => r.market_cap !== null);
+  const dates = capped.flatMap((r) => FULL_COUNT.exec(r.notes?.market_cap?.label ?? "")?.[1] ?? []).sort();
+  return dates.length > 0 && dates.length === capped.length ? { first: dates[0], last: dates[dates.length - 1] } : null;
+}
+
 /** The indexes whose members are in a market (US-06, #405): the chips of one market's view. An index read without its market is
  * India's, as every index was before 0041. */
 export function indexesIn(indexes: readonly ScreenerIndex[], market: "IN" | "US"): { slug: string; name: string }[] {

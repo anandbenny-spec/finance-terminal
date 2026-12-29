@@ -112,11 +112,11 @@ class EquityBeta(Task):
             "select entity_id, max(trade_date) from equity.price_daily where entity_id = any(%s) group by 1",
             (ids,)).fetchall()}
         cap = {}                                                  # newest market cap by company
-        for eid, d, v, held in db.execute(
-                """select distinct on (entity_id) entity_id, period_end, value, held_reason from equity.metric_value
+        for eid, d, *row in db.execute(
+                """select distinct on (entity_id) entity_id, period_end, value, held_reason, inputs from equity.metric_value
                     where metric_key = 'market_cap' and period_kind = 'market' and entity_id = any(%s)
                     order by entity_id, period_end desc""", (ids,)).fetchall():
-            cap[eid] = (d, v, held)
+            cap[eid] = (d, *mx.on_results_count(tuple(row))[:2])   # the results count, as the DCF uses (#679)
         debt = {}                                                 # newest debt by company (any basis)
         for eid, d, basis, v, held, label in db.execute(
                 """select distinct on (entity_id) entity_id, period_end, basis, value, held_reason, inputs ->> 'label'

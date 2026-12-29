@@ -20,6 +20,8 @@ Checks, B blocking, W warning:
 - (W) `ebit_margin`: an EBIT margin beyond ±100%, named;
 - (W) `companies`: a universe company with no value at all, named;
 - (W) `shares_unchecked`: a share count used with neither a shareholding filing nor EPS to compare it with, named (#674);
+- (W) `cap_on_results_count`: a market cap with no usable shareholding filing, so on the results filing's count, which
+  leaves out an employee trust's shares, named (#679);
 - (W) `computed`: values and held reasons by key, always passing.
 """
 from __future__ import annotations
@@ -201,6 +203,11 @@ class EquityMetrics(Task):
         out.append(Check("shares_unchecked", not alone, (f"share counts with no second source ({len(alone)}): "
                                                          + _names(alone)) if alone
                          else "every share count used has a second source", blocking=False))
+        short = sorted(s for s, v in every if v.key == "market_cap" and v.value is not None
+                       and (v.inputs.get("shares_source") or {}).get("kind") == "results")
+        out.append(Check("cap_on_results_count", not short, (f"market caps with no shareholding filing ({len(short)}): "
+                                                             + _names(short)) if short
+                         else "every market cap uses a shareholding filing's count", blocking=False))
         counts: dict[str, list[int]] = {}
         reasons: dict[str, int] = {}
         for _, v in every:
