@@ -103,16 +103,17 @@ export function CashConversionPanel({
         </div>
       ) : (
         <>
-          <p className="border-b border-line px-3 py-2 text-data">
+          <div className="border-b border-line px-3 py-2 text-data">
             {cfo !== null && pat !== null && ratio !== null ? (
               <>
                 Over the five years to {formatTableDate(latest.end)}, cash from operations was {formatAmount(cfo, currency)} against
-                profit of {formatAmount(pat, currency)} ({formatFraction(ratio, 0)}). <Qualifier>derived</Qualifier>
+                profit of {formatAmount(pat, currency)} ({formatFraction(ratio, 0)}).
               </>
             ) : (
               <StateNote kind="held">{headline?.ratio?.held_reason ?? "A five-year figure isn't available."}</StateNote>
-            )}
-          </p>
+            )}{" "}
+            <Qualifier>derived</Qualifier>
+          </div>
           <DataTable
             columns={columns}
             rows={data}
@@ -122,7 +123,7 @@ export function CashConversionPanel({
             empty={<StateNote kind="empty">Nothing to show.</StateNote>}
           />
           <div className="border-t border-line px-3 py-2 text-meta text-ink-2">
-            Cash conversion is cash from operations divided by profit for the period. Finance costs are the filing&apos;s own line.
+            {latest.basis === "standalone" ? "Standalone" : "Consolidated"} figures. Cash conversion is cash from operations divided by profit for the period. Finance costs are the filing&apos;s own line.
             Working capital, tax and other is what is left after adding depreciation and finance costs to profit.
           </div>
         </>

@@ -687,6 +687,18 @@ def test_cash_conversion_holds_a_loss_and_a_line_not_filed():
     assert v["receivables_change", end].value is None and v["receivables_change", end].held
 
 
+def test_a_demerger_holds_its_year_and_every_five_year_window_that_spans_it():
+    rows = [_year(i, y) for i, y in enumerate(range(2021, 2027))]
+    d = mx.Data(company("X", "operating"), rows, breaks=[mx.Break("demerger", D(2025, 1, 6), "itc")])
+    v = {(x.key, x.period_end): x for x in mx.compute(d, RULES) if x.key in mx.CASH_KEYS}
+    year = "The financial year has a demerger, so profit and cash don't compare."
+    five = "The five years span a demerger, so profit and cash don't compare."
+    assert v["cash_conversion", D(2025, 3, 31)].held == v["cfo_remainder", D(2025, 3, 31)].held == year
+    assert v["cash_conversion", D(2026, 3, 31)].value == Decimal("0.8")
+    for key in ("cfo_5y", "pat_5y", "cfo_addback_5y", "cfo_remainder_5y", "cash_conversion_5y"):
+        assert v[key, D(2025, 3, 31)].held == v[key, D(2026, 3, 31)].held == five, key
+
+
 @pytest.mark.parametrize("family, reason", [("lender", "N/A: not meaningful for a lender"),
                                             ("insurer", "N/A: not meaningful for an insurer"),
                                             ("mixed", mx.LENDING_REASON)])

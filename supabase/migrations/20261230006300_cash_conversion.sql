@@ -1,7 +1,7 @@
 -- 0063: cash conversion (Brief §8, ideas row 6; Anand, 29 Dec 2026): ten new rows in the metric catalogue, so that
 -- equity.metrics may write them. Cash from operations against profit for the period, by financial year and over five
 -- years, for operating companies only (N/A for lenders, insurers and groups with a lending arm). No table, view, grant
--- or policy changes: api.company_metrics and semantic.company_metrics show the rows like any other metric.
+-- or policy changes: api.company_metrics shows the rows like any other metric.
 
 insert into equity.metric (key, label, unit, basis_rule, label_kind, definition) values
   ('cash_conversion',    'Cash conversion',                  'fraction', 'consolidated; financial year', 'derived',

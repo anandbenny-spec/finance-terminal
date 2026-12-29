@@ -47,6 +47,14 @@ describe("cash conversion", () => {
     expect(t).toContain("not meaningful for a lender");
     expect(t).not.toContain("Rise in inventories");
   });
+  it("keeps to one basis, says which, and labels derived even when the five-year figure is held", () => {
+    const mixed = [...rows, year("cash_conversion", 0.5, { period_end: "2022-03-31", basis: "standalone" })];
+    expect(cashYears(mixed).map((y) => y.end)).toEqual([END, "2025-03-31"]);
+    const held = mixed.map((r) => (r.metric_key === "cash_conversion_5y" ? { ...r, value: null, state: "held" as const, held_reason: "Held." } : r));
+    const t = text(html(held));
+    expect(t).toContain("Consolidated figures.");
+    expect(t).toContain("derived");
+  });
   it("shows no panel before there are rows", () => {
     expect(html([])).toBe("");
   });

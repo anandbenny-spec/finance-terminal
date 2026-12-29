@@ -521,7 +521,7 @@ def _years(out: Out, book: Book, d: Data, na: str | None) -> None:
             else:
                 out.put(key, basis, "year", end, lambda c, fn=fn, a=args, o=opening: fn(c, *a, o))
     _fcf(out, book, na)
-    _cash(out, book, na or (LENDING_REASON if d.company.family == "mixed" else None))
+    _cash(out, book, na or (LENDING_REASON if d.company.family == "mixed" else None), breaks)
 
 
 def _cagr(c: Calc, book: Book, basis: str, fy: Fin, n: int, breaks: list[Break]) -> Decimal:
@@ -656,7 +656,20 @@ def _change(c: Calc, book: Book, basis: str, end: date, col: str) -> Decimal:
     return now - c.take(_instant(book, basis, month_end(end, -12), "start"), col)
 
 
-def _cash(out: Out, book: Book, na: str | None) -> None:
+def _unbroken(c: Calc, breaks: list[Break], end: date, years: int) -> None:
+    """A demerger or merger inside the window holds the figure: its gain sits in profit with no cash behind it, and the
+    years on either side don't compare (the rule `_cagr` applies)."""
+    start = month_end(end, -12 * years) + timedelta(days=1)
+    inside = [b for b in breaks if start <= b.effective <= end]
+    if inside:
+        c.extra["structural_breaks"] = [{"kind": b.kind, "effective": b.effective.isoformat(), "source": b.source,
+                                         "curated": b.curated} for b in inside]
+        kinds = sorted({b.kind for b in inside})
+        span = "The financial year has" if years == 1 else "The five years span"
+        raise Held(f"{span} a {' and a '.join(kinds)}, so profit and cash don't compare.")
+
+
+def _cash(out: Out, book: Book, na: str | None, breaks: list[Break]) -> None:
     for end in book.ends("year"):
         basis = book.basis_at("year", end)
         fy = book.get(basis, "year", end)
@@ -664,14 +677,19 @@ def _cash(out: Out, book: Book, na: str | None) -> None:
             for key in CASH_KEYS:
                 out.na(key, basis, "year", end, na)
             continue
+        def year(c, f, e=end):
+            _unbroken(c, breaks, e, 1)
+            return f(c)
+
         out.put("cash_conversion", basis, "year", end,
-                lambda c, f=fy: _over_profit(c.take(f, "cfo"), c.take(f, "pat")))
+                lambda c, f=fy: year(c, lambda c: _over_profit(c.take(f, "cfo"), c.take(f, "pat"))))
         out.put("cfo_addback", basis, "year", end, lambda c, f=fy: _addback(c, f))
-        out.put("cfo_remainder", basis, "year", end, lambda c, f=fy: _remainder(c, f))
+        out.put("cfo_remainder", basis, "year", end, lambda c, f=fy: year(c, lambda c: _remainder(c, f)))
         for key, col in (("receivables_change", "trade_receivables"), ("inventories_change", "inventories")):
             out.put(key, basis, "year", end, lambda c, b=basis, e=end, col=col: _change(c, book, b, e, col))
 
         def total(c, fn, name, b=basis, e=end):
+            _unbroken(c, breaks, e, CASH_YEARS)
             return _sum(c, _window(book, b, e), fn, name)
 
         out.put("cfo_5y", basis, "year", end, lambda c: total(c, _col("cfo"), "cfo_5y"))
