@@ -105,14 +105,14 @@ check "bse suppressed: no BSE among the exchanges" \
   "$(A "update ipo.issue set exchanges = '{NSE,BSE}'; $(sup bse)" "select distinct exchanges from api.ipo")" '^\{NSE\}$'
 check "an empty newest book after a day with figures is held" \
   "$(A "insert into ipo.subscription_book (issue_id, book_date, state, reason, raw_file_id) select id, '2026-12-29', 'empty', 'x', (select min(id) from core.raw_file) from ipo.issue where slug = 'exic'" "select book_state from api.ipos where slug = 'exic'")" '^held$'
-# 25 later sessions of another issue's prices: EXIA's closes are now old, so it stopped trading.
-STOP="delete from ipo.price where trade_date = '2026-12-24'; insert into ipo.price (issue_id, trade_date, series, close, raw_file_id) select i.id, d::date, 'EQ', 1, (select min(id) from core.raw_file)
-  from ipo.issue i, generate_series('2024-03-01'::date, '2024-03-25', '1 day') d where i.slug = 'exib';"
+# Another issue's latest close is more than 30 days after EXIA's: EXIA stopped trading.
+STOP="insert into ipo.return_value (issue_id, base, horizon, on_date, state, value)
+  select id, 'listing_close', 'latest', '2027-03-01', 'ok', 0 from ipo.issue where slug = 'exid';"
 check "a company that stopped trading shows no latest return, and no last-traded day it doesn't know" \
   "$(A "$STOP" "select concat_ws(' ', return_listing is null, return_issue is null, return_date is null, excess_nifty_50 is null, return_note, last_traded is null) from api.ipos where slug = 'exia'")" \
   '^t t t t Stopped trading t$'
 check "its latest rows read ended, its earlier horizons stay" \
-  "$(A "$STOP" "select string_agg(distinct horizon || '=' || state || coalesce(':' || value, ''), ',') from api.ipo_returns where horizon in ('latest', 'm1')")" \
+  "$(A "$STOP" "select string_agg(distinct horizon || '=' || state || coalesce(':' || value, ''), ',') from api.ipo_returns where slug = 'exia' and horizon in ('latest', 'm1')")" \
   '^latest=ended,m1=ok:0.5$'
 check "a company with recent closes keeps its return" "$(A "" "select return_listing from api.ipos where slug = 'exia'")" '^0.5$'
 check "only the newest SEBI copy" "$(A "" "select string_agg(company, ',') from api.ipo_pipeline")" '^New$'

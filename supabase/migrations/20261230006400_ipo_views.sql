@@ -19,10 +19,9 @@ with sw as (
   select not exists (select 1 from core.source where key = 'niftyindices' and is_suppressed) as nifty_ipo,
          not exists (select 1 from core.source where key = 'yfinance' and is_suppressed) as nifty_50
 ), cut as (
-  -- The 21st newest session with a stored price (ft/ipo/returns.py's 'ended' rule).
-  select (select d.trade_date from (select distinct p.trade_date from ipo.price p
-                                     where p.trade_date > (select max(x.trade_date) - 120 from ipo.price x)) d
-           order by d.trade_date desc offset 20 limit 1) as session
+  -- About 20 sessions (ft/ipo/returns.py's 'ended' rule) before the newest close any return reaches. From the stored
+  -- returns, not ipo.price: a per-issue look at the prices costs enough for JIT to take the pages past anon's timeout.
+  select max(on_date) - 30 as session from ipo.return_value where horizon = 'latest'
 )
 select i.slug, i.company, i.symbol, i.status, i.opened as open_date, i.closed as close_date, i.listed_on as listing_date,
        i.price_low, i.price_high, i.final_price as issue_price, i.lot_size, i.issue_rupees, i.nse_industry as industry,
@@ -34,12 +33,12 @@ select i.slug, i.company, i.symbol, i.status, i.opened as open_date, i.closed as
                  case when i.bse_first then 'Listed on BSE first' else 'Not calculated for this issue' end)
             else coalesce(i.listing_note, case when i.final_price is null then 'No issue price is recorded' end)
        end as listing_note,
-       case when not c.stopped then r.value end as return_listing,
-       case when not c.stopped then ri.value end as return_issue,
-       case when not c.stopped then r.on_date end as return_date,
-       case when sw.nifty_ipo and not c.stopped then r.excess_nifty_ipo end as excess_nifty_ipo,
-       case when sw.nifty_50 and not c.stopped then r.excess_nifty_50 end as excess_nifty_50,
-       case when c.stopped then 'Stopped trading'
+       case when not g.stopped then r.value end as return_listing,
+       case when not g.stopped then ri.value end as return_issue,
+       case when not g.stopped then r.on_date end as return_date,
+       case when sw.nifty_ipo and not g.stopped then r.excess_nifty_ipo end as excess_nifty_ipo,
+       case when sw.nifty_50 and not g.stopped then r.excess_nifty_50 end as excess_nifty_50,
+       case when g.stopped then 'Stopped trading'
             when i.status <> 'listed' or r.state = 'ok' then null
             when not c.compared then case when i.bse_first then 'Listed on BSE first' else 'Not calculated for this issue' end
             else case r.state when 'ended' then 'Stopped trading' when 'held' then 'Held while a share action is checked'
@@ -50,13 +49,12 @@ from ipo.issue i
 cross join sw
 cross join cut
 cross join lateral (
-  select i.status = 'listed' and exists (select 1 from ipo.return_value v where v.issue_id = i.id) as compared,
-         i.status = 'listed' and coalesce(
-           (select max(x.trade_date) from ipo.price x where x.issue_id = i.id) < cut.session, false) as stopped
+  select i.status = 'listed' and exists (select 1 from ipo.return_value v where v.issue_id = i.id) as compared
 ) c
 left join ipo.price p on p.issue_id = i.id and p.trade_date = i.listed_on
 left join ipo.return_value r on r.issue_id = i.id and r.base = 'listing_close' and r.horizon = 'latest'
 left join ipo.return_value ri on ri.issue_id = i.id and ri.base = 'issue' and ri.horizon = 'latest'
+cross join lateral (select i.status = 'listed' and coalesce(r.on_date < cut.session, false) as stopped) g
 -- The newest book, and whether an ok final one exists.
 left join lateral (
   select k.book_date, k.state from ipo.subscription_book k where k.issue_id = i.id order by k.book_date desc limit 1
