@@ -171,7 +171,7 @@ export async function readCallFigures(db: Db, slug: string, call: string): Promi
   );
 }
 
-async function readOutputCitations(db: Db, ids: readonly number[]): Promise<AiCitationRow[]> {
+export async function readOutputCitations(db: Db, ids: readonly number[]): Promise<AiCitationRow[]> {
   if (ids.length === 0) return [];
   return readAll<AiCitationRow>(`api.ai_citations of outputs ${ids.join(",")}`, (from, to) =>
     db
@@ -184,7 +184,7 @@ async function readOutputCitations(db: Db, ids: readonly number[]): Promise<AiCi
   );
 }
 
-async function readOutputPages(db: Db, ids: readonly number[]): Promise<CitationPageRow[]> {
+export async function readOutputPages(db: Db, ids: readonly number[]): Promise<CitationPageRow[]> {
   if (ids.length === 0) return [];
   return readAll<CitationPageRow>(`api.citation_pages of outputs ${ids.join(",")}`, (from, to) =>
     db
