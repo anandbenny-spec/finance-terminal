@@ -25,7 +25,8 @@ The state is the first that applies. "no_issue_price": the issue base and the pr
 horizon session is after the last session, or the anniversary date is after the last session, or latest has no
 close after the listing day. "ended", and never for latest: the last close on or after the listing day is more
 than 20 sessions before the last session, and more than 5 sessions before the horizon. Exactly 20, or exactly 5,
-is not enough. "held": a factor of None in the window. "missing": no close in the lookback, or no listing-day
+is not enough. "held": a factor of None in the window, or an ex-date after the close used and up to the horizon (a halt across a share
+change: the factor would be set against a price from before it). "missing": no close in the lookback, or no listing-day
 close for the listing-close base. Otherwise "ok". Only "ok" carries a company return. One missing index leaves
 that index and its excess None and leaves the rest of an ok row in place. Any other state carries no figures.
 
@@ -299,6 +300,10 @@ def _row(base: str, horizon: _When, days: list[date], listing: int, issue_price:
     if factor is None:
         return _blank(blank, "held")
     close = _level(closes, days, session, listing)
+    if close is not None:
+        traded = _level_day(closes, days, session, listing)
+        if any(traded < ex <= on_date for ex, _ in factors):
+            return _blank(blank, "held")          # the close is from before a share change that the factor counts
     base_price = issue_price if base == "issue" else listing_close
     if base_price is None or close is None:
         return _blank(blank, "missing")
@@ -379,6 +384,11 @@ def _product(factors: list[tuple[date, Decimal | None]], listed: date, horizon: 
                 return None
             product *= factor
     return product
+
+
+def _level_day(levels: Mapping[date, Decimal], days: list[date], target: int, floor: int) -> date:
+    """The session `_level` takes its value from. Only for a call where `_level` found one."""
+    return next(days[i] for i in range(target, max(floor, target - LOOKBACK) - 1, -1) if levels.get(days[i]) is not None)
 
 
 def _level(levels: Mapping[date, Decimal], days: list[date], target: int, floor: int) -> Decimal | None:

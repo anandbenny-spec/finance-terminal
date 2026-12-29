@@ -4,7 +4,9 @@ stores what comes back. It asks no outside site for anything. It writes `ipo.ret
 `rel` columns of `ipo.price`, and nothing else.
 
 As of. Returns run to the newest session that `ipo.benchmark`, `ipo.price` and the Nifty 50 (`yf.^NSEI`) all have, so no
-company price is set against an older index value (§5.1), and a late file never passes for a missing session. A listing
+company price is set against an older index value (§5.1), and a late file never passes for a missing session. They also
+stop at the day `ipo.corporate_actions` last succeeded (weekly): past it a bonus or rights issue may be unread, and would
+show as a fall. A listing
 gain needs no index: an issue listed after that session still counts in the yearly statistics.
 
 Not compared (§5.2). An issue gets a listing gain and returns only when its first price on NSE is its first price
@@ -16,7 +18,8 @@ checked, and the issue is held as well. **Such an issue has no `ipo.return_value
 
 Held. A corporate action without a checked factor, and a price move no action explains
 (`ipo_corporate_actions.unexplained_moves`), hold every return that crosses them, and the price line from there on. A
-retired action (NSE re-dated or reworded it, or a hand entry was replaced) holds nothing: its replacement is what counts.
+retired action (NSE dropped, re-dated or reworded it, or a hand entry went) holds nothing only where an applied action of
+the same kind is within `SAME_ACTION` days: that is its replacement. Without one it holds, as nobody knows it didn't happen.
 
 Total subscription is the final book's (§5.7). An issue without one, AWL and HGINFRA among them, is counted under "none".
 
@@ -46,8 +49,8 @@ from ft.ipo import returns as rt
 from ft.jobs.due import Due
 from ft.jobs.runner import Check, Context, Task
 from ft.jobs.tasks import register
-from ft.jobs.tasks.equity_prices import CALENDAR, last_closed_session
-from ft.jobs.tasks.ipo_corporate_actions import GONE, RETIRED, unexplained_moves
+from ft.jobs.tasks.equity_prices import CALENDAR, INDIA, last_closed_session
+from ft.jobs.tasks.ipo_corporate_actions import GONE, RETIRED, SAME_ACTION, unexplained_moves
 from ft.jobs.tasks.ipo_listing_prices import first_listed_elsewhere, prev_close_exceptions
 
 INDEX = "yf.^NSEI"
@@ -127,6 +130,7 @@ def segments(listed: date, close: Decimal | None,
 @register
 class IpoPerformance(Task):
     key = "ipo.performance"
+    actions_task = "ipo.corporate_actions"
 
     def due(self, db, workflow: str, now: datetime | None = None) -> Due:
         return equity_due(db, self.key, workflow, super().due(db, workflow, now), requires="ipo.issue")
@@ -150,7 +154,8 @@ class IpoPerformance(Task):
         n50 = dict(tx.execute("""select o.obs_date, o.value from core.observation o join core.series s on s.id = o.series_id
                                   where s.key = %s and o.value > 0""", (INDEX,)).fetchall())
         f.newest = {"Nifty IPO": max(ipo, default=None), "Nifty 50": max(n50, default=None),
-                    "prices": tx.execute("select max(trade_date) from ipo.price").fetchone()[0]}
+                    "prices": tx.execute("select max(trade_date) from ipo.price").fetchone()[0],
+                    "corporate actions": self._actions_read(tx)}
         if not f.issues or None in f.newest.values():
             return 0
         f.last = min(f.newest.values())
@@ -163,20 +168,28 @@ class IpoPerformance(Task):
         return (self._write_returns(tx, f) + self._write_statistics(tx, self._statistics(f))
                 + self._write_lines(tx, f, days, factors, ipo, n50))
 
+    def _actions_read(self, tx) -> date | None:
+        at = tx.execute("select max(started_at) from ops.task_run where task_key = %s and status = 'success'",
+                        (self.actions_task,)).fetchone()[0]
+        return None if at is None else at.astimezone(INDIA).date()
+
     @staticmethod
     def _factors(tx, f: Fetched) -> dict[int, list[tuple[date, Decimal | None]]]:
         """Each issue's price factors after its listing day; None where the change isn't checked, with why in `f.held`."""
         out: dict[int, list[tuple[date, Decimal | None]]] = {i.id: [] for i in f.issues}
         listed = {i.id: i.listed for i in f.issues}
-        for iid, ex, kind, factor, status in tx.execute(
-                """select issue_id, ex_date, kind, factor, status from ipo.corporate_action
-                    where reason is null or reason <> all(%s) order by issue_id, ex_date, kind""",
-                ([GONE, RETIRED],)).fetchall():
+        rows = tx.execute("""select issue_id, ex_date, kind, factor, status, coalesce(reason = any(%s), false)
+                               from ipo.corporate_action order by issue_id, ex_date, kind""", ([GONE, RETIRED],)).fetchall()
+        applied = [(iid, kind, ex) for iid, ex, kind, _, status, _ in rows if status == "applied"]
+        for iid, ex, kind, factor, status, retired in rows:
             if iid not in out or ex <= listed[iid]:
+                continue
+            if retired and any(i == iid and k == kind and abs(d - ex) <= SAME_ACTION for i, k, d in applied):
                 continue
             out[iid].append((ex, factor if status == "applied" else None))
             if status != "applied" and ex <= f.last:
-                f.held.setdefault(iid, []).append(f"{kind} of {ex} without a checked factor")
+                f.held.setdefault(iid, []).append(f"{kind} of {ex} " + ("gone from NSE's record, with no replacement"
+                                                  if retired else "without a checked factor"))
         for iid, a, b, *_ in unexplained_moves(tx, list(out)):
             out[iid].append((b, None))
             if b <= f.last:
@@ -282,6 +295,7 @@ class IpoPerformance(Task):
         for i in f.issues:
             if (f.since and i.listed < f.since) or (f.until and i.listed > f.until):
                 continue
+            seg.append((i.id, date.min, i.listed, None, None, None))   # rows before the listing day have no line
             parts = segments(i.listed, None if i.id in f.not_compared else i.close, factors[i.id])
             for k, (start, base) in enumerate(parts):
                 end = parts[k + 1][0] if k + 1 < len(parts) else date.max

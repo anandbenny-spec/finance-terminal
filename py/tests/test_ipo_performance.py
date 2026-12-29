@@ -8,11 +8,13 @@ import pytest
 from conftest import dsn
 
 from ft import calendars
+from ft.ipo import returns as rt
 from ft.jobs.runner import run
 from ft.jobs.tasks import ipo_performance as ip
 
 JOB, ADMIN = dsn("job_writer"), dsn("postgres")
 KEY = "test.ipo_performance"
+ACTIONS = "test.ipo_performance_actions"
 NOW = datetime(2026, 12, 26, 6, 0, tzinfo=UTC)
 D, DEC = date, Decimal
 CAL = "xnse"
@@ -80,12 +82,19 @@ def world():
     saved = q("select o.series_id, o.obs_date, o.value, o.task_run_id from core.observation o join core.series s "
               "on s.id = o.series_id where s.key = 'yf.^NSEI'")
     wipe()
+    with psycopg.connect(JOB, autocommit=True) as c:
+        c.execute("""insert into ops.task (key, module, description, workflows, min_interval, overdue_after, enabled)
+                     values (%s, 'test', 'actions read', '{weekly}', '6 days', '10 days', false)
+                     on conflict (key) do nothing""", (ACTIONS,))
+    q("delete from ops.task_run where task_key = %s", ACTIONS)
     run_id = q("""insert into ops.job_run (workflow, trigger, runner) values ('daily', 'cli', 'local') returning id""")[0][0]
     task_run = q("""insert into ops.task_run (job_run_id, task_key, status) values (%s, %s, 'success') returning id""",
                  run_id, KEY)[0][0]
     raw = q("""insert into core.raw_file (object_key, source_id, sha256, bytes, media_type, fetched_at, task_run_id)
                select 'test/zp', id, decode(repeat('cc', 32), 'hex'), 1, 'text/csv', now(), %s from core.source where key = 'nse'
                on conflict (object_key) do update set bytes = 1 returning id""", task_run)[0][0]
+    q("""insert into ops.task_run (job_run_id, task_key, status, started_at) values (%s, %s, 'success', %s)""",
+      run_id, ACTIONS, NOW)
     ids = {}
     for sym in ("ZPMAIN", "ZPELSE", "ZPJUMP"):
         ids[sym] = q("""insert into ipo.issue (slug, company, symbol, status, opened, closed, listed_on, final_price,
@@ -104,8 +113,6 @@ def world():
                  values (%s, %s, 'EQ', %s, %s, %s, %s, %s, %s)""", iid, d, close, close, close, close, prev, raw)
     q("""insert into ipo.corporate_action (issue_id, ex_date, kind, subject, factor, status, raw_file_id)
          values (%s, %s, 'split', 's', 0.2, 'applied', %s)""", ids["ZPMAIN"], DAYS[AT + 30], raw)
-    q("""insert into ipo.corporate_action (issue_id, ex_date, kind, subject, status, reason, raw_file_id)
-         values (%s, %s, 'bonus', 'b', 'held', %s, %s)""", ids["ZPMAIN"], DAYS[AT + 10], ip.GONE, raw)
     for d in DAYS[:AT + 71]:
         ipo = DEC(2000) if d <= BEFORE else DEC(2010) if d < M1 else DEC(2100) if d < M3 else DEC(1900)
         n50 = DEC(25000) if d <= BEFORE else DEC(25100) if d < M1 else DEC(25250) if d < M3 else DEC(24500)
@@ -122,6 +129,7 @@ def go(workflow="daily", since=None, until=None):
     class T(ip.IpoPerformance):
         pass
     T.key = KEY
+    T.actions_task = ACTIONS
     t = T()
     t.workflows = ("daily", "backfill")
     run(JOB, workflow, [t], only=KEY, force=True, clock=lambda: NOW, since=since, until=until)
@@ -192,3 +200,38 @@ def test_returns_that_are_no_longer_compared_are_removed_and_the_run_stops_at_th
     assert q("select count(rel) from ipo.price where issue_id = %s", world["ZPMAIN"])[0][0] == 0
     assert returns_of("ZPJUMP")["listing_close", "m3"][0] == "pending"         # as of M1, the older index's last day
     assert not checks["as_of"]["passed"]
+
+
+@pytest.mark.db
+def test_a_dropped_action_holds_unless_another_row_replaces_it_and_returns_stop_at_the_last_actions_read(world):
+    iid = world["ZPMAIN"]
+    q("delete from ipo.corporate_action where issue_id = %s", iid)
+    raw = q("select raw_file_id from ipo.price where issue_id = %s limit 1", iid)[0][0]
+    q("""insert into ipo.corporate_action (issue_id, ex_date, kind, subject, status, reason, raw_file_id)
+         values (%s, %s, 'split', 'old words', 'held', %s, %s)""", iid, DAYS[AT + 30], ip.GONE, raw)
+    q("""insert into ipo.price (issue_id, trade_date, series, close, raw_file_id, rel) values (%s, %s, 'EQ', 1, %s, 100)""",
+      iid, BEFORE, raw)
+    assert go()[0] == "success"
+    assert returns_of("ZPMAIN")["listing_close", "m3"][0] == "held"
+    assert q("select rel from ipo.price where issue_id = %s and trade_date = %s", iid, BEFORE)[0][0] is None
+    q("""insert into ipo.corporate_action (issue_id, ex_date, kind, subject, factor, status, raw_file_id)
+         values (%s, %s, 'split', 'new words', 0.2, 'applied', %s)""", iid, DAYS[AT + 30], raw)
+    assert go()[0] == "success"
+    assert returns_of("ZPMAIN")["listing_close", "m3"][:2] == ("ok", DEC("0.090909"))
+    q("update ops.task_run set started_at = %s where task_key = %s",
+      datetime(DAYS[AT + 40].year, DAYS[AT + 40].month, DAYS[AT + 40].day, 12, tzinfo=UTC), ACTIONS)
+    assert go()[0] == "success"
+    assert returns_of("ZPMAIN")["listing_close", "m3"][0] == "pending"
+    q("delete from ops.task_run where task_key = %s", ACTIONS)
+    status, _, checks, _ = go()
+    assert status != "success" and not checks["inputs"]["passed"]
+
+
+def test_a_close_from_before_a_share_change_is_held_not_divided_by_the_new_factor():
+    days = DAYS[:AT + 30]
+    horizon = days[AT + 21]
+    closes = {d: DEC(100) for d in days[AT:AT + 19]}                      # no trade from the ex-date on
+    got = {(r.base, r.horizon): r.state for r in rt.returns(
+        sessions=days, listed_on=LISTED, issue_price=DEC(100), closes=closes, factors=[(days[AT + 19], DEC(10))],
+        nifty_ipo={}, nifty_50={})}
+    assert got["listing_close", "m1"] == "held" and horizon > days[AT + 19]
