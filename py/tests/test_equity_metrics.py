@@ -372,6 +372,15 @@ def test_profit_to_owners_that_doesnt_add_up_with_its_profit_is_held_and_roundin
     assert not mx.owners_disagree(_quarter(6, ends[3], "11000000000", None, None, basis="standalone"))
 
 
+def test_a_held_profit_says_so_instead_of_not_filed():
+    f = _quarter(1, D(2025, 3, 31), "100", "90", "10")
+    f.values.pop("pat")
+    f.tags["pat"] = st.PROFIT_HELD
+    with pytest.raises(mx.Held) as e:
+        mx.Calc().take(f, "pat")
+    assert e.value.reason == mx.PROFIT_HELD
+
+
 def _shares_row(i: int, end: date, shares: str) -> mx.Fin:
     return mx.Fin(i, "consolidated", "quarter", None, end, {"shares_outstanding": Decimal(shares)}, {}, "ind_as")
 

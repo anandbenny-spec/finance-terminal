@@ -241,6 +241,7 @@ def parse_filing(body: bytes, filing: Filing, *, face_value: Decimal | None = No
     sec = section(filing.format)
     rows, notes = _rows(per, sec, filing, face_value)
     _check(rows, per, sec, filing)
+    notes += hold_misfiled_profit(rows, filing.format)
     kinds = ", ".join(f"{r.period_kind}" for r in rows)
     return Parsed(rows, "; ".join([f"{len(rows)} rows ({kinds})", _dating_note(dating), *notes]))
 
@@ -535,6 +536,53 @@ def _pat_tie(r: Row, per: _Periods, sec: dict, fmt: str) -> None:
     if not _close(v["pat"], expected):
         raise StatementError("pat", f"{r.period_kind}: PAT {v['pat']} ≠ PBT {v['pbt']} − tax {v['tax']}"
                                     + (f" + {', '.join(parts)}" if parts else "") + f" = {expected}")
+
+
+# the lines held together when a filing's profit for the period is wrong: it can't say which of them is
+PROFIT_LINES = ("exceptional", "pbt", "tax", "pat")
+PROFIT_HELD = "held: the filing's profit doesn't agree with its owners' share and earnings per share"
+OWNERS_FLOOR = Decimal(1_000_000)          # ₹10 lakh, or 0.5% of the profit if larger (metrics.OWNERS_TOLERANCE)
+OWNERS_SHARE = Decimal("0.005")
+EPS_SHARE = Decimal("0.02")                # EPS is per weighted average share, the count is the period end's
+
+
+def profit_misfiled(fmt: str, v: dict[str, Decimal]) -> bool:
+    """Profit for the period is wrong, by the filing's own other lines: profit to owners agrees with EPS × shares, and
+    owners + NCI isn't the profit. `_pat_tie` can't see it, because a wrong tax and a wrong profit agree with each other
+    (Asian Paints FY2022: tax −₹4,980 cr and profit ₹9,167 cr, against ₹1,103 cr and ₹3,085 cr in its published results).
+
+    EPS decides which side is wrong: where owners' profit disagrees with it, the owners' line is the doubtful one and
+    `metrics.owners_disagree` holds that instead. An NCI filed with its sign reversed doesn't make the profit wrong
+    (Trent FY2023), so owners ± NCI both count as agreeing."""
+    need = ("pat", "pat_owners", "eps_basic", "shares_outstanding")
+    if fmt not in ("ind_as", "nbfc") or any(v.get(c) is None for c in need):
+        return False
+    pat, owners, nci, shares = v["pat"], v["pat_owners"], v.get("pat_nci") or Decimal(0), v["shares_outstanding"]
+    slack = max(OWNERS_FLOOR, abs(pat) * OWNERS_SHARE)
+    if min(abs(owners + nci - pat), abs(owners - nci - pat)) <= slack:
+        return False
+    eps_slack = abs(owners) * EPS_SHARE + shares * Decimal("0.005")          # EPS is filed to two places
+    implied = v["eps_basic"] * shares
+    if owners == 0 or abs(implied - owners) > eps_slack:
+        return False
+    return min(abs(implied + nci - pat), abs(implied - nci - pat)) > max(slack, eps_slack)
+
+
+def hold_misfiled_profit(rows: list[Row], fmt: str) -> list[str]:
+    """Hold the field, not the filing: the four lines go blank with the reason in their tags, the rest stays."""
+    held = []
+    for r in rows:
+        if r.period_kind in DURATION_KINDS and profit_misfiled(fmt, r.values):
+            for c in PROFIT_LINES:
+                r.values.pop(c, None)
+                r.tags[c] = PROFIT_HELD
+            held.append(r.period_kind)
+    if not held:
+        return []
+    rows_held = f"{', '.join(held)} row{'s' if len(held) > 1 else ''}"
+    note = (f"exceptional items, profit before tax, tax and profit held on the {rows_held}: the profit filed isn't the "
+            "owners' share plus non-controlling interests, and earnings per share agree with the owners' share")
+    return [note]
 
 
 def _balance_sheet(r: Row, per: _Periods, sec: dict, fmt: str) -> None:
