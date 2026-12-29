@@ -172,6 +172,6 @@ describe("/policy's gate for the section", () => {
 
   it("is read at most once a page, and is the only new read the page makes", () => {
     // Named one by one (#705 added revisions, the projection panel's own read), so another read can't slip in.
-    expect([...src.matchAll(/from "@\/lib\/queries\/([a-z]+)"/g)].map((m) => m[1])).toEqual(["overview", "policy", "revisions", "shell", "timeline"]);
+    expect([...src.matchAll(/"@\/lib\/queries\/([^"]+)"/g)].map((m) => m[1])).toEqual(["overview", "policy", "revisions", "shell", "timeline"]);
   });
 });

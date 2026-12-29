@@ -1,9 +1,10 @@
 "use client";
 
 // "How the RBI's projections moved" (#705): one panel, a measure and a period chosen with two selects, one row per
-// meeting that gave a figure for that period, oldest first, and the change from first to latest. The rows are text the
-// server built (lib/policy/revisions.ts). Each meeting links to its page on this site, and the resolution is named by
-// RBI's press-release number, never linked. A forecast change is a neutral Delta: no green or red (CLAUDE.md §5).
+// meeting that gave a figure for that period (for a quarter, also one that gave it only inside a half-year), oldest
+// first, and the change from first to latest. The rows are text the server built (lib/policy/revisions.ts). Each
+// meeting links to its page on this site, and the resolution is named by RBI's press-release number, never linked. A
+// forecast change is a neutral Delta: no green or red (CLAUDE.md §5).
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { DataTable, type Column } from "@/components/data/DataTable";
@@ -14,12 +15,15 @@ import { StateNote } from "@/components/data/StateNote";
 import { changeOf } from "@/lib/delta";
 import { NOT_AVAILABLE, formatDate, formatTableDate } from "@/lib/format";
 import { meetingHref } from "@/lib/policy/decisions";
-import type { RevisionMeasure, RevisionPeriod, RevisionPoint } from "@/lib/policy/revisions";
+import { NOT_WORKED_OUT, type RevisionMeasure, type RevisionPeriod, type RevisionPoint } from "@/lib/policy/revisions";
 
 const SELECT = "h-8 rounded-md border border-line-input bg-raised px-2 text-read md:text-data text-ink-1 hover:border-ink-3";
 
 function Change({ text, className }: { text: string; className?: string }) {
-  return text === NOT_AVAILABLE ? text : <Delta change={changeOf(text)} tone="neutral" className={className} />;
+  if (text === NOT_AVAILABLE) return text;
+  // On a phone the words take two lines, so the column stays inside the panel.
+  if (text === NOT_WORKED_OUT) return <span className="inline-block text-ink-3 max-md:w-20 max-md:whitespace-normal">{text}</span>;
+  return <Delta change={changeOf(text)} tone="neutral" className={className} />;
 }
 
 const COLUMNS: Column<RevisionPoint>[] = [
@@ -48,6 +52,8 @@ const COLUMNS: Column<RevisionPoint>[] = [
       <span className="inline-flex items-center gap-1.5">
         {p.label && <Qualifier>{p.label}</Qualifier>}
         <span>
+          {/* On a phone "H1 only:" sits above its figure, for the same reason. */}
+          {p.halfOnly && <span className="max-md:block">{`${p.halfOnly} only: `}</span>}
           {p.value}
           {p.periodOver && (
             <>
@@ -67,21 +73,39 @@ const COLUMNS: Column<RevisionPoint>[] = [
   },
 ];
 
+// The summary speaks of the period's own figures, and says which meetings gave only the half-year.
 function Summary({ period }: { period: RevisionPeriod }) {
-  const first = period.points[0]!;
-  const latest = period.points.at(-1)!;
-  if (period.change === null) {
+  const own = period.points.filter((p) => p.halfOnly === null);
+  const halves = period.points.filter((p) => p.halfOnly !== null);
+  const first = own[0]!;
+  const latest = own.at(-1)!;
+  const last = period.points.at(-1)!;
+  const quarter = period.label.split(" ")[0];
+  const figure = `${quarter} figure: ${latest.value} on ${formatDate(latest.date)}.`;
+  if (last.halfOnly) {
+    // The newest meeting gave only the half-year: the quarter's last figure isn't the RBI's latest word on it.
+    const lastFigure = `${last.value} on ${formatDate(last.date)}`;
     return (
       <p className="text-read text-ink-1">
-        One meeting so far: {first.value} on {formatDate(first.date)}.
+        {halves.filter((p) => p.date > latest.date).length === 1
+          ? `${figure} A later meeting gave only ${last.halfOnly}: ${lastFigure}.`
+          : `${figure} Later meetings gave only ${last.halfOnly}, latest ${lastFigure}.`}
       </p>
     );
+  }
+  const half = halves[0]?.halfOnly;
+  if (period.change === null) {
+    const text = !half
+      ? `One meeting gave a figure: ${first.value} on ${formatDate(first.date)}.`
+      : `${figure} ${halves.length === 1 ? "An earlier meeting" : "Earlier meetings"} gave only ${half}.`;
+    return <p className="text-read text-ink-1">{text}</p>;
   }
   return (
     <p className="text-read text-ink-1">
       First to latest: {first.value} to {latest.value}, <Change text={period.change} className="align-bottom" />
       <span className="block text-meta text-ink-3">
         {formatDate(first.date)} to {formatDate(latest.date)}
+        {half && `. ${halves.length === 1 ? "One other meeting" : "Other meetings"} gave only ${half}.`}
       </span>
     </p>
   );
@@ -160,8 +184,8 @@ export function ProjectionRevisionsPanel({
             empty={<StateNote kind="unavailable">No projections are on the site for this period.</StateNote>}
           />
           <p className="border-t border-line px-3 py-2 text-meta text-ink-3">
-            Changes are derived from the projections: each is against the previous meeting that gave a figure for this
-            period, in percentage points (pp).
+            Changes are derived from the projections: each is against the row above, in percentage points (pp).
+            {period.points.some((p) => p.halfOnly) && " None is worked out to or from a half-year figure, which covers two quarters."}
             {period.points.some((p) => p.periodOver) && ` * Given after the period ended on ${formatDate(period.end)}.`}
           </p>
         </>

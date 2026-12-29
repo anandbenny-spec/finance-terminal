@@ -3,9 +3,13 @@
 // lib/format.ts.
 //
 // - A period is a target's own first and last day: three months is a quarter, twelve a financial year. The half-year
-//   projections of 2018–2021 are neither, so they aren't listed.
-// - Meetings run in date order. A change is from the meeting before that gave a figure for the same period; "first to
-//   latest" is the latest figure minus the first. Both are in percentage points, to the figures' one decimal.
+//   projections of 2018–2021 are neither, so they aren't listed as periods.
+// - A meeting that gave a quarter only inside its half-year is still part of that quarter's history, as its own row
+//   holding the half-year's figure (#706's review: leaving it out made "latest" stale and pinned changes on the wrong
+//   meeting). Neither end of a half-year range is taken to be the quarter's.
+// - Meetings run in date order. A change is from the row above, and none is worked out to or from a half-year row.
+//   "First to latest" is the period's own latest figure minus its own first. Both are in percentage points, to the
+//   figures' one decimal.
 // - A change needs a single figure at both ends: a range has none ("—").
 import { NOT_AVAILABLE, formatAxisChange, formatProjection } from "@/lib/format";
 import { pressReleaseNo } from "@/lib/policy/document";
@@ -23,11 +27,16 @@ export type ProjectionHistoryRow = Pick<
 
 export type ResolutionTitle = Pick<DocumentRow, "id" | "title">;
 
+/** The change column beside a half-year row: it covers two quarters, so there's nothing like for like to subtract. */
+export const NOT_WORKED_OUT = "not worked out";
+
 export type RevisionPoint = {
   /** The meeting's decision date, YYYY-MM-DD. */
   date: string;
   value: string;
-  /** From the meeting before; null at the first one. */
+  /** "H1" or "H2" where the meeting gave this quarter only inside that half-year, and `value` is the half-year's. */
+  halfOnly: string | null;
+  /** From the row above; null at the first one; NOT_WORKED_OUT where this row or the one above is half-year only. */
   change: string | null;
   pressRelease: string | null;
   /** "AI-extracted", or null for a parsed figure. */
@@ -44,7 +53,7 @@ export type RevisionPeriod = {
   end: string;
   /** Oldest meeting first. */
   points: RevisionPoint[];
-  /** First to latest; null when only one meeting has given a figure. */
+  /** First to latest of the period's own figures; null when only one meeting has given one. */
   change: string | null;
 };
 
@@ -57,11 +66,17 @@ export type RevisionMeasure = {
   opening: string | null;
 };
 
-function kindOf(start: string, end: string): RevisionPeriod["kind"] | null {
+function monthsIn(start: string, end: string): number {
   const month = (d: string) => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
-  const months = month(end) - month(start) + 1;
+  return month(end) - month(start) + 1;
+}
+
+function kindOf(start: string, end: string): RevisionPeriod["kind"] | null {
+  const months = monthsIn(start, end);
   return months === 3 ? "quarter" : months === 12 ? "year" : null;
 }
+
+const byMeeting = (a: ProjectionHistoryRow, b: ProjectionHistoryRow) => a.vintage_date.localeCompare(b.vintage_date);
 
 function change(from: number | null, to: number | null): string {
   if (from === null || to === null) return NOT_AVAILABLE;
@@ -78,28 +93,37 @@ function periodsOf(rows: readonly ProjectionHistoryRow[], releases: ReadonlyMap<
     if (list) list.push(row);
     else byPeriod.set(key, [row]);
   }
+  const halves = rows.filter((r) => r.target_start !== null && r.target_end !== null && monthsIn(r.target_start, r.target_end) === 6);
   const periods: RevisionPeriod[] = [];
   for (const [key, list] of byPeriod) {
     const [start, end] = key.split("..") as [string, string];
     const kind = kindOf(start, end);
     if (!kind) continue;
-    const meetings = [...list].sort((a, b) => a.vintage_date.localeCompare(b.vintage_date));
-    const first = meetings[0]!;
-    const latest = meetings.at(-1)!;
+    const own = [...list].sort(byMeeting);
+    const first = own[0]!;
+    const latest = own.at(-1)!;
+    // The meetings that gave this period only inside a half-year (only a quarter fits in one, never a year).
+    const given = new Set(own.map((r) => r.vintage_date));
+    const within = new Set(halves.filter((h) => h.target_start! <= start && h.target_end! >= end && !given.has(h.vintage_date)));
+    const meetings = [...own, ...within].sort(byMeeting);
     periods.push({
       key,
       label: latest.target_label,
       kind,
       end,
-      points: meetings.map((row, i) => ({
-        date: row.vintage_date,
-        value: row.value !== null ? formatProjection(row.value) : formatProjection(row.value_low, row.value_high),
-        change: i === 0 ? null : change(meetings[i - 1]!.value, row.value),
-        pressRelease: row.document_id === null ? null : releases.get(row.document_id) ?? null,
-        label: row.label,
-        periodOver: row.vintage_date > end,
-      })),
-      change: meetings.length > 1 ? change(first.value, latest.value) : null,
+      points: meetings.map((row, i) => {
+        const above = meetings[i - 1];
+        return {
+          date: row.vintage_date,
+          value: row.value !== null ? formatProjection(row.value) : formatProjection(row.value_low, row.value_high),
+          halfOnly: within.has(row) ? row.target_label.split(" ")[0]! : null,
+          change: !above ? null : within.has(row) || within.has(above) ? NOT_WORKED_OUT : change(above.value, row.value),
+          pressRelease: row.document_id === null ? null : releases.get(row.document_id) ?? null,
+          label: row.label,
+          periodOver: row.vintage_date > end,
+        };
+      }),
+      change: own.length > 1 ? change(first.value, latest.value) : null,
     });
   }
   return periods.sort((a, b) => (a.kind === b.kind ? b.end.localeCompare(a.end) : a.kind === "year" ? -1 : 1));

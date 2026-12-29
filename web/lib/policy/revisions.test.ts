@@ -1,7 +1,8 @@
 // How the RBI's projections moved (#705): meetings in date order, the change figures, and which periods are listed.
 // Every row below is a stored one (api.forecasts and api.documents, dev, 29 Dec 2026), given out of order on purpose.
 import { describe, expect, it } from "vitest";
-import { revisionMeasures, type ProjectionHistoryRow, type ResolutionTitle } from "./revisions";
+import { PROJECTION_RESOLUTIONS, PROJECTION_ROWS } from "@/tests/projection-rows";
+import { NOT_WORKED_OUT, revisionMeasures, type ProjectionHistoryRow, type ResolutionTitle } from "./revisions";
 
 const QUARTER_ENDS: Record<string, [string, string]> = {
   "Q2 2026-27": ["2026-07-01", "2026-09-30"],
@@ -103,5 +104,72 @@ describe("revisionMeasures", () => {
 
   it("leaves out a measure with no rows", () => {
     expect(revisionMeasures([], RELEASES)).toEqual([]);
+  });
+});
+
+// Over every stored row (tests/projection-rows.ts), so a whole kind of fault is refused, not one quarter (#706's review).
+// Which half-year covers a quarter is read here from the labels, not from the dates the code itself uses.
+describe("revisionMeasures over every stored row", () => {
+  const HALF_OF: Record<string, string> = { Q1: "H1", Q2: "H1", Q3: "H2", Q4: "H2" };
+  const measures = revisionMeasures(PROJECTION_ROWS, PROJECTION_RESOLUTIONS);
+  const quarters = measures.flatMap((m) =>
+    m.periods.filter((p) => p.kind === "quarter").map((p) => ({ key: m.key, name: `${m.key} ${p.label}`, p })),
+  );
+  const own = (key: string, label: string) => PROJECTION_ROWS.filter((r) => r.series_key === key && r.target_label === label);
+
+  it("leaves no meeting out of a quarter's history: its own figures and every half-year that covers it", () => {
+    for (const { key, name, p } of quarters) {
+      const [quarter, fy] = p.label.split(" ");
+      const gave = [...own(key, p.label), ...own(key, `${HALF_OF[quarter!]} ${fy}`)].map((r) => r.vintage_date);
+      expect({ name, dates: p.points.map((x) => x.date) }).toEqual({ name, dates: [...new Set(gave)].sort() });
+    }
+    // The counts the review and a query on dev gave, so an empty loop or a thinned fixture can't pass.
+    expect(quarters).toHaveLength(66);
+    expect(quarters.filter(({ p }) => p.points.some((x) => x.halfOnly))).toHaveLength(16);
+  });
+
+  it("marks a row half-year only exactly when the meeting gave the quarter no figure of its own", () => {
+    for (const { key, name, p } of quarters) {
+      const given = new Set(own(key, p.label).map((r) => r.vintage_date));
+      expect({ name, half: p.points.map((x) => x.halfOnly !== null) }).toEqual({ name, half: p.points.map((x) => !given.has(x.date)) });
+    }
+  });
+
+  it("never puts a half-year into a financial year", () => {
+    const years = measures.flatMap((m) => m.periods.filter((p) => p.kind === "year").flatMap((p) => p.points));
+    expect(years.length).toBeGreaterThan(0);
+    expect(years.filter((x) => x.halfOnly !== null)).toEqual([]);
+  });
+
+  it("works out no change to or from a half-year row, and a change everywhere else", () => {
+    for (const { name, p } of quarters) {
+      p.points.forEach((point, i) => {
+        const above = p.points[i - 1];
+        const expected = !above ? "first" : point.halfOnly || above.halfOnly ? "none" : "figure";
+        const got = point.change === null ? "first" : point.change === NOT_WORKED_OUT ? "none" : "figure";
+        expect({ name, date: point.date, got }).toEqual({ name, date: point.date, got: expected });
+      });
+    }
+  });
+
+  it("takes first to latest from the period's own figures only", () => {
+    const number = (text: string) => Number(text.replace("−", "-").replace(" pp", ""));
+    for (const { key, name, p } of quarters) {
+      const figures = own(key, p.label)
+        .sort((a, b) => a.vintage_date.localeCompare(b.vintage_date))
+        .map((r) => r.value!);
+      const expected = figures.length > 1 ? Math.round((figures.at(-1)! - figures[0]!) * 10) / 10 : null;
+      expect({ name, change: p.change === null ? null : number(p.change) }).toEqual({ name, change: expected });
+    }
+  });
+
+  it("gives CPI Q1 2020-21 as the sample Anand OK'd (#706, 29 Dec 2026)", () => {
+    const q1 = quarters.find((q) => q.name === "rbi.proj_cpi Q1 2020-21")!.p;
+    expect(q1.points.map((x) => [x.date, x.halfOnly, x.value, x.change, x.pressRelease])).toEqual([
+      ["2019-08-07", null, "3.6%", null, "2019-2020/364"],
+      ["2019-10-04", null, "3.6%", "0.0 pp", "2019-2020/865"],
+      ["2019-12-05", "H1", "3.8–4.0%", NOT_WORKED_OUT, "2019-2020/1350"],
+      ["2020-02-06", "H1", "5.0–5.4%", NOT_WORKED_OUT, "2019-2020/1890"],
+    ]);
   });
 });
