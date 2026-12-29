@@ -300,6 +300,8 @@ class Calc:
         got = owners_line(f, col)
         if got is None and col in ABSENT_IS_NONE:
             got = ZERO, "not filed: taken as none"
+        if got is None and str(f.tags.get(col) or "").startswith("held: "):
+            raise Held(PROFIT_HELD)
         if got is None:
             if not carries(f.format, col) and col not in ("pat_owners", "equity_owners"):
                 raise Held(f"N/A: {FORMAT_NAMES.get(f.format, f.format)} filings don't report {LINES.get(col, col)}.")
@@ -319,6 +321,7 @@ class Calc:
         return {k: v for k, v in out.items() if v not in (None, [], {})}
 
 
+PROFIT_HELD = "The filing's profit for the period doesn't agree with its owners' share and earnings per share."
 OWNERS_IDENTITY = ("ind_as", "nbfc")     # formats whose profit for the period is the owners' share plus the NCI's
 OWNERS_TOLERANCE = (Decimal(1_000_000), Decimal("0.005"))      # ₹10 lakh, or 0.5% of the profit if larger
 OWNERS_HELD = "The filing's profit attributable to owners doesn't agree with its profit for the period."
