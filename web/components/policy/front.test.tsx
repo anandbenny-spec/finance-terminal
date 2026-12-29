@@ -104,6 +104,7 @@ const front = (over: Partial<Front> = {}, o: Partial<PolicyOverview> = {}): Fron
   next: { ok: true, meetings: [{ bank: "Fed", slug: "fomc-2026-10-28", decision_date: "2026-10-28", decision_at: "2026-10-28T18:00:00+00:00" }] },
   fed: fedChanges,
   rbi: rbiChanges,
+  research: { readAt: NOW, pricedIn: { kind: "none" }, guidance: { kind: "none" }, sectors: { kind: "none" }, dropped: { kind: "none" } },
   ...over,
 });
 
@@ -129,6 +130,14 @@ describe("the front page (/)", () => {
     // The sections draw whatever the reads returned, so the targets exist even when a panel failed.
     const failed = html(<FrontView front={front({ fed: { kind: "error" } }, { fed: no, history: no, changes: no, fieldPolicy: no })} />);
     for (const id of ["front-what-changed", "front-votes", "front-change-strip"]) expect(failed).toContain(`data-tour="${id}"`);
+  });
+
+  it("puts Company Research under What Changed when a box has something to show", () => {
+    const research: Front["research"] = { readAt: NOW, pricedIn: { kind: "error" }, guidance: { kind: "none" }, sectors: { kind: "none" }, dropped: { kind: "none" } };
+    const heads = [...html(<FrontView front={front({ research })} />).matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((m) => text(m[1]));
+    expect(heads[0]).toContain("What Changed in the Latest Statements");
+    expect(heads[1]).toContain("Company Research");
+    expect(heads[2]).toContain("How the Members Voted");
   });
 
   it("has its four sections in this order", () => {

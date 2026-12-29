@@ -1,4 +1,5 @@
-// web/lib/queries/front.ts: what the front page (/, #152) reads, built from the reads that already exist: the policy
+// web/lib/queries/front.ts: what the front page (/, #152) reads, built from the reads that already exist: the company
+// boxes (lib/queries/research.ts), the policy
 // overview (each bank's latest decision with its votes and decision document), the freshness and next-meeting reads
 // of the shell, and, for each bank, the stored diff of its latest decision document with the numbers that changed.
 // Each bank's part fails on its own: one bank's failed read leaves the other's panel whole. Reads go through the
@@ -9,6 +10,7 @@ import { changesModel, numbersModel, type ChangesModel, type NumbersModel } from
 import { readMeetingDiff, readMeetingPage, readNumbersBase } from "@/lib/queries/meeting";
 import { readPolicyOverview, type LatestDecision, type PolicyOverview } from "@/lib/queries/overview";
 import type { Bank } from "@/lib/queries/policy";
+import { readCompanyResearch, type CompanyResearch } from "@/lib/queries/research";
 import { readFreshness, readNextMeetings, type Read } from "@/lib/queries/shell";
 import type { FieldPolicyRow } from "@/lib/queries/api";
 
@@ -58,11 +60,13 @@ export type Front = {
   next: Awaited<ReturnType<typeof readNextMeetings>>;
   fed: BankChanges;
   rbi: BankChanges;
+  /** The "Company Research" boxes (lib/queries/research.ts); each one fails on its own. */
+  research: CompanyResearch;
 };
 
 export async function readFront(): Promise<Front> {
-  const [overview, freshness, next] = await Promise.all([readPolicyOverview(), readFreshness(), readNextMeetings()]);
+  const [overview, freshness, next, research] = await Promise.all([readPolicyOverview(), readFreshness(), readNextMeetings(), readCompanyResearch()]);
   const policies = overview.fieldPolicy.ok ? overview.fieldPolicy.rows : null;
   const [fed, rbi] = await Promise.all([bankChanges("Fed", overview.fed, policies), bankChanges("RBI", overview.rbi, policies)]);
-  return { overview, freshness, next, fed, rbi };
+  return { overview, freshness, next, fed, rbi, research };
 }

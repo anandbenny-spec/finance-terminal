@@ -150,14 +150,20 @@ function row(r: CallGuidanceRow, i: number, citations: readonly AiCitationRow[],
   };
 }
 
+const byPeriod = (a: CallGuidanceRow, b: CallGuidanceRow) =>
+  (b.target_end ?? "").localeCompare(a.target_end ?? "") || a.metric.localeCompare(b.metric) || (a.vintage_date ?? "").localeCompare(b.vintage_date ?? "");
+const isScored = (r: CallGuidanceRow) => r.outcome === "delivered" || r.outcome === "missed";
+
+/** The scored targets (delivered or missed), latest target period first: the record's first table, and the front page's box. */
+export function scoredTargets(rows: readonly CallGuidanceRow[]): CallGuidanceRow[] {
+  return [...rows].sort(byPeriod).filter(isScored);
+}
+
 /** The table's rows in two groups: scored targets first (delivered or missed, latest period first), then pending and not-scored ones. */
 export function guidanceGroups(rows: readonly CallGuidanceRow[], citations: readonly AiCitationRow[], pages: readonly CitationPageRow[]): GuidanceGroups {
   const index = pageIndex(pages);
-  const byPeriod = (a: CallGuidanceRow, b: CallGuidanceRow) =>
-    (b.target_end ?? "").localeCompare(a.target_end ?? "") || a.metric.localeCompare(b.metric) || (a.vintage_date ?? "").localeCompare(b.vintage_date ?? "");
-  const sorted = [...rows].sort(byPeriod);
-  const scored = sorted.filter((r) => r.outcome === "delivered" || r.outcome === "missed");
-  const other = sorted.filter((r) => !(r.outcome === "delivered" || r.outcome === "missed"));
+  const scored = scoredTargets(rows);
+  const other = [...rows].sort(byPeriod).filter((r) => !isScored(r));
   return {
     scored: scored.map((r, i) => row(r, i, citations, index)),
     other: other.map((r, i) => row(r, i, citations, index)),

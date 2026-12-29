@@ -17,4 +17,13 @@ describe("Section", () => {
     expect(heading).not.toBeNull();
     expect(heading![1].split(" ")).toContain("scroll-mt-16");
   });
+
+  it("starts a note with a capital, whatever computed it (/accuracy's period)", () => {
+    const out = renderToStaticMarkup(
+      <Section id="module-policy" title="RBI and Fed policy tracker" note="last 30 days">
+        <p>body</p>
+      </Section>,
+    );
+    expect(out).toContain(">Last 30 days</span>");
+  });
 });
