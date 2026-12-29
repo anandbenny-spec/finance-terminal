@@ -780,3 +780,207 @@ def test_a_reply_reads_as_market_wide_only_with_many_companies_all_inside_the_ye
     assert ica.market_wide(year, *y) is None
     assert "companies" in ica.market_wide(year[:5], *y)
     assert "inside" in ica.market_wide(year + [action("ZQOLD", "INE9ZQO01019", D(2024, 5, 1), "Bonus 1:1")], *y)
+
+
+# ---------------------------------------------------------------------------------------- #689's review, 29 Dec 2026
+def recent_rows():
+    """Other companies' rows inside the weekly window (NOW less 60 days)."""
+    return [action(f"ZQF{i:03d}", f"INE9ZF{i:03d}011", D(2026, 12, 1), "Dividend - Rs 1 Per Share") for i in range(60)]
+
+
+class WeeklySource(ActionSource):
+    def __init__(self, reply=None):
+        super().__init__()
+        self.reply = reply                                   # what the corporate-actions API answers, if not the rows
+        self.rows = []
+
+    def __call__(self, req):
+        if self.reply is not None and urlsplit(str(req.url)).path.endswith("/api/corporates-corporateActions"):
+            self.asked.append({})
+            return self.reply()
+        return super().__call__(req)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("reply", [
+    lambda: httpx.Response(500),
+    lambda: httpx.Response(200, json=[]),
+    lambda: httpx.Response(200, json=recent_rows()[:3]),
+    lambda: httpx.Response(200, text="<html>busy</html>"),
+    lambda: httpx.Response(200, json={"error": "busy"}),
+    lambda: httpx.Response(200, json=[{k: v for k, v in r.items() if k != "subject"} for r in recent_rows()]),
+], ids=["http-500", "empty", "short", "a-page", "not-a-list", "no-subjects"])
+def test_a_weekly_run_that_did_not_read_its_window_fails(s3, reply):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    tr = go(WeeklySource(reply), ica.IpoCorporateActions, CA, workflow="weekly")
+    assert tr[0] == "checks_failed", checks(tr)
+    assert not checks(tr)["lists_read"]["passed"] and "wasn't read" in checks(tr)["lists_read"]["detail"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("empty_year", [2020, 2026])
+def test_a_backfill_year_that_comes_back_empty_fails(s3, empty_year):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    src = ActionSource()
+    real = src.__class__.__call__
+
+    def answer(req):
+        if "to_date=" in str(req.url) and str(req.url).split("to_date=")[1][6:10] == str(empty_year):
+            return httpx.Response(200, json=[])
+        return real(src, req)
+
+    tr = go(answer, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
+    assert tr[0] == "checks_failed" and f"{empty_year}: 0 rows" in checks(tr)["lists_read"]["detail"]
+    src.asked.clear()
+    tr = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))        # the same day, NSE answering properly again
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert [a["to_date"][6:] for a in src.asked] == [str(empty_year)]      # only the bad stored reply is asked for again
+
+
+def test_the_kept_sessions_never_change_behind_the_newest_one():
+    """A daily run wants only sessions after the newest stored price, so a session must be kept from the day it happens:
+    none may join the list later (the anniversary windows did, #689's review)."""
+    for listed in (D(2019, 3, 4), D(2020, 2, 28), D(2021, 1, 8), D(2022, 5, 17), D(2024, 11, 13), D(2022, 1, 3)):
+        full = lp.kept_sessions(listed, D(2027, 1, 20))
+        for last in calendars.sessions(CAL, listed, D(2027, 1, 20))[260:]:
+            assert lp.kept_sessions(listed, last) == {d: w for d, w in full.items() if d <= last}, (listed, last)
+
+
+@pytest.mark.db
+def test_daily_runs_store_every_session_of_an_anniversary_window(s3, monkeypatch):
+    import sys
+    q("delete from ipo.issue where symbol like 'ZQ%%' and symbol <> 'ZQALPHA'")
+    listed = D(2019, 3, 5)
+    before = D(2021, 2, 19)
+    window = calendars.sessions(CAL, D(2021, 2, 1), lp.anniversary(listed, 2))[-6:]
+    src = Source()
+
+    def evening(d):
+        return datetime(d.year, d.month, d.day, 16, tzinfo=UTC)
+
+    q("update ops.task_run set started_at = '2018-01-01' where task_key = %s", PRICES)    # other tests' runs
+    monkeypatch.setattr(sys.modules[__name__], "NOW", evening(before))
+    assert go(src, lp.IpoListingPrices, PRICES, since=D(2019, 1, 1), until=before)[0] == "success"
+    for d in calendars.sessions(CAL, calendars.next_session(CAL, before), window[-1]):
+        monkeypatch.setattr(sys.modules[__name__], "NOW", evening(d))
+        assert go(src, FileStore, "test.ipo_price_files", since=d, until=d)[0] == "success"
+        monkeypatch.setattr(lp, "newest_stored_session", lambda db, d=d: d)
+        tr = go(src, lp.IpoListingPrices, PRICES, workflow="daily")
+        assert tr[0] == "success", tr[3] or tr[2]
+        q("update ops.task_run set started_at = %s where id = (select max(id) from ops.task_run where task_key = %s)",
+          NOW, PRICES)
+    assert set(window) <= {r[1] for r in prices()}
+
+
+def halved_on(monkeypatch, ica, ex: list):
+    """Closes that halve on `ex[0]`, so a 1:1 bonus of that date passes the price check."""
+    monkeypatch.setattr(ica.IpoCorporateActions, "_close", lambda self, f, out, iid, d:
+                        (DEC(200), DEC(200)) if d < ex[0] else (DEC(101), DEC(101)))
+
+
+def bonus_rows(symbol="ZQALPHA"):
+    return q("""select a.ex_date, a.subject, a.status, a.factor, a.reason from ipo.corporate_action a
+                join ipo.issue i on i.id = a.issue_id where i.symbol = %s order by a.ex_date, a.subject""", symbol)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("workflow", ["weekly", "backfill"])
+@pytest.mark.parametrize("revised", [(D(2026, 12, 1), "Bonus Issue 1:1"), (D(2026, 12, 3), "Bonus 1:1"),
+                                     (D(2026, 12, 1), "BONUS 1:1")], ids=["reworded", "redated", "recased"])
+def test_an_action_nse_no_longer_carries_keeps_no_factor(s3, monkeypatch, workflow, revised):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    ex = [D(2026, 12, 1)]
+    halved_on(monkeypatch, ica, ex)
+    src = WeeklySource()
+
+    def run_with(day, subject):
+        ex[0] = day
+        src.rows = [action("ZQALPHA", "INE9ZQA01011", day, subject)] + recent_rows()
+        q("delete from ops.http_cache where url like '%%corporates-corporateActions%%'")
+        tr = go(src, ica.IpoCorporateActions, CA, workflow=workflow, since=D(2019, 1, 1) if workflow == "backfill" else None)
+        assert tr[0] == "success", tr[3] or tr[2]
+        return tr
+
+    run_with(D(2026, 12, 1), "Bonus 1:1")
+    tr = run_with(*revised)
+    got = bonus_rows()
+    assert [r[3] for r in got if r[2] == "applied"] == [DEC("0.5")], got
+    old = next(r for r in got if (r[0], r[1]) == (D(2026, 12, 1), "Bonus 1:1"))
+    assert old[2:4] == ("held", None) and "no longer in NSE's record" in old[4]
+    assert "ZQALPHA 2026-12-01 bonus" in checks(tr)["gone"]["detail"]
+    assert run_with(*revised)[1] == 0                                                # and then it stays
+    run_with(D(2026, 12, 1), "Bonus 1:1")                                            # NSE carries it again
+    assert [(r[1], r[3]) for r in bonus_rows() if r[2] == "applied"] == [("Bonus 1:1", DEC("0.5"))]
+
+
+@pytest.mark.db
+def test_a_company_a_run_did_not_read_keeps_its_rows(s3, monkeypatch):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    halved_on(monkeypatch, ica, [D(2026, 12, 1)])
+    src = WeeklySource()
+    src.rows = [action("ZQALPHA", "INE9ZQA01011", D(2026, 12, 1), "Bonus 1:1")] + recent_rows()
+    assert go(src, ica.IpoCorporateActions, CA, workflow="weekly")[0] == "success"
+    q("update ipo.issue set isin = null where symbol = 'ZQALPHA'")                   # no longer followed
+    src.rows = recent_rows()
+    assert go(src, ica.IpoCorporateActions, CA, workflow="weekly")[0] == "success"
+    assert [r[2] for r in bonus_rows()] == ["applied"]
+
+
+@pytest.mark.db
+def test_one_action_is_never_applied_twice_even_when_the_old_row_was_not_read_again(s3, monkeypatch):
+    """A weekly run reads 60 days: a row NSE re-dated from before them into them can't be seen to be gone."""
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    old, new = D(2026, 10, 22), D(2026, 11, 2)                                       # the window starts on 27 Oct
+    ex = [old]
+    halved_on(monkeypatch, ica, ex)
+    src = WeeklySource()
+    src.rows = [action("ZQALPHA", "INE9ZQA01011", old, "Bonus 1:1")] + recent_rows()
+    assert go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))[0] == "success"
+    src.rows = [action("ZQALPHA", "INE9ZQA01011", new, "Bonus 1:1")] + recent_rows()
+    ex[0] = new
+    tr = go(src, ica.IpoCorporateActions, CA, workflow="weekly")
+    assert tr[0] == "checks_failed" and "ZQALPHA bonus 2026-10-22 and 2026-11-02" in checks(tr)["one_per_action"]["detail"]
+    assert [(r[0], r[2]) for r in bonus_rows()] == [(old, "applied")]                # rolled back: the last good rows stay
+    q("delete from ops.http_cache where url like '%%corporates-corporateActions%%'")
+    tr = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))                   # a backfill reads both dates
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert [(r[0], r[2]) for r in bonus_rows()] == [(old, "held"), (new, "applied")]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("year", [2017, 2019, 2026])
+def test_a_benchmark_history_year_with_no_close_fails(s3, year):
+    src = Source()
+
+    def answer(req):
+        if req.url.path.endswith("getHistoricaldatatabletoString") and f"-{year}','endDate'" in req.content.decode():
+            return httpx.Response(200, json=[])
+        return src(req)
+
+    tr = go(answer, ib.IpoBenchmark, BENCH, since=D(2017, 1, 1))
+    assert tr[0] == "checks_failed" and f"history {year}: no close" in checks(tr)["files_read"]["detail"]
+
+
+@pytest.mark.db
+def test_a_row_nse_dropped_does_not_stop_a_hand_added_one(s3, monkeypatch, tmp_path):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    ex = D(2026, 12, 1)
+    halved_on(monkeypatch, ica, [ex])
+    src = WeeklySource()
+    src.rows = [action("ZQALPHA", "INE9ZQA01011", ex, "Bonus 1:1")] + recent_rows()
+    assert go(src, ica.IpoCorporateActions, CA, workflow="weekly")[0] == "success"
+    src.rows = recent_rows()                                                        # NSE drops it
+    assert go(src, ica.IpoCorporateActions, CA, workflow="weekly")[0] == "success"
+    monkeypatch.setattr(ica, "REVIEW_FILE", review(tmp_path, """
+        added:
+          - {symbol: ZQALPHA, ex_date: 2026-12-01, kind: bonus, subject: "Bonus 1:1 (circular)", factor: 0.5,
+             reason: r, source: s, approved: me}
+        """))
+    monkeypatch.setattr(ica.bh, "url_for", lambda ex_, d: (None, "https://example.invalid/bhav"))
+    from ft.jobs.fetch import Fetcher
+    raw = q("select max(id) from core.raw_file")[0][0]
+    monkeypatch.setattr(Fetcher, "stored", lambda self, url, **kw: type("G", (), {"raw_file_id": raw})()
+                        if url.endswith("/bhav") else None)
+    tr = go(src, ica.IpoCorporateActions, CA, workflow="weekly")
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert [(r[1], r[3]) for r in bonus_rows() if r[2] == "applied"] == [("Bonus 1:1 (circular)", DEC("0.5"))], checks(tr)

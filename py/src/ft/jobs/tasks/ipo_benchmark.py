@@ -96,7 +96,10 @@ class IpoBenchmark(Task):
                                  headers=HISTORY_HEADERS, media_type="application/json", ext="json",
                                  content_date=min(date(y, 12, 31), last))
                     body = got.body if got.body is not None else f.read(got.raw_file_id)
-                    for d, c in ix.parse_history(body).items():
+                    closes = ix.parse_history(body)
+                    if not closes and calendars.sessions(CALENDAR, date(y, 1, 1), min(date(y, 12, 31), last)):
+                        out.failed.append(f"history {y}: no close in the reply")
+                    for d, c in closes.items():
                         if d <= last:
                             out.history[d] = (c, got.raw_file_id)
                 except (FetchError, ValueError) as e:

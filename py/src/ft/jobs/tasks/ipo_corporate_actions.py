@@ -17,6 +17,9 @@ without an ISIN, from a per-issue read, belongs to that issue. Ex-dates before t
 kinds with a price factor (split, bonus, consolidation, demerger, rights) and an "other" that may change the price; a
 dividend, merger, buyback or meeting notice gets no row (returns are price only, §5.5).
 
+A stored row that a later read of its ex-date no longer carries (NSE reworded or re-dated it) keeps no factor: `held`, so
+one action is never applied twice. A weekly run whose window isn't read fails; so does a backfill year that reads nothing.
+
 Factors, as `equity.corporate_actions` computes them (Spec 02A §5.2): the ratio's for a split, bonus or consolidation;
 the ex-date's pre-open price over the previous close for a demerger; TERP for a rights issue. One ex-date's factors are
 multiplied and checked against the closes either side (`actions.plausible`): passed, each is `applied`; else `held`,
@@ -28,7 +31,10 @@ is one missing from NSE's record: it passes through the same ratio and price che
 file is the stored bhavcopy of the first session on the new shares, and it loses its factor once NSE's record has the action.
 
 Checks, B blocking, W warning:
-- (B) `lists_read`: every request asked for was read as a JSON list;
+- (B) `lists_read`: every request asked for was read as a JSON list of actions, and every market-wide range held many;
+- (B) `one_per_action`: no issue has two applied actions of one kind within `SAME_ACTION` days (a row re-dated from before
+  a weekly run's window into it can't be seen to be gone: a backfill reads both dates);
+- (W) `gone`: stored rows this run stopped applying, all named;
 - (B) `ratios_exact`: every split, bonus and consolidation factor equals its ratio exactly (12 places);
 - (W) `route`: market-wide or per issue, and why;
 - (W) `held`: the held factors with their reasons;
@@ -71,6 +77,7 @@ SHOWN = 12
 REVIEW_FILE = Path(__file__).resolve().parents[4] / "config" / "ipo" / "corporate_actions.yaml"
 ADDED = "added by hand"                  # how an added action's reason starts, applied or held
 RETIRED = f"{ADDED}, no longer used: its entry was removed or NSE's record now has the action"
+GONE = "no longer in NSE's record: a later read of its ex-date doesn't carry this row"
 SAME_ACTION = timedelta(days=30)         # NSE's row of the same kind this near an added action's ex-date is that action
 MOVE = Decimal(5) / 3                    # up by two thirds, or down by 40%: a missing 1:1 bonus or 1:2 split halves the price
 
@@ -145,10 +152,19 @@ def _ratio(p: ac.Parsed) -> Decimal | None:
     return None
 
 
-def market_wide(rows: object, start: date, end: date) -> str | None:
-    """None if `rows` reads as a market-wide reply for start..end, else why not."""
+def unreadable(rows: object) -> str | None:
+    """None if `rows` reads as a list of actions, else why not. A reply whose fields NSE renamed must not read as
+    "no actions"."""
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         return "the reply isn't a JSON list of actions"
+    lost = sum(1 for r in rows if parse_day(r.get("exDate")) is None or not ac.clean(str(r.get("subject") or "")))
+    return f"{lost} of {len(rows)} rows have no ex-date or subject" if lost * 2 > len(rows) else None
+
+
+def market_wide(rows: object, start: date, end: date) -> str | None:
+    """None if `rows` reads as a market-wide reply for start..end, else why not."""
+    if why := unreadable(rows):
+        return why
     symbols = {str(r.get("symbol") or "") for r in rows} - {""}
     if len(rows) < MARKET_MIN_ROWS or len(symbols) < MARKET_MIN_SYMBOLS:
         return f"{len(rows)} rows from {len(symbols)} companies (a market-wide year needs {MARKET_MIN_ROWS} from " \
@@ -212,6 +228,7 @@ class Fetched:
     reviewed: list[str] = field(default_factory=list)    # reviewed entries used
     unused: list[str] = field(default_factory=list)      # reviewed entries not used, with why
     waiting: set[tuple] = field(default_factory=set)     # added actions this run couldn't build: a stored row stays
+    gone: list[str] = field(default_factory=list)        # NSE rows this run stopped applying
 
 
 @register
@@ -253,7 +270,7 @@ class IpoCorporateActions(Task):
             probe = (start, today)
         try:
             rows, raw = self._get(f, {"index": "equities", "from_date": f"{probe[0]:%d-%m-%Y}",
-                                      "to_date": f"{probe[1]:%d-%m-%Y}"}, reuse=backfill)
+                                      "to_date": f"{probe[1]:%d-%m-%Y}"}, reuse=backfill, wide=probe)
             why = market_wide(rows, *probe)
         except (FetchError, ValueError) as e:
             if self._refused(e, out, "the market-wide request"):
@@ -264,14 +281,15 @@ class IpoCorporateActions(Task):
             self._keep(out, rows, raw, by_key)
             if backfill:
                 for y in range(start.year, today.year + 1):
-                    a, b = date(y, 1, 1), min(date(y, 12, 31), today)
+                    b = min(date(y, 12, 31), today)
+                    a = min(date(y, 1, 1), b - WEEKLY_BACK)    # early January too asks for a range that can't be empty
                     if (a, b) == probe:
                         continue
                     try:
                         got, raw = self._get(f, {"index": "equities", "from_date": f"{a:%d-%m-%Y}",
-                                                 "to_date": f"{b:%d-%m-%Y}"}, reuse=True)
-                        bad = market_wide(got, a, b) if got else None
-                        if bad and got:
+                                                 "to_date": f"{b:%d-%m-%Y}"}, reuse=True, wide=(a, b))
+                        bad = market_wide(got, a, b)
+                        if bad:
                             out.failed.append(f"{y}: {bad}")
                             continue
                         self._keep(out, got, raw, by_key)
@@ -279,8 +297,9 @@ class IpoCorporateActions(Task):
                         if self._refused(e, out, str(y)):
                             return out
                         out.failed.append(f"{y}: {str(e)[:80]}")
-        elif not backfill:
+        elif not backfill:                   # the window is all a weekly run reads: unread, the run has read nothing
             out.route = f"no market-wide read ({why}); a weekly run makes no per-issue requests"
+            out.failed.append(f"the weekly window {probe[0]} to {probe[1]} wasn't read: {why}")
         else:
             out.route = f"per issue: the market-wide request for {probe[0]} to {probe[1]} gave {why}"
             for i in out.issues.values():
@@ -314,7 +333,7 @@ class IpoCorporateActions(Task):
         except FetchError:
             pass
 
-    def _get(self, f, params: dict, reuse: bool = False) -> tuple[list, int]:
+    def _get(self, f, params: dict, reuse: bool = False, wide: tuple[date, date] | None = None) -> tuple[list, int]:
         kept = f.stored(str(httpx.URL(NSE_API, params=params)), source="nse") if reuse else None
         if kept is not None and kept.fetched_at.astimezone(INDIA).date() != self.today:
             kept = None
@@ -326,8 +345,12 @@ class IpoCorporateActions(Task):
                 rows = json.loads(body)
                 if isinstance(rows, dict) and isinstance(rows.get("data"), list):
                     rows = rows["data"]
-                if not isinstance(rows, list):
-                    raise ValueError(f"the reply isn't a JSON list ({len(body)} bytes)")  # noqa: TRY004 - a page, not a type error
+                why = unreadable(rows)
+                if kept is not None and attempt == 1 and (why or (wide and market_wide(rows, *wide))):
+                    kept = None                          # a stored reply that doesn't read: ask again
+                    continue
+                if why:
+                    raise ValueError(f"{why} ({len(body)} bytes)")
                 return rows, got.raw_file_id
             except FetchError as e:
                 if attempt == 2 or e.status not in (401, 403):
@@ -357,6 +380,7 @@ class IpoCorporateActions(Task):
             ex = parse_day(r.get("exDate"))
             subject = ac.clean(str(r.get("subject") or ""))
             if ex is None or not subject:
+                out.unread += [f"{i.symbol}: a row with no ex-date or subject" for i in matches]
                 continue
             p = ac.parse_subject(subject, _face(r.get("faceVal")))
             named = by_symbol.get(str(r.get("symbol") or "").strip())
@@ -416,7 +440,8 @@ class IpoCorporateActions(Task):
             iid = found[0].id
             days = [a.ex_date for a in out.actions if a.issue_id == iid and a.kind == r.kind]
             days += [d for (d,) in f.db.execute("""select ex_date from ipo.corporate_action where issue_id = %s and kind = %s
-                      and coalesce(not starts_with(reason, %s), true)""", (iid, r.kind, ADDED)).fetchall()]
+                      and coalesce(not starts_with(reason, %s), true) and reason is distinct from %s""",
+                                             (iid, r.kind, ADDED, GONE)).fetchall()]
             if any(abs(d - r.ex_date) <= SAME_ACTION for d in days):
                 out.unused.append(f"{r.name}: NSE's record has it now, so its row is used; delete the entry")
                 continue
@@ -534,12 +559,20 @@ class IpoCorporateActions(Task):
                            (w.factor, w.status, w.reason, *k))
                 n += 1
         wanted = {(w.issue_id, w.ex_date, w.kind, w.subject) for w in f.wants} | f.waiting
-        for k, (_, _, reason) in stored.items():          # an added row whose entry went, or that NSE's own row replaces:
-            if (reason or "").startswith(ADDED) and reason != RETIRED and k not in wanted \
-                    and (f.since is None or k[1] >= f.since):   # it keeps no factor (the job role can't delete here)
-                n += tx.execute("""update ipo.corporate_action set factor = null, status = 'held', reason = %s
-                                    where issue_id = %s and ex_date = %s and kind = %s and subject = %s""",
-                                (RETIRED, *k)).rowcount
+        # A stored row this run should have found and didn't keeps no factor (the job role can't delete here): NSE reworded
+        # or re-dated it, or an added row's entry went or NSE's own row replaces it. Only rows the run read for: an issue it
+        # followed, and on a weekly run an ex-date inside its window.
+        for k, (_, _, reason) in stored.items():
+            if k in wanted or k[0] not in f.issues or (f.since is not None and k[1] < f.since):
+                continue
+            why = RETIRED if (reason or "").startswith(ADDED) else GONE
+            if reason == why:
+                continue
+            n += tx.execute("""update ipo.corporate_action set factor = null, status = 'held', reason = %s
+                                where issue_id = %s and ex_date = %s and kind = %s and subject = %s""",
+                            (why, *k)).rowcount
+            if why == GONE:
+                f.gone.append(f"{f.issues[k[0]].symbol} {k[1]} {k[2]}: {k[3]}")
         return n
 
     # ------------------------------------------------------------------ checks (same transaction)
@@ -557,10 +590,20 @@ class IpoCorporateActions(Task):
                             from p where c0 > 0 and (%(since)s::date is null or p.trade_date >= %(since)s))
                select issue_id, d0, trade_date, c0, close, x from m where x > %(up)s or x < 1 / %(up)s
                 order by trade_date, issue_id""", {"ids": list(f.issues), "since": f.since, "up": MOVE}).fetchall()]
+        twice = [f"{f.issues[i].symbol} {kind} {a} and {b}" for i, kind, a, b in tx.execute(
+            """select a.issue_id, a.kind, a.ex_date, b.ex_date from ipo.corporate_action a
+                 join ipo.corporate_action b on b.issue_id = a.issue_id and b.kind = a.kind
+                  and (b.ex_date, b.subject) > (a.ex_date, a.subject) and b.ex_date - a.ex_date <= %s
+                where a.status = 'applied' and b.status = 'applied' and a.issue_id = any(%s)
+                order by a.ex_date, a.issue_id""", (SAME_ACTION.days, list(f.issues))).fetchall()]
         return [
             Check("lists_read", not f.failed, _names(f.failed) if f.failed else "every request read"),
             Check("ratios_exact", not f.inexact, _names(f.inexact) if f.inexact else "every ratio factor exact"),
+            Check("one_per_action", not twice, ("applied twice, so a backfill must read both dates: " + _names(twice))
+                  if twice else "no action applied twice"),
             Check("route", True, f.route, blocking=False),
+            Check("gone", not f.gone, ("no longer in NSE's record, so no factor: " + "; ".join(f.gone)) if f.gone
+                  else "every stored row read again is still there", blocking=False),
             Check("held", not held, (f"{applied} applied; held: " + _names(held)) if held
                   else f"{applied} applied, none held", blocking=False),
             Check("reviewed", not f.unused, "; ".join(

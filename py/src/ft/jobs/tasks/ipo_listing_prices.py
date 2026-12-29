@@ -68,6 +68,7 @@ from ft.jobs.tasks.equity_prices import CALENDAR, last_closed_session
 DAILY_SESSIONS = 274                     # sessions 0 to 273
 ANNIVERSARIES = (2, 3, 4, 5)
 ANNIVERSARY_SESSIONS = 6
+ANNIVERSARY_SPAN = timedelta(days=20)    # calendar days that always hold the six sessions
 LISTING_DAY_SHARE = Decimal("0.98")
 PREV_CLOSE_BAND = Decimal("0.005")
 CONFIG = Path(__file__).resolve().parents[4] / "config" / "ipo" / "listing_prices.yaml"
@@ -107,7 +108,10 @@ def anniversary(d: date, years: int) -> date:
 
 
 def kept_sessions(listed: date, last: date) -> dict[date, bool]:
-    """The sessions §5.6 keeps for an issue listed on `listed`, up to `last`: date -> is_weekly."""
+    """The sessions §5.6 keeps for an issue listed on `listed`, up to `last`: date -> is_weekly.
+
+    A session is in the list from the day it happens: no later `last` adds one before it. A daily run depends on that, as it
+    wants only sessions after the newest stored price. So an anniversary's six are counted on the calendar ahead of it."""
     if last < listed:
         return {}
     days = calendars.sessions(CALENDAR, listed, last)
@@ -126,11 +130,12 @@ def kept_sessions(listed: date, last: date) -> dict[date, bool]:
                     out[d] = True
     for k in ANNIVERSARIES:
         a = anniversary(listed, k)
-        if a > last:
+        if a - ANNIVERSARY_SPAN > last:
             break
-        upto = [d for d in days if d <= a][-ANNIVERSARY_SESSIONS:]
+        upto = calendars.sessions(CALENDAR, max(listed, a - ANNIVERSARY_SPAN), a)[-ANNIVERSARY_SESSIONS:]
         for d in upto:
-            out.setdefault(d, False)
+            if d <= last:
+                out.setdefault(d, False)
     return dict(sorted(out.items()))
 
 
