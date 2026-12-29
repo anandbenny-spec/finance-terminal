@@ -286,6 +286,26 @@ def test_constant_currency_growth_has_no_filed_figure_wherever_the_statement_say
     assert (o.outcome, o.reason, o.counted, o.forecast_ok) == ("not_scored", "no_filed_figure", False, False)
 
 
+def test_a_company_that_speaks_in_constant_currency_has_no_revenue_growth_scored():
+    """The fault: Infosys's "2% to 3%" carried no such words in its own quote, and was shown "above the range" against rupee
+    growth. The phrase is the company's, from its calls, so the statement needn't repeat it."""
+    rows = [pl(0, "year", D(2024, 3, 31), 3800, 380), pl(1, "year", D(2025, 3, 31), 4000, 400, owners=300),
+            pl(2, "year", Q4, 4600, 500, owners=360)]
+    growth = stmt(metric="revenue_growth", kind="range", low=2, high=5, quote="we keep the guidance at 2% to 5%")
+    up = stmt(metric="revenue", kind="direction", direction="increase", unit=None, quote="we expect to grow our top line")
+    faster = stmt(metric="revenue_growth", kind="direction", direction="increase", unit=None, quote="growth will be higher")
+    cc = replace(company(rows), constant_currency=True)
+    for s in (growth, up, faster):
+        assert one(company(rows), s).outcome != "not_scored", s.quote            # the same statement, scored without the phrase
+        o = one(cc, s)
+        assert (o.outcome, o.reason, o.counted, o.forecast_ok) == ("not_scored", "no_filed_figure", False, False), s.quote
+    # a rupee amount and a profit figure don't turn on the exchange rate the speaker used
+    amount = one(cc, stmt(metric="revenue", kind="point", value=4600, unit="inr"))
+    assert (amount.outcome, amount.reason) == ("delivered", None)
+    profit = one(cc, stmt(metric="pat_growth", kind="floor", value=10))
+    assert (profit.outcome, profit.reason) == ("delivered", None)
+
+
 def test_words_that_only_contain_cc_or_currency_are_still_scored():
     rows = [pl(1, "year", D(2025, 3, 31), 4000, 400), pl(2, "year", Q4, 4600, 500)]
     for quote in ("we will succeed in growing 10% in a currency-stable year", "accounts receivable growth steady; revenue +10%"):
