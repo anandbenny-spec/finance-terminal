@@ -1,5 +1,5 @@
 // The installable app: Chrome's install criteria, the icons' real pixel sizes, and no offline caching.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { GET as icon192 } from "./app-icon-192.png/route";
 import { GET as icon512 } from "./app-icon-512.png/route";
@@ -32,14 +32,18 @@ describe("web app manifest", () => {
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([side, side]);
   });
 
-  it("registers no service worker, so nothing is kept for offline use", () => {
+  // Replaces "registers no service worker" (Anand asked for phone alerts, 30 Dec 2026). What that test protected still holds.
+  it("keeps nothing for offline use: one service worker, for the admin's alerts, that never answers a page request", () => {
     const root = new URL("../", import.meta.url);
     const sources = ["app", "components", "lib"].flatMap((dir) =>
       readdirSync(new URL(`${dir}/`, root), { recursive: true, encoding: "utf8" })
         .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
-        .map((f) => new URL(`${dir}/${f}`, root)),
+        .map((f) => `${dir}/${f}`),
     );
-    expect(sources.filter((f) => /serviceWorker/.test(readFileSync(f, "utf8")))).toEqual([]);
-    expect(existsSync(new URL("public/sw.js", root))).toBe(false);
+    expect(sources.filter((f) => /serviceWorker/.test(readFileSync(new URL(f, root), "utf8")))).toEqual(["lib/admin/phone-alerts.ts"]);
+    expect(readdirSync(new URL("public/", root))).toEqual(["sw.js"]);
+    const worker = readFileSync(new URL("public/sw.js", root), "utf8");
+    expect([...worker.matchAll(/addEventListener\("(\w+)"/g)].map((m) => m[1])).toEqual(["push", "notificationclick"]);
+    expect(worker).not.toMatch(/\bfetch\b|\bcaches\b|indexedDB|importScripts|\bon(fetch|install|activate)\b/);
   });
 });

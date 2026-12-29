@@ -25,3 +25,8 @@ description = "Storage S3 secret access key assigned in an env file or script"
 regex = '''STORAGE_SECRET_ACCESS_KEY\s*[=:]\s*['"]?([A-Za-z0-9/+=]{20,})'''
 secretGroup = 1
 keywords = ["storage_secret_access_key"]
+
+# False positives, each with its reason (CLAUDE.md §4).
+[allowlist]
+description = "RFC 8291's published example (web/ops/alerts/push.test.ts): a public test vector, not anyone's secret"
+regexes = ['''BTBZMqHH6r4Tts7J_aSIgg''']
