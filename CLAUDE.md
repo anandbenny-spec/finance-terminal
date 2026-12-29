@@ -193,6 +193,8 @@ cd web && npm ci && npm run lint && npm run build          # plus the typecheck 
   states use `StateNote`, so no panel is ever blank. Gated fields render through `<Gated>`. AI blocks are marked
   (`AIBlock`) and cited (`CitationChip`, with the quote rebuilt from stored text).
 - Navigation lists live modules only; one shortcut (⌘K / Ctrl K). WCAG 2.2 AA; no sideways page scroll at 320 px.
+- **Check every dropdown option at 375 px (Anand, 29 Dec 2026; #706),** not only the one the page opens on: there the
+  opening period fitted, while the Change column was cut off in 16 others.
 - **The look (Anand, 28–29 Oct 2026; Design 01 §1.1, §1.17, §4.1, §5.5):** the terminal look for the frame and data
   views, a calmer reading layout for what people read; dark mode all black, header bars and outlines carrying the panel
   edges (dark is the default; the light theme is a switch in the top bar, `ThemeSwitch`); `/` leads with What changed; the sidebar stays in view and new destinations
