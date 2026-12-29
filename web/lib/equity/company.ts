@@ -226,6 +226,18 @@ export function metricByPeriod(rows: readonly CompanyMetricRow[], key: string, k
   return out;
 }
 
+const CASH_YEARS = 5;
+
+/** The latest five financial years the metrics cover, newest first, each on the basis its figures were computed on. */
+export function cashYears(metrics: readonly CompanyMetricRow[]): { end: string; basis: string }[] {
+  const byEnd = new Map<string, string>();
+  for (const m of metrics) if (m.metric_key === "cash_conversion" && m.period_kind === "year") byEnd.set(m.period_end, m.basis);
+  return [...byEnd]
+    .sort(([a], [b]) => (a < b ? 1 : -1))
+    .slice(0, CASH_YEARS)
+    .map(([end, basis]) => ({ end, basis }));
+}
+
 /** True where a family's EV-based figures do not apply (Brief §6.3; the views also say so per row). */
 export function isLender(family: string | null | undefined): boolean {
   return family === "lender" || family === "insurer";

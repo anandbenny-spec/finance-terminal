@@ -67,6 +67,12 @@ NON_OPERATING = {"lender": "N/A: not meaningful for a lender", "insurer": "N/A: 
 # the metrics Brief §6.3 and the card mark not meaningful for lenders and insurers
 OPERATING_ONLY = ("ebit_derived", "ebit_margin", "invested_capital", "sales_to_capital", "roic", "debt",
                   "cash_and_investments", "debt_to_equity", "fcf", "ev", "ev_ebit_ttm", "ev_sales_ttm")
+# cash conversion (Brief §8 ideas row 6): cash from operations against profit, for operating companies only. A lending
+# arm's loans run through operating cash flow, so it means nothing for lenders, insurers or `mixed` groups.
+CASH_KEYS = ("cash_conversion", "cash_conversion_5y", "cfo_5y", "pat_5y", "cfo_addback", "cfo_addback_5y",
+             "cfo_remainder", "cfo_remainder_5y", "receivables_change", "inventories_change")
+CASH_YEARS = 5
+LENDING_REASON = "N/A: not meaningful where lending is part of the business"
 FORMAT_NAMES = {"ind_as": "Ind AS", "bank": "Bank", "nbfc": "NBFC", "insurer_life": "Life insurer",
                 "insurer_general": "General insurer"}
 LINES = {
@@ -81,7 +87,8 @@ LINES = {
     "interest_earned": "interest earned", "interest_expended": "interest expended", "roa_filed": "return on assets",
     "segment_assets_total": "total segment assets", "gnpa_ratio": "the gross NPA ratio",
     "nnpa_ratio": "the net NPA ratio", "cet1_ratio": "the CET1 ratio", "at1_ratio": "the additional tier 1 ratio",
-    "shares_outstanding": "shares outstanding",
+    "shares_outstanding": "shares outstanding", "dna": "depreciation and amortisation",
+    "trade_receivables": "trade receivables", "inventories": "inventories",
 }
 # lines a balance sheet that has them all omits when there is nothing to report: taken as none, noted
 ABSENT_IS_NONE = frozenset({"share_of_associates", "bank_balances_other", "current_investments",
@@ -503,6 +510,7 @@ def _years(out: Out, book: Book, d: Data, na: str | None) -> None:
             else:
                 out.put(key, basis, "year", end, lambda c, fn=fn, a=args, o=opening: fn(c, *a, o))
     _fcf(out, book, na)
+    _cash(out, book, na or (LENDING_REASON if d.company.family == "mixed" else None))
 
 
 def _cagr(c: Calc, book: Book, basis: str, fy: Fin, n: int, breaks: list[Break]) -> Decimal:
@@ -608,6 +616,59 @@ def _fcf(out: Out, book: Book, na: str | None) -> None:
                 raise Held("The previous year's and half-year's cash flows aren't both filed on the same basis.")
             return _fcf_of(c, fy) - _fcf_of(c, h0) + _fcf_of(c, h1)
         out.put("fcf", basis, "ttm", end, fn)
+
+
+def _addback(c: Calc, f: Fin) -> Decimal:
+    return c.take(f, "dna") + c.take(f, "finance_cost")
+
+
+def _remainder(c: Calc, f: Fin) -> Decimal:
+    return c.take(f, "cfo") - c.take(f, "pat") - _addback(c, f)
+
+
+def _window(book: Book, basis: str, end: date) -> list[Fin]:
+    rows = [book.get(basis, "year", month_end(end, -12 * i)) for i in range(CASH_YEARS - 1, -1, -1)]
+    if any(r is None for r in rows):
+        raise Held("The five financial years aren't all filed on one basis.")
+    return rows
+
+
+def _over_profit(cfo: Decimal, pat: Decimal) -> Decimal:
+    if pat <= 0:
+        raise Held("Profit is zero or negative, so a ratio to it means nothing.")
+    return ratio(cfo, pat)
+
+
+def _change(c: Calc, book: Book, basis: str, end: date, col: str) -> Decimal:
+    """The rise in a balance-sheet line over the financial year (a rise is positive)."""
+    now = c.take(_instant(book, basis, end, "end"), col)
+    return now - c.take(_instant(book, basis, month_end(end, -12), "start"), col)
+
+
+def _cash(out: Out, book: Book, na: str | None) -> None:
+    for end in book.ends("year"):
+        basis = book.basis_at("year", end)
+        fy = book.get(basis, "year", end)
+        if na:
+            for key in CASH_KEYS:
+                out.na(key, basis, "year", end, na)
+            continue
+        out.put("cash_conversion", basis, "year", end,
+                lambda c, f=fy: _over_profit(c.take(f, "cfo"), c.take(f, "pat")))
+        out.put("cfo_addback", basis, "year", end, lambda c, f=fy: _addback(c, f))
+        out.put("cfo_remainder", basis, "year", end, lambda c, f=fy: _remainder(c, f))
+        for key, col in (("receivables_change", "trade_receivables"), ("inventories_change", "inventories")):
+            out.put(key, basis, "year", end, lambda c, b=basis, e=end, col=col: _change(c, book, b, e, col))
+
+        def total(c, fn, name, b=basis, e=end):
+            return _sum(c, _window(book, b, e), fn, name)
+
+        out.put("cfo_5y", basis, "year", end, lambda c: total(c, _col("cfo"), "cfo_5y"))
+        out.put("pat_5y", basis, "year", end, lambda c: total(c, _col("pat"), "pat_5y"))
+        out.put("cfo_addback_5y", basis, "year", end, lambda c: total(c, _addback, "cfo_addback_5y"))
+        out.put("cfo_remainder_5y", basis, "year", end, lambda c: total(c, _remainder, "cfo_remainder_5y"))
+        out.put("cash_conversion_5y", basis, "year", end,
+                lambda c: _over_profit(total(c, _col("cfo"), "cfo"), total(c, _col("pat"), "pat")))
 
 
 def _instants(out: Out, book: Book, na: str | None) -> None:
