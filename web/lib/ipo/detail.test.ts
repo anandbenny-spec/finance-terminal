@@ -10,6 +10,9 @@ import {
   issueDataTo,
   issueListed,
   niftyIpoMissing,
+  niftyIpoNote,
+  NIFTY_IPO_AFTER,
+  NIFTY_IPO_NONE,
   performanceRows,
   relativePoints,
   splitParts,
@@ -168,6 +171,8 @@ describe("the price lines", () => {
     const early = [price({ trade_date: "2016-06-01", close: 50, rel: 100, nifty_50_rel: 100, nifty_ipo_rel: null })];
     expect(niftyIpoMissing(early)).toBe(true);
     expect(niftyIpoMissing([])).toBe(false);
+    expect(niftyIpoNote(early)).toBe(NIFTY_IPO_AFTER);
+    expect(niftyIpoNote([price({ trade_date: "2023-06-01", close: 50 })])).toBe(NIFTY_IPO_NONE);
     expect(niftyIpoMissing(prices)).toBe(false);
     expect(chartSeries(early, "nifty50").map((series) => series.id)).toEqual(["company", "nifty-50"]);
   });

@@ -49,7 +49,7 @@ const SELECT =
   "h-8 min-h-6 min-w-6 max-w-full rounded-sm border border-line-input bg-raised px-2 text-read md:text-data text-ink-1 focus-visible:outline-2 focus-visible:outline-highlight";
 
 const RETURNS_NOTE =
-  "Returns are price only, measured from the first day's closing price, with the issue price beside it. Issue size is derived: shares valued at the final price. IPOs listed only on BSE aren't covered.";
+  "Returns are price only, measured from the first day's closing price, with the issue price beside it. Issue size is derived: shares valued at the final price. IPOs listed only on BSE aren't covered. Nifty IPO values before 19 Jul 2024 are back-calculated by NSE Indices.";
 
 function Dash() {
   return (

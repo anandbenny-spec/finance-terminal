@@ -7,7 +7,10 @@
 --   isn't the first price anywhere, Spec 03 §5.2).
 -- - A listed issue with no final ok book (AWL, HGINFRA) shows no subscription figure: book_state 'held' (Spec 03 §5.4).
 -- - niftyindices suppressed: the Nifty IPO figures go. yfinance suppressed: the Nifty 50 figures go.
--- - bse suppressed: the statistics go, because they count recovered issues, which rest on BSE's list.
+-- - bse suppressed: the statistics go, because they count recovered issues, which rest on BSE's list, and so does 'BSE'
+--   in api.ipo.exchanges.
+-- - A company whose stored closes ended more than 20 sessions ago shows no latest return ('Stopped trading'). Old issues
+--   keep one close a week, so its true last trading day isn't stored: last_traded stays null until a job writes it.
 -- Decided by Claude (standing delegation, 24 Oct 2026): the last three only tighten.
 
 ------------------------------------------------------------------ api.ipos
@@ -15,6 +18,11 @@ create view api.ipos with (security_invoker = true) as
 with sw as (
   select not exists (select 1 from core.source where key = 'niftyindices' and is_suppressed) as nifty_ipo,
          not exists (select 1 from core.source where key = 'yfinance' and is_suppressed) as nifty_50
+), cut as (
+  -- The 21st newest session with a stored price (ft/ipo/returns.py's 'ended' rule).
+  select (select d.trade_date from (select distinct p.trade_date from ipo.price p
+                                     where p.trade_date > (select max(x.trade_date) - 120 from ipo.price x)) d
+           order by d.trade_date desc offset 20 limit 1) as session
 )
 select i.slug, i.company, i.symbol, i.status, i.opened as open_date, i.closed as close_date, i.listed_on as listing_date,
        i.price_low, i.price_high, i.final_price as issue_price, i.lot_size, i.issue_rupees, i.nse_industry as industry,
@@ -26,10 +34,13 @@ select i.slug, i.company, i.symbol, i.status, i.opened as open_date, i.closed as
                  case when i.bse_first then 'Listed on BSE first' else 'Not calculated for this issue' end)
             else coalesce(i.listing_note, case when i.final_price is null then 'No issue price is recorded' end)
        end as listing_note,
-       r.value as return_listing, ri.value as return_issue, r.on_date as return_date,
-       case when sw.nifty_ipo then r.excess_nifty_ipo end as excess_nifty_ipo,
-       case when sw.nifty_50 then r.excess_nifty_50 end as excess_nifty_50,
-       case when i.status <> 'listed' or r.state = 'ok' then null
+       case when not c.stopped then r.value end as return_listing,
+       case when not c.stopped then ri.value end as return_issue,
+       case when not c.stopped then r.on_date end as return_date,
+       case when sw.nifty_ipo and not c.stopped then r.excess_nifty_ipo end as excess_nifty_ipo,
+       case when sw.nifty_50 and not c.stopped then r.excess_nifty_50 end as excess_nifty_50,
+       case when c.stopped then 'Stopped trading'
+            when i.status <> 'listed' or r.state = 'ok' then null
             when not c.compared then case when i.bse_first then 'Listed on BSE first' else 'Not calculated for this issue' end
             else case r.state when 'ended' then 'Stopped trading' when 'held' then 'Held while a share action is checked'
                               when 'missing' then 'Not traded' when 'pending' then 'Not reached yet' end
@@ -37,8 +48,11 @@ select i.slug, i.company, i.symbol, i.status, i.opened as open_date, i.closed as
        i.now_symbol, i.last_traded
 from ipo.issue i
 cross join sw
+cross join cut
 cross join lateral (
-  select i.status = 'listed' and exists (select 1 from ipo.return_value v where v.issue_id = i.id) as compared
+  select i.status = 'listed' and exists (select 1 from ipo.return_value v where v.issue_id = i.id) as compared,
+         i.status = 'listed' and coalesce(
+           (select max(x.trade_date) from ipo.price x where x.issue_id = i.id) < cut.session, false) as stopped
 ) c
 left join ipo.price p on p.issue_id = i.id and p.trade_date = i.listed_on
 left join ipo.return_value r on r.issue_id = i.id and r.base = 'listing_close' and r.horizon = 'latest'
@@ -59,6 +73,8 @@ cross join lateral (
                   else 'none' end
            when nb.state = 'broken' then 'held'
            when nb.state = 'ok' then case when fb.book_date = nb.book_date then 'final' else 'live' end
+           -- An empty newest book after a day with figures: held, not "no book".
+           when exists (select 1 from ipo.subscription_book k where k.issue_id = i.id and k.state <> 'empty') then 'held'
            else 'none'
          end as book_state
 ) b
@@ -71,7 +87,10 @@ where i.status <> 'withdrawn';
 
 ------------------------------------------------------------------ api.ipo
 create view api.ipo with (security_invoker = true) as
-select a.*, i.isin, i.exchanges, i.registrar, i.lead_managers, i.face_value, i.split_kind,
+select a.*, i.isin,
+       case when exists (select 1 from core.source x where x.key = 'bse' and x.is_suppressed)
+            then array_remove(i.exchanges, 'BSE') else i.exchanges end as exchanges,
+       i.registrar, i.lead_managers, i.face_value, i.split_kind,
        i.fresh_shares, i.fresh_rupees, i.ofs_shares, i.ofs_rupees,
        i.allotment_on as allotment_date, i.refund_on as refund_date, i.demat_on as demat_date,
        case when not s.off then i.prospectus_url end as prospectus_url,
@@ -102,14 +121,17 @@ with sw as (
   select not exists (select 1 from core.source where key = 'niftyindices' and is_suppressed) as nifty_ipo,
          not exists (select 1 from core.source where key = 'yfinance' and is_suppressed) as nifty_50
 )
-select i.slug, r.base, r.on_date, r.horizon, r.state, r.value,
-       case when sw.nifty_ipo then r.nifty_ipo end as nifty_ipo,
-       case when sw.nifty_50 then r.nifty_50 end as nifty_50,
-       case when sw.nifty_ipo then r.excess_nifty_ipo end as excess_nifty_ipo,
-       case when sw.nifty_50 then r.excess_nifty_50 end as excess_nifty_50
+select i.slug, r.base, case when not g.gone then r.on_date end as on_date, r.horizon,
+       case when g.gone then 'ended' else r.state end as state, case when not g.gone then r.value end as value,
+       case when sw.nifty_ipo and not g.gone then r.nifty_ipo end as nifty_ipo,
+       case when sw.nifty_50 and not g.gone then r.nifty_50 end as nifty_50,
+       case when sw.nifty_ipo and not g.gone then r.excess_nifty_ipo end as excess_nifty_ipo,
+       case when sw.nifty_50 and not g.gone then r.excess_nifty_50 end as excess_nifty_50
 from ipo.return_value r
 join ipo.issue i on i.id = r.issue_id
+join api.ipos a on a.slug = i.slug
 cross join sw
+cross join lateral (select r.horizon = 'latest' and a.return_note is not distinct from 'Stopped trading' as gone) g
 where i.status <> 'withdrawn';
 
 ------------------------------------------------------------------ api.ipo_prices
@@ -131,7 +153,7 @@ create view api.ipo_years with (security_invoker = true) as
 with sw as (
   select not exists (select 1 from core.source where key = 'yfinance' and is_suppressed) as nifty_50
 ), newest as (
-  select max(trade_date) as session from ipo.benchmark
+  select max(trade_date) as session from ipo.price
 )
 select a.slug, a.company, a.symbol, a.now_symbol, a.listing_date, a.industry, a.issue_price,
        case when c.compared then p.close end as listing_close,

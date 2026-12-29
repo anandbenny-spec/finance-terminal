@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { IpoDetail, type IpoFoot } from "@/components/ipo/IpoDetail";
 import { IpoPriceChart } from "@/components/ipo/IpoPriceChart";
 import { EN_DASH } from "@/lib/format";
-import { NIFTY_IPO_AFTER, ONE_DAY_BOOK, ONE_DAY_NOT_FINAL, RELATIVE_NOTE, SPLIT_NOTE } from "@/lib/ipo/detail";
+import { NIFTY_IPO_AFTER, NIFTY_IPO_NONE, ONE_DAY_BOOK, ONE_DAY_NOT_FINAL, RELATIVE_NOTE, SPLIT_NOTE } from "@/lib/ipo/detail";
 import type { IpoDetailRow, IpoPriceRow, IpoReturnRow, IpoSubscriptionRow } from "@/lib/queries/api";
 import { bannedWordsIn } from "@/tests/banned-words";
 
@@ -538,7 +538,9 @@ describe("returns and the price chart", () => {
     ];
     const markup = renderToStaticMarkup(<IpoPriceChart prices={prices} name="Orkla India" />);
     const body = text(markup);
-    expect(body).toContain(NIFTY_IPO_AFTER);
+    // These prices are from 2025, so "starts after this listing" would be false.
+    expect(body).toContain(NIFTY_IPO_NONE);
+    expect(body).not.toContain(NIFTY_IPO_AFTER);
     expect(markup).not.toContain('aria-label="Index"');
     expect(body).toContain("112.00");
     expect(body).not.toContain("1.12");
