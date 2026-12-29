@@ -37,15 +37,19 @@ projected …", "from 7.0 per cent in the June policy"). A projection sentence t
 for `projection_extraction` (AI, B7 part 2), which re-reads the stored text (`read_projections`) and checks the
 model's periods and figures with the same grammar (`target_dates`, `quoted_pairs`). A sentence
 saying "it" is read only in the shape "For <period>, it is projected at N per cent" straight after a sentence about
-one measure; any other quarter or half figure the regex won't read is listed too (`_about`). Two figures for one
-period are both held back and `projection_stated_twice` warns.
+one measure; any other quarter or half figure the regex won't read is listed too (`_about`). "it is expected that"
+stands for no measure, so it isn't such an "it". Two figures for one period are both held back and
+`projection_stated_twice` warns. A wording the reader doesn't know may leave nothing to list, so the task also warns
+when a period the meeting before gave is missing (`dropped_periods`).
 """
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from itertools import pairwise
 from urllib.parse import parse_qs, urlsplit
 
 from lxml import etree
@@ -532,7 +536,8 @@ _STORED_BY_NAME = re.compile(r"\b(?:CPI|headline)\s+inflation\b|\bGDP\s+growth\b
 # "For Q1:2023-24, it is projected at 7.2 per cent (Chart 2)." (30 Sep 2022, #705) names its period but not what it
 # projects. "it" is read only in this whole shape, straight after a sentence about one measure: anywhere else it may
 # stand for something else (exports, the current account deficit), so the sentence is listed instead.
-_IT_SAYS = re.compile(r"\bit\s+" + _CLAIM, re.IGNORECASE)
+# "it is expected that …" only opens a clause: its "it" stands for no period's figure.
+_IT_SAYS = re.compile(r"\bit\s+(?!(?:is|has\s+been)\s+(?:\w+\s+){0,2}?expected\s+that\b)" + _CLAIM, re.IGNORECASE)
 _IT_SHAPE = re.compile(r"\s*(?:\d{1,3}\.\s+)?For\s+(?:" + _PERIOD.pattern + r"),\s+it\s+is\s+(?:now\s+)?projected\s+at\s+"
                        + _NUM.format(i=1) + r"\s*per\s*cent(?:\s*\(Chart\s+\w+\))?\s*\.?\s*", re.IGNORECASE)
 _RESPECTIVELY = re.compile(r"(?P<periods>(?:Q[1-4]|H[12])(?:\s?:\s?" + _FY + r")?(?:,\s*(?:Q[1-4]|H[12]))*\s+and\s+"
@@ -805,6 +810,39 @@ def subject_at(text: str, sentence: tuple[int, int], pos: int) -> str | None:
     if last is None or _SKIP_SUBJECT.search(text[max(s, last.start() - 12):min(e, last.end() + 12)]):
         return None
     return "gdp" if last.lastgroup == "gdp" else "cpi"
+
+
+_HALVES = {"H1": ("Q1", "Q2"), "H2": ("Q3", "Q4")}
+
+
+def dropped_periods(meetings: Mapping[date, set[tuple[str, str]]]) -> dict[date, list[tuple[str, str]]]:
+    """By decision date, what the previous meeting with projections gave and this one should give again and doesn't
+    (#705). `meetings`: what each meeting with at least one projection gives, as ('cpi' | 'gdp', 'Q1 2023-24').
+
+    Not counted as dropped:
+    - a period that ended before the meeting;
+    - a half whose quarters still running are all given;
+    - a quarter now given only inside its half, with neither quarter of the half given (April and December 2019,
+      October and December 2020);
+    - GDP for a period ending with the fiscal year the meeting is in, at a January to March meeting (no February
+      resolution from 2019 to 2026 gives the current year's last quarter or second half)."""
+    out: dict[date, list[tuple[str, str]]] = {}
+    for before, day in pairwise(sorted(meetings)):
+        for variable, label in sorted(meetings[before] - meetings[day]):
+            period, fy = label.split(" ")
+            end = target_dates(label)[1]
+            if end < day or (variable == "gdp" and day.month <= 3 and end == date(day.year, 3, 31)):
+                continue
+            given = {other for v, other in meetings[day] if v == variable}
+            if period in _HALVES:
+                running = [f"{q} {fy}" for q in _HALVES[period] if target_dates(f"{q} {fy}")[1] >= day]
+                if all(q in given for q in running):
+                    continue
+            elif any(period in quarters and f"{half} {fy}" in given and not any(f"{q} {fy}" in given for q in quarters)
+                     for half, quarters in _HALVES.items()):
+                continue
+            out.setdefault(day, []).append((variable, label))
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- parse

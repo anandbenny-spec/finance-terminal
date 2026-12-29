@@ -30,7 +30,9 @@ diff against the previous meeting's resolution, a rate row per instrument it sta
 sentence's span, the votes, the CPI and GDP projections (core.forecast, vintage = the decision date; a target the
 regex reads replaces an AI-extracted row for it, since policy.ai_batch's projection_extraction is only the fallback
 where the regex failed), and the meeting
-marked `held` and published with its document. If the previous meeting's resolution isn't stored, it's stored too,
+marked `held` and published with its document. A period the previous meeting with projections gave and a meeting
+doesn't, over every stored meeting, warns until it's there (`projection_period_missing`;
+rbi_resolution.dropped_periods). If the previous meeting's resolution isn't stored, it's stored too,
 unpublished, as the diff's base and for the change. The baseline's changes come from its own decision sentences.
 The first SDF row's change is measured against the reverse repo it replaced as the corridor floor (+40 bps on 8 Apr
 2022), with a `crosscheck` note. A corridor rate the resolution says it moved "from" a value other than the
@@ -1285,6 +1287,7 @@ class RbiDocuments(Task):
                     warn.setdefault(c.name, []).append(c.detail)
         for name in WARN_CHECKS:
             out.append(Check(name, name not in warn, "; ".join(warn.get(name, [])), blocking=False))
+        out.append(self._periods_missing(tx, f.meetings))
         if self.result.get("gate") is not None:
             out.append(self.result["gate"])
 
@@ -1320,6 +1323,25 @@ class RbiDocuments(Task):
         if f.workflow != "watch":
             out.append(Check("documents_missing", not f.not_found, "; ".join(f.not_found), blocking=False))
         return out
+
+    @staticmethod
+    def _periods_missing(tx, meetings: list[Meeting]) -> Check:
+        """(W) `projection_period_missing` (rbi_resolution.dropped_periods). Over every stored meeting, not only the ones
+        this run loaded: a warning resolves when a later run passes it, so one about the run's own meetings alone would
+        close at the next daily run with the figure still missing. Stored rows, so one the AI fallback filled counts."""
+        variables = {key: variable for variable, key in SERIES.items()}
+        gives: dict[date, set[tuple[str, str]]] = {}
+        for day, key, label in tx.execute(
+                """select f.vintage_date, s.key, f.target_label from core.forecast f
+                     join core.series s on s.id = f.series_id
+                     join core.document d on d.id = f.document_id
+                    where s.key = any(%s) and d.event_id = any(%s)""",
+                (list(variables), [m.event_id for m in meetings])).fetchall():
+            gives.setdefault(day, set()).add((variables[key], label))
+        dropped = rbi_resolution.dropped_periods(gives)
+        return Check("projection_period_missing", not dropped, "; ".join(
+            f"{_day(day)}: no " + ", ".join(f"{variable.upper()} {label}" for variable, label in periods)
+            + " (the meeting before gave it)" for day, periods in sorted(dropped.items())), blocking=False)
 
     def counts(self, f: Fetched) -> dict:
         outcomes: list[Outcome] = self.result["outcomes"]

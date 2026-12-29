@@ -410,6 +410,58 @@ def test_every_it_sentence_with_a_quarter_figure_is_read_as_the_right_measure_or
     assert read == 4                                       # the one shape, with and without "now" and "(Chart 2)"
 
 
+@pytest.mark.parametrize("clause", ["it is expected that", "it is also expected that", "it has been expected that"])
+def test_it_is_expected_that_is_not_an_it_that_stands_for_a_figure(clause):
+    """The review of 98a2ad9: the pronoun rule listed the whole sentence, so its named quarters were lost."""
+    said = ("CPI inflation for Q1:2042-43 is projected at 4.0 per cent and Q2 at 4.4 per cent, and "
+            f"{clause} food prices will ease.")
+    assert figures(said) == ({("cpi", "Q1 2042-43"): "4.0", ("cpi", "Q2 2042-43"): "4.4"}, [])
+    # A quarter's figure under it, naming nothing the reader stores, is still listed, never dropped or filed.
+    after = f"For Q1:2042-43, {clause} it will be 7.2 per cent."
+    got, unparsed = figures(f"Real GDP growth for 2041-42 is projected at 7.0 per cent. {after}")
+    assert set(got) == {("gdp", "FY 2041-42")} and unparsed == [after]
+    # Another "it" claim in the same sentence still counts.
+    both = f"For Q1:2042-43, {clause} exports rise, and it is projected at 7.2 per cent."
+    assert figures(f"Real GDP growth for 2041-42 is projected at 7.0 per cent. {both}")[1] == [both]
+
+
+def meetings(*gives: tuple[date, str]) -> dict:
+    """{meeting date: {(variable, period)}} from "cpi Q1 2041-42, gdp FY 2041-42"."""
+    return {d: {tuple(x.split(" ", 1)) for x in what.split(", ")} for d, what in gives}
+
+
+@pytest.mark.parametrize(("before", "day", "now", "dropped"), [
+    # a period still running that isn't given again; one that has ended
+    ("cpi Q2 2041-42, cpi Q3 2041-42", date(2041, 8, 6), "cpi Q2 2041-42", ["cpi Q3 2041-42"]),
+    ("cpi Q1 2041-42, cpi Q2 2041-42", date(2041, 8, 6), "cpi Q2 2041-42", []),
+    ("gdp Q1 2041-42", date(2041, 6, 30), "cpi Q1 2041-42", ["gdp Q1 2041-42"]),      # it ends that day
+    # the other measure's figure for the same period doesn't stand in
+    ("gdp Q3 2041-42", date(2041, 8, 6), "cpi Q3 2041-42", ["gdp Q3 2041-42"]),
+    # a half given as its quarters: all those still running
+    ("cpi H2 2041-42", date(2041, 8, 6), "cpi Q3 2041-42, cpi Q4 2041-42", []),
+    ("cpi H2 2041-42", date(2041, 8, 6), "cpi Q3 2041-42", ["cpi H2 2041-42"]),
+    ("cpi H1 2041-42", date(2041, 8, 6), "cpi Q2 2041-42", []),                       # Q1 has ended
+    # a quarter given only inside its half; not once the half's other quarter is given without it
+    ("cpi Q3 2041-42", date(2041, 8, 6), "cpi H2 2041-42", []),
+    ("cpi Q3 2041-42", date(2041, 8, 6), "cpi H2 2041-42, cpi Q4 2041-42", ["cpi Q3 2041-42"]),
+    ("cpi Q3 2041-42", date(2041, 8, 6), "cpi H1 2041-42", ["cpi Q3 2041-42"]),
+    # GDP for the year the meeting is in, January to March only; never CPI, never next year
+    ("gdp FY 2041-42, gdp Q4 2041-42, gdp H2 2041-42", date(2042, 2, 8), "gdp Q1 2042-43", []),
+    ("cpi Q4 2041-42", date(2042, 2, 8), "cpi Q1 2042-43", ["cpi Q4 2041-42"]),
+    ("gdp Q1 2042-43", date(2042, 2, 8), "gdp Q2 2042-43", ["gdp Q1 2042-43"]),
+    ("gdp Q4 2041-42", date(2041, 12, 8), "gdp Q1 2042-43", ["gdp Q4 2041-42"]),
+])
+def test_a_period_the_meeting_before_gave_is_dropped_unless_it_ended_or_changed_form(before, day, now, dropped):
+    got = rr.dropped_periods(meetings((date(2041, 4, 6), before), (day, now)))
+    assert got == ({day: [tuple(x.split(" ", 1)) for x in dropped]} if dropped else {})
+
+
+def test_a_period_is_compared_only_with_the_meeting_just_before():
+    gives = meetings((date(2041, 4, 6), "cpi Q3 2041-42, cpi Q4 2041-42"), (date(2041, 6, 6), "cpi Q4 2041-42"),
+                     (date(2041, 8, 6), "cpi Q4 2041-42"))
+    assert rr.dropped_periods(gives) == {date(2041, 6, 6): [("cpi", "Q3 2041-42")]}
+
+
 def test_two_figures_for_one_quarter_are_held_back_and_a_check_says_so():
     body = CUT.replace("In the April policy, CPI inflation was projected",
                        "CPI inflation for Q1:2041-42 is projected at 5.0 per cent. CPI inflation for Q1:2041-42 is "
@@ -520,3 +572,12 @@ def test_no_saved_projection_for_a_quarter_is_dropped_in_silence():
             looked += 1
             assert any(s <= p.span[0] < e for p in r.projections) or (s, e) in r.unparsed, (d, sent)
     assert looked > 80
+
+
+def test_no_saved_meeting_drops_a_period_and_the_sep_2022_gap_would_be_seen():
+    """#705: the reader skipped 30 Sep 2022's Q1 2023-24 GDP and listed nothing. Only its absence showed it."""
+    gives = {d: {(p.variable, p.target_label) for p in r.projections} for d, r in saved() if r.projections}
+    assert len(gives) == 45 and rr.dropped_periods(gives) == {}
+    sep22, lost = date(2022, 9, 30), ("gdp", "Q1 2023-24")
+    assert lost in gives[sep22]
+    assert rr.dropped_periods({**gives, sep22: gives[sep22] - {lost}}) == {sep22: [lost]}
