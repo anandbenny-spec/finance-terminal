@@ -26,7 +26,10 @@ from typing import Any, TextIO
 LABEL = "counts-drop-approved"
 CHECK_NAME = "test"  # ci.yml's job, whose notices carry the counts
 TITLE = "Counts vs main"
-WAIT_SECONDS = 480  # a baseline job still running (main has just moved) gets this long to finish
+# A baseline job still queued or running (main has just moved) gets this long to finish. It must be longer than a whole test
+# job: at 480 a merge 9 minutes after another found no baseline, so main went red with every test passing, and then so did
+# every later pull request, each against that red commit (30 Dec 2026).
+WAIT_SECONDS = 2700
 POLL_SECONDS = 20
 
 

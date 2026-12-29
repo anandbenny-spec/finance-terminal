@@ -18,6 +18,7 @@ import {
   applyFilters,
   cellState,
   columnLabel,
+  shareCountDates,
   isActive,
   NO_FILTERS,
   peerGroups,
@@ -109,6 +110,7 @@ export function ScreenerView({
   };
   const growthShown = (fieldPolicy(policies, "equity.implied_growth")?.status ?? "hidden") !== "hidden";
   const roeShown = (fieldPolicy(policies, "equity.implied_roe")?.status ?? "hidden") !== "hidden";
+  const counts = shareCountDates(shown);
   const peerShown = rows.some((r) => r.peer_group_label);
 
   const numberColumn = (
@@ -299,6 +301,12 @@ export function ScreenerView({
           scroll
           empty={<StateNote kind="empty">No company matches these filters.</StateNote>}
         />
+        {counts && (
+          <p className="border-t border-line px-3 py-2 text-meta text-ink-2">
+            Market cap, P/B and EV/EBIT count every share issued, from each company&apos;s shareholding filing for {formatDate(counts.first)}
+            {counts.last !== counts.first && ` to ${formatDate(counts.last)}`}. P/E uses the results filing&apos;s count, as earnings per share does.
+          </p>
+        )}
       </Panel>
     </div>
   );

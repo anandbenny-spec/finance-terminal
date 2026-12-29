@@ -42,6 +42,14 @@ The new count is never estimated. A dividend paid before a rights issue holds th
 the filing's own profit and EPS imply. One of them within 15% is enough; when none that can be compared agrees, the count
 is held (`_sources_agree`). The checks above compare a filing only with the same company's other filings, so the same
 mistake filed twice could pass them. US companies are left out (`ft/equity/us_metrics.py` says why).
+
+**Two share counts for an Indian company** (Anand, 26 Dec 2026, #672 section 1; #679). Results filings leave out the shares
+an employee trust holds (Mahindra & Mahindra's is 10.1% short), and their EPS leaves them out too. So:
+- market cap, P/B and the EV figures use every share issued: the newest shareholding filing's total (`_full_count`);
+- P/E, `shares_today`, the DCF, the betas and implied ROE stay on the results filing's count. Market cap and P/B carry that
+  basis in their inputs as `on_results_count`, which `on_results_count()` reads for the last three.
+The shareholding filing counts a partly paid share as a whole one, so its total is held where that can't be ruled out
+(`_partly_paid`). A company with no usable shareholding filing keeps the results count for both, named by a warning.
 """
 from __future__ import annotations
 
@@ -804,12 +812,13 @@ def _within(filed: Decimal, other: Decimal) -> bool:
     return abs(filed / other - 1) <= SOURCE_GAP
 
 
-def _eps_source(f: Fin) -> dict | None:
+def _eps_source(f: Fin, count: Decimal | None = None) -> dict | None:
     """The count the filing's own row implies: profit to owners ÷ basic EPS (the period's weighted average). Where that
     profit line is missing or contradicts the profit for the period (`owners_disagree`), either line can still confirm
     the count, but neither can refute it: the profit is what's wrong (BSE and Nestlé India, #674). None when EPS tells
-    nothing: a line missing or zero, or an EPS too small for its rounding."""
-    n, eps, owners = f.values["shares_outstanding"], f.values.get("eps_basic"), owners_line(f, "pat_owners")
+    nothing: a line missing or zero, or an EPS too small for its rounding. `count` is the count to confirm, on the period
+    end's basis, when it isn't the filing's own."""
+    n, eps, owners = count or f.values["shares_outstanding"], f.values.get("eps_basic"), owners_line(f, "pat_owners")
     if eps is None or abs(eps) < EPS_LEAST:
         return None
     sure = owners is not None and not owners_disagree(f)
@@ -865,6 +874,94 @@ def _sources_agree(c: Calc, d: Data, f: Fin, t: date) -> None:
         raise Held(SOURCES_HELD[tuple(sources)])
 
 
+FULL_HELD = "The shareholding filing's share count agrees with neither the latest results filing nor its earnings per share."
+FULL_LABEL = "share count from the shareholding filing for "      # read by web/lib/equity/screener.ts
+PARTLY_PAID_GAP = Decimal("0.01")  # after a rights issue, a larger gap at the period end may be partly paid shares
+PARTLY_PAID_HELD = ("Some shares from a rights issue may be only partly paid, so the full share count can't be multiplied by "
+                    "the price of a fully paid share.")
+
+
+def _partly_paid(c: Calc, d: Data, f: Fin, t: date) -> None:
+    """The shareholding filing counts a partly paid share as a whole one; paid-up capital counts only the part paid. After
+    any rights issue on record, hold the full count while the two are over PARTLY_PAID_GAP apart at the results filing's
+    period end, or can't be compared. On dev: Adani Enterprises 5.4% at Dec 2025, Bharti Airtel 5% from 2021 to Dec 2025,
+    Grasim 2.4% in 2024, each closing once the calls were paid."""
+    if not any(a.kind == "rights" and a.ex_date <= t for a in d.actions):
+        return
+    near = _holding_source(d, f, t)
+    gap = abs(f.values["shares_outstanding"] / near["shares"] - 1) if near else None
+    c.extra["partly_paid_check"] = {"gap": str(gap.quantize(Decimal("0.0001"))) if near else None,
+                                    "as_of": near["as_of"] if near else None}
+    if gap is None or gap > PARTLY_PAID_GAP:
+        raise Held(PARTLY_PAID_HELD)
+
+
+COUNTS_GAP = Decimal("0.01")       # the two filings' counts of the same shares are within this: 0.155% at most on dev
+BEHIND_HELD = "New shares were issued around the date of the shareholding filing, so its share count may be out of date."
+COUNTED_HELD = ("The shareholding filing may already count a bonus, split or consolidation, so its share count can't be "
+                "adjusted for it.")
+
+
+def _on_one_basis(d: Data, h: Holding, f: Fin, n: Decimal, results: Decimal) -> None:
+    """SOURCE_GAP leaves room for a trust's shares, which only ever make the shareholding count the larger one, so a
+    smaller fault fits inside it (review of #710). Two shapes give it away, both counts on today's basis:
+    - the results count is the larger, and the shareholding filing isn't dated after it, or a share action falls between
+      the two: a merger or an issue came after the pattern, or the pattern on an ex-date is still on the old basis. A
+      later pattern may be smaller with no action: a buyback;
+      A merger on record between them is held outright;
+    - the filed total, not adjusted for the actions since its date, already is the results count: it carries them."""
+    if any(h.as_of < a.ex_date <= f.end and a.kind == "merger" for a in d.actions) or \
+            any(h.as_of < b.effective <= f.end and b.kind == "merger" for b in d.breaks):
+        raise Held(BEHIND_HELD)                                 # whatever the counts say: a trust's shares can hide the gap
+    if not _within(results, n):
+        return                                                  # a misfiled results count says nothing (EPS agreed)
+    between = any(a.kind in SHARE_KINDS and f.end < a.ex_date <= h.as_of for a in d.actions)
+    if (h.as_of <= f.end or between) and results > n * (1 + COUNTS_GAP):
+        raise Held(BEHIND_HELD)
+    if abs(n / h.total - 1) > COUNTS_GAP and abs(h.total / results - 1) <= COUNTS_GAP:
+        raise Held(COUNTED_HELD)
+
+
+def _full_count(c: Calc, d: Data, f: Fin, t: date) -> Decimal | None:
+    """Every share issued, today: the newest shareholding filing's total at or before `t`, after the share actions since
+    its date. The results filing's count or the one its EPS implies must agree within SOURCE_GAP, both brought to today's
+    basis; the holds for a rights issue and for an action under review apply. None: no shareholding filing dated within
+    HOLDING_DAYS before the results filing's period end, or later."""
+    usable = [h for h in d.holdings if h.total > 0 and f.end - timedelta(days=HOLDING_DAYS) <= h.as_of <= t]
+    if not usable:
+        return None
+    h = max(usable, key=lambda h: (h.as_of, h.order))
+    c.extra["shares_source"] = {"kind": "shareholding", "document_id": h.document_id, "as_of": h.as_of.isoformat(),
+                                "filed": str(h.total)}
+    _no_rights_since(c, d, f, t)
+    review = "A corporate action since the last filing is under review."
+    since_f, _ = _factor_span(d, f.end, t, review)
+    since_h, used = _factor_span(d, h.as_of, t, review)
+    c.extra["shares_source"]["factors"] = used
+    n = h.total / since_h
+    eps = _eps_source(f, n * since_f)
+    others = {"results": f.values["shares_outstanding"] / since_f, **({"eps": eps["shares"] / since_f} if eps else {})}
+    agree = [k for k, v in others.items() if _within(v, n)]
+    c.extra["shares_source"].update(agrees_with=agree, ratios={
+        k: str((v / n).quantize(Decimal("0.0001"))) for k, v in others.items()})
+    if not agree:
+        raise Held(FULL_HELD)
+    _on_one_basis(d, h, f, n, others["results"])
+    _partly_paid(c, d, f, t)
+    c.extra["label"] = FULL_LABEL + h.as_of.isoformat()    # the screener's note: the page formats the date
+    return n.quantize(Decimal(1))
+
+
+def on_results_count(row: tuple) -> tuple:
+    """A stored (value, held reason, inputs) of `market_cap` or `pb` on the results filing's share count: what the DCF,
+    the betas and implied ROE use (#679). A row without that basis (US companies, older rows) already is on it."""
+    inputs = row[2]
+    alt = (inputs or {}).get("on_results_count")
+    if alt is None:
+        return row
+    return Decimal(alt["value"]) if alt.get("value") is not None else None, alt.get("held"), inputs
+
+
 def _latest(book: Book, kind: str, upto: date, *, where=None) -> date | None:
     ends = [e for e in book.ends(kind, where=where) if e <= upto]
     return ends[-1] if ends else None
@@ -878,12 +975,14 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
     price = {"trade_date": t.isoformat(), "close": str(p.close)}
     M = "market"
 
+    rows = [f for f in book.rows.values() if f.end <= t and f.values.get("shares_outstanding")]
+    newest = max(rows, key=lambda f: (f.end, f.basis == "consolidated", f.kind == "quarter", f.order), default=None)
+
     def shares(c):
         """The newest filing's shares (its quarter row first) ÷ the share actions since its period end."""
-        rows = [f for f in book.rows.values() if f.end <= t and f.values.get("shares_outstanding")]
-        if not rows:
+        f = newest
+        if f is None:
             raise Held("No filing reports shares outstanding.")
-        f = max(rows, key=lambda f: (f.end, f.basis == "consolidated", f.kind == "quarter", f.order))
         filed = c.take(f, "shares_outstanding")
         _shares_agree(c, d, rows, f)
         _no_rights_since(c, d, f, t)
@@ -895,14 +994,38 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
     n_shares = out.put("shares_today", "none", M, t, shares)
     sh_held = out.held("shares_today", "none", M, t)
 
-    def mcap(c):
-        if n_shares is None:
-            raise Held(sh_held)
-        c.extra["price"] = price
-        c.extra["shares_today"] = str(n_shares)
-        return p.close * n_shares
+    # the market cap on the results filing's count: P/E's, and what the DCF, the betas and implied ROE read
+    results_cap = None if n_shares is None else p.close * n_shares
 
-    cap = out.put("market_cap", "none", M, t, mcap)
+    def on_results(value, held):
+        return {"value": str(value)} if held is None else {"held": held}
+
+    full = None
+
+    def mcap(c):
+        nonlocal full
+        full = None if newest is None else _full_count(c, d, newest, t)
+        if full is None:                            # no usable shareholding filing: the results filing's count
+            if n_shares is None:
+                raise Held(sh_held)
+            full = n_shares
+            c.extra["shares_source"] = {"kind": "results"}
+        c.extra["shares_today"] = str(full)
+        return p.close * full
+
+    def mcap_with_both(c):
+        if newest is not None:
+            c.extra["on_results_count"] = on_results(results_cap, sh_held)
+        try:
+            v = mcap(c)
+        except Held:
+            if n_shares is not None:                # the DCF still reads the close beside the results count's figure
+                c.extra["price"] = price
+            raise
+        c.extra["price"] = price
+        return v
+
+    cap = out.put("market_cap", "none", M, t, mcap_with_both)
     cap_held = out.held("market_cap", "none", M, t)
 
     # the last four quarters: those ending at the newest quarter filed (on any basis) up to the price date
@@ -921,7 +1044,7 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
     def need_cap(c):
         if cap is None:
             raise Held(cap_held)
-        c.extra["market_cap"] = {"value": str(cap), **price, "shares_today": str(n_shares)}
+        c.extra["market_cap"] = {"value": str(cap), **price, "shares_today": str(full)}
 
     def need_ttm():
         if tt_rows is None:
@@ -933,15 +1056,25 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
             raise Held("No balance sheet is filed.")
         return bs
 
-    def pe(c):
-        need_cap(c)
+    def pe(c):                                      # on the results count, as EPS is: neither counts a trust's shares
+        if results_cap is None:
+            raise Held(sh_held)
+        c.extra["market_cap"] = {"value": str(results_cap), **price, "shares_today": str(n_shares)}
         pat = _sum(c, need_ttm(), _col("pat_owners"), "pat_owners")
         if pat <= 0:
             raise Held("Loss-making: profit to owners over the last four quarters isn't positive.")
-        return ratio(cap, pat)
+        return ratio(results_cap, pat)
     out.put("pe_ttm", tt_basis, M, t, pe)
 
     def pb(c):
+        try:
+            eq = Calc().take(need_bs(), "equity_owners")
+            if eq <= 0:
+                raise Held("Equity to owners is zero or negative.")
+        except Held as h:
+            c.extra["on_results_count"] = on_results(None, sh_held or h.reason)
+        else:
+            c.extra["on_results_count"] = on_results(ratio(results_cap, eq) if results_cap is not None else None, sh_held)
         need_cap(c)
         eq = c.take(need_bs(), "equity_owners")
         if eq <= 0:
@@ -956,8 +1089,8 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
         lease = _lease_check(book, d, rules, t)
 
         def ev(c):
+            c.extra["lease_check"] = lease          # before the hold: the DCF reads it whatever holds the market cap
             need_cap(c)
-            c.extra["lease_check"] = lease
             if lease.get("material"):
                 raise Held("This company's lease payments are material against its EBIT, and results filings "
                            "don't report lease liabilities, so enterprise value would understate its debt.")
