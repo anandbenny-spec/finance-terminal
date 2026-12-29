@@ -25,14 +25,14 @@ describe("tap targets (#437)", () => {
     expect(classes).not.toContain("min-w-0");
   });
 
-  it("hides the wordmark's text below 360 px for a visitor and below 390 px only with the admin badge", () => {
+  it("hides the wordmark's text below 375 px for a visitor and below 412 px only with the admin badge", () => {
     const css = readWeb("app/globals.css").replace(/\/\*[\s\S]*?\*\//g, "");
     const rules = [...css.matchAll(/@media \(width < (\d+)px\)\s*\{\s*([^{]+)\{/g)]
       .filter(([, , selector]) => selector.includes(".topbar-wordmark-name"))
       .map(([, width, selector]) => [width, selector.trim()]);
     expect(rules).toEqual([
-      ["360", ".topbar-wordmark-name"],
-      ["390", "header:has([data-admin-badge]) .topbar-wordmark-name"],
+      ["375", ".topbar-wordmark-name"],
+      ["412", "header:has([data-admin-badge]) .topbar-wordmark-name"],
     ]);
   });
 

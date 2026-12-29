@@ -1,6 +1,7 @@
 // The web app manifest (served at /manifest.webmanifest): what lets Chrome on Android install the site as an app.
-// There is deliberately no service worker: nothing is cached on the phone for offline use, so the installed app can't
-// show saved figures as current (CLAUDE.md §1, accuracy rule). No notifications either.
+// Nothing is cached on the phone for offline use, so the installed app can't show saved figures as current (CLAUDE.md §1,
+// accuracy rule). The one service worker (public/sw.js) only shows the admin's phone alerts, and only the switch on /admin
+// registers it (Anand, 30 Dec 2026); app/manifest.test.ts refuses one that answers page requests or stores anything.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { MetadataRoute } from "next";

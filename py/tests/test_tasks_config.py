@@ -24,7 +24,7 @@ def test_repo_config_loads():
                           "us.metrics", "us.beta", "us.valuation", "us.snapshot", "cmdbar.log_retention",
                           "cmdbar.examples", "ipo.issues", "ipo.pipeline", "ipo.subscription",
                           "ipo.listing_prices", "ipo.benchmark",
-                          "ipo.corporate_actions"}
+                          "ipo.corporate_actions", "ipo.performance"}
     # the due-rule names are kept as tasks.yaml writes them (Prompt 01 A2)
     # a daily rule may add the decision-day catch-up (#158: `every 16 hours or fomc_catch_up`; test_catch_up_rules.py)
     assert tasks["policy.fed_documents"].rules == {"daily": "every 16 hours or fomc_catch_up", "watch": "fomc_decision_day"}
@@ -109,7 +109,7 @@ def test_build_tasks_configures_registered_classes_and_names_the_rest(tmp_path):
                                "equity.metrics", "equity.prices", "equity.rate_reactions", "equity.related_parties", "equity.results_reactions", "equity.segment_changes",
                                "equity.shareholding", "equity.snapshot", "equity.statements", "equity.universe",
                                "equity.valuation", "equity.valuation_inputs",
-                               "ipo.benchmark", "ipo.corporate_actions", "ipo.issues", "ipo.listing_prices", "ipo.pipeline",
+                               "ipo.benchmark", "ipo.corporate_actions", "ipo.issues", "ipo.listing_prices", "ipo.performance", "ipo.pipeline",
                                "ipo.subscription", "policy.ai_batch", "policy.calendar", "policy.market_series",
                                "policy.rate_cycles", "policy.rbi_documents", "site.quality_summary", "us.beta",
                                "us.corporate_actions", "us.filings", "us.metrics", "us.prices", "us.snapshot",

@@ -92,6 +92,12 @@ def prev_close_exceptions(path: Path | str | None = None) -> dict[str, str]:
     return out
 
 
+def first_listed_elsewhere(prev_close: Decimal, final_price: Decimal) -> bool:
+    """§5.2: a listing-day PREV_CLOSE more than 0.5% from the final price means the issue listed elsewhere first. The one
+    copy of the rule: this task warns with it, and `ipo.performance` gives such an issue no listing gain and no returns."""
+    return abs(prev_close - final_price) > final_price * PREV_CLOSE_BAND
+
+
 def _is_bhavcopy(body: bytes, d: date) -> bool:
     try:
         b = bh.parse_bhavcopy(body)
@@ -425,12 +431,12 @@ class IpoListingPrices(Task):
             if got is None or i.final_price is None or i.bse_first or got[0].prev_close is None:
                 continue
             pc = got[0].prev_close
-            if abs(pc - i.final_price) > i.final_price * PREV_CLOSE_BAND:
+            if first_listed_elsewhere(pc, i.final_price):
                 if i.symbol in known:
                     excepted.append(f"{i.symbol} ({pc} against {i.final_price}; a named exception)")
                     continue
                 off.append(f"{i.symbol} (final price {i.final_price}, listing-day PREV_CLOSE {pc})")
-        # every name, never cut short: IPO-05 computes no listing gain for an issue named here (#689's review, 27 Dec 2026)
+        # every name, never cut short: IPO-05 applies the same rule (#689's review, 27 Dec 2026)
         out.append(Check("prev_close", not off, ("more than 0.5% apart: " + ", ".join(off) if off
                          else "every listing-day PREV_CLOSE within 0.5% of the final price")
                          + (f"; {_names(excepted)}" if excepted else ""), blocking=False))
