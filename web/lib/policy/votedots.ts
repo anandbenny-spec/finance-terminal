@@ -42,6 +42,41 @@ export type DotPlot = {
   summary: string;
 };
 
+/** Rows (dot pitches) between two names that would otherwise share space: a name is one and a half pitches tall. */
+export const NAME_ROWS = 2;
+
+export type NameSpot = {
+  key: string;
+  member: string;
+  /** The dot the name reads from, in bps. */
+  at: number;
+  /** The name sits above the dot level this many pitches up. */
+  lift: number;
+  /** Which part of the name sits at `at`: its start, middle or end. */
+  anchor: "start" | "middle" | "end";
+};
+
+/**
+ * Where the dissenters' names go: above every dot a name runs over, reading from its own dot toward the middle of the
+ * axis, so none leaves the panel or covers a dot on a phone. A name is taken to run over half the axis (about the
+ * longest member's name at 320 px), and names that would share space stack.
+ */
+export function nameSpots(dots: readonly Dot[], min: number, max: number): NameSpot[] {
+  const reach = (max - min) / 2;
+  const mid = (min + max) / 2;
+  const placed: (NameSpot & { from: number })[] = [];
+  for (const d of dots.filter((x) => x.dissent)) {
+    const anchor = d.at > mid ? "end" : d.at < mid ? "start" : "middle";
+    const from = d.at - (anchor === "end" ? reach : anchor === "middle" ? reach / 2 : 0);
+    const clash = (lift: number) =>
+      placed.find((p) => p.from < from + reach && from < p.from + reach && Math.abs(p.lift - lift) < NAME_ROWS);
+    let lift = Math.max(...dots.filter((o) => o.at >= from && o.at <= from + reach).map((o) => o.level));
+    for (let other = clash(lift); other; other = clash(lift)) lift = other.lift + NAME_ROWS;
+    placed.push({ key: d.key, member: d.member, at: d.at, lift, anchor, from });
+  }
+  return placed.map(({ key, member, at, lift, anchor }) => ({ key, member, at, lift, anchor }));
+}
+
 /** "a 25 bps cut", "a 25 bps hike", "holding": a rate move in words, for the summary line. */
 function moveWords(bps: number): string {
   const d = direction(bps);

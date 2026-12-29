@@ -239,8 +239,8 @@ describe("All IPOs Together", () => {
   it("lists listing years newest first, as numbers, with All years selected", () => {
     const select = together.match(/<select[^>]*name="horizon-year"[^>]*>[\s\S]*?<\/select>/)?.[0] ?? "";
     const options = [...select.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((match) => match[1]);
-    expect(options).toEqual(["All years", "2024", "2016", "1000", "999", "beta"]);
-    expect(chosenOption(select)).toBe("All years");
+    expect(options).toEqual(["All Years", "2024", "2016", "1000", "999", "beta"]);
+    expect(chosenOption(select)).toBe("All Years");
   });
 
   it("shows the chosen year's stored row, found by its year, and the line under the count", () => {
@@ -502,7 +502,7 @@ describe("Every IPO", () => {
     expect(text(none)).toContain("No IPO matches these filters.");
     expect(none).toContain(PRICE_NOTE);
     const options = html({ years: FILTERS }).match(/<select[^>]*name="industry"[^>]*>[\s\S]*?<\/select>/)?.[0] ?? "";
-    expect([...options.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((match) => match[1])).toEqual(["All industries", "Banks", "Chemicals", "Unclassified"]);
+    expect([...options.matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((match) => match[1])).toEqual(["All Industries", "Banks", "Chemicals", "Unclassified"]);
   });
 
   it("states the price note and uses none of the verdict words beside a company", () => {

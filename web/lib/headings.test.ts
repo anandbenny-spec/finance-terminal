@@ -44,6 +44,64 @@ function problems(): string[] {
   return found;
 }
 
+/** Dropdown options that hold something else, by file and the text between the tags. */
+const ALLOWED_OPTIONS: Record<string, string> = {
+  "components/company/valuation/ScenarioControls.tsx {o.label}": "a percentage",
+  "components/ipo/IpoList.tsx {year}": "a year",
+  "components/ipo/IpoYears.tsx {year}": "a year",
+  "components/ipo/IpoYears.tsx {option}": "a year",
+  "components/policy/VotesOverTime.tsx {m.name}": "a member's own name",
+};
+
+/** A dropdown is a menu too: its options and group labels are capitalised like headings. */
+function lowOptions(): string[] {
+  const found: string[] = [];
+  for (const path of [join(web, "app"), join(web, "components")].flatMap(files)) {
+    const file = relative(web, path);
+    if (file === "components/ui/select.tsx") continue; // the primitive itself
+    const source = ts.createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const check = (inner: string, literal: boolean) => {
+      const passed = literal ? titleCase(inner) === inner : inner.includes("titleCase(");
+      if (!passed && !ALLOWED_OPTIONS[`${file} ${inner}`]) found.push(`${file}: ${inner}`);
+    };
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxElement(node) && /^(option|SelectItem)$/.test(node.openingElement.tagName.getText())) {
+        const inside = node.children.filter((c) => !(ts.isJsxText(c) && c.containsOnlyTriviaWhiteSpaces));
+        check(inside.map((c) => c.getText()).join("").replace(/\s+/g, " ").trim(), inside.every(ts.isJsxText));
+      }
+      if (ts.isJsxAttribute(node) && node.name.getText() === "label" && node.parent.parent.tagName.getText() === "optgroup") {
+        const value = node.initializer;
+        if (value && ts.isStringLiteral(value)) check(value.text, true);
+        else {
+          // A choice between written labels: each one is checked.
+          let written = 0;
+          const each = (n: ts.Node) => {
+            if (ts.isConditionalExpression(n)) {
+              for (const side of [n.whenTrue, n.whenFalse]) {
+                if (!ts.isStringLiteral(side)) continue;
+                written++;
+                check(side.text, true);
+              }
+            }
+            ts.forEachChild(n, each);
+          };
+          if (value) each(value);
+          if (written === 0) check(value?.getText() ?? "", false);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return found;
+}
+
+describe("dropdown options", () => {
+  it("have a capital on every main word, or go through titleCase", () => {
+    expect(lowOptions()).toEqual([]);
+  });
+});
+
 /** A StateNote's message is a sentence, so it ends like one. */
 function unfinished(): string[] {
   const found: string[] = [];
