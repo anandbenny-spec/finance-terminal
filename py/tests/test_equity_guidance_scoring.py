@@ -286,6 +286,52 @@ def test_constant_currency_growth_has_no_filed_figure_wherever_the_statement_say
     assert (o.outcome, o.reason, o.counted, o.forecast_ok) == ("not_scored", "no_filed_figure", False, False)
 
 
+def test_a_company_that_speaks_in_constant_currency_has_no_revenue_growth_scored():
+    """The fault: Infosys's "2% to 3%" carried no such words in its own quote, and was shown "above the range" against rupee
+    growth. The phrase is the company's, from its calls, so the statement needn't repeat it."""
+    rows = [pl(0, "year", D(2024, 3, 31), 3800, 380), pl(1, "year", D(2025, 3, 31), 4000, 400, owners=300),
+            pl(2, "year", Q4, 4600, 500, owners=360)]
+    growth = stmt(metric="revenue_growth", kind="range", low=2, high=5, quote="we keep the guidance at 2% to 5%")
+    up = stmt(metric="revenue", kind="direction", direction="increase", unit=None, quote="we expect to grow our top line")
+    faster = stmt(metric="revenue_growth", kind="direction", direction="increase", unit=None, quote="growth will be higher")
+    cc = replace(company(rows), constant_currency=True)
+    for s in (growth, up):
+        assert one(company(rows), s).outcome != "not_scored", s.quote            # the same statement, scored without the phrase
+        o = one(cc, s)
+        assert (o.outcome, o.reason, o.counted, o.forecast_ok) == ("not_scored", "no_filed_figure", False, False), s.quote
+    # a direction on the growth rate isn't scored with or without the phrase (#702); with it, the currency is the reason given
+    assert (one(company(rows), faster).outcome, one(company(rows), faster).reason) == ("not_scored", "vague_figure")
+    assert (one(cc, faster).outcome, one(cc, faster).reason) == ("not_scored", "no_filed_figure")
+    # a rupee amount and a profit figure don't turn on the exchange rate the speaker used
+    amount = one(cc, stmt(metric="revenue", kind="point", value=4600, unit="inr"))
+    assert (amount.outcome, amount.reason) == ("delivered", None)
+    profit = one(cc, stmt(metric="pat_growth", kind="floor", value=10))
+    assert (profit.outcome, profit.reason) == ("delivered", None)
+
+
+@pytest.mark.parametrize("metric", sorted(k for k, line in M.lines.items() if line.formula == "growth"))
+@pytest.mark.parametrize("direction, quote", [("increase", "we are optimistic about growth this year"),
+                                              ("increase", "we will grow faster than the industry"),
+                                              ("increase", "growth will improve from here"),
+                                              ("maintain", "we will maintain the growth momentum"),
+                                              ("decrease", "growth will moderate")])
+def test_a_direction_on_a_growth_rate_is_not_scored(metric, direction, quote):
+    """#702: "optimistic about profit growth" was judged as "growth will be faster" and shown "Missed" while profit was up
+    14.3%; "faster than the industry" was judged against the company's own last year. The base meant isn't stored."""
+    s = stmt(metric=metric, kind="direction", direction=direction, unit=None, quote=quote)
+    o = one(company(formats=("bank",)), s)
+    assert (o.outcome, o.reason, o.counted, o.forecast_ok) == ("not_scored", "vague_figure", False, False)
+    assert "growth rate" in o.inputs["note"]
+    assert sc.recompute(json.loads(json.dumps(o.inputs))) == ("not_scored", None, None, None)
+
+
+def test_a_direction_on_a_level_and_a_growth_figure_are_still_scored():
+    rows = [pl(1, "year", D(2025, 3, 31), 4000, 400), pl(2, "year", Q4, 4600, 500)]
+    up = one(company(rows), stmt(metric="revenue", kind="direction", direction="increase", unit=None))
+    floor = one(company(rows), stmt(metric="revenue_growth", kind="floor", value=10))
+    assert (up.outcome, floor.outcome) == ("delivered", "delivered")
+
+
 def test_words_that_only_contain_cc_or_currency_are_still_scored():
     rows = [pl(1, "year", D(2025, 3, 31), 4000, 400), pl(2, "year", Q4, 4600, 500)]
     for quote in ("we will succeed in growing 10% in a currency-stable year", "accounts receivable growth steady; revenue +10%"):

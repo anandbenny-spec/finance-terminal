@@ -1,7 +1,7 @@
 // The front page (/, #152; Design 01 §1.17; Brief §10): leads with what sets the site apart. In order: the one-line
 // positioning with three lines on how the site works and the way into the tracker; What changed at the latest FOMC
-// and MPC (the bank's own words, compared sentence by sentence, with the first three Key changes); how the members
-// voted; how much each statement changed since 2019 (ChangeStrip); and where rates stand. The first version of
+// and MPC (the bank's own words, compared sentence by sentence, with the first three Key changes); the company research
+// boxes (components/company/CompanyResearch.tsx; Anand, 29 Dec 2026); how the members voted; how much each statement changed since 2019 (ChangeStrip); and where rates stand. The first version of
 // "Start here". Every figure and sentence is a row the database returned (lib/queries/front.ts); the three hero lines
 // are fixed copy about how the site works, not data. Each bank's part fails on its own, and no panel is ever blank.
 import { Check } from "lucide-react";
@@ -12,6 +12,7 @@ import { ChangeStrip } from "@/components/ai/ChangeStrip";
 import { DecisionLine } from "@/components/ai/DecisionLine";
 import { KeyChanges } from "@/components/ai/KeyChanges";
 import { NumbersChanged } from "@/components/ai/NumbersChanged";
+import { CompanyResearch } from "@/components/company/CompanyResearch";
 import { Gated } from "@/components/data/Gated";
 import { Panel, PanelGrid } from "@/components/data/Panel";
 import { Section } from "@/components/data/SectionHeading";
@@ -221,6 +222,8 @@ export function FrontView({ front }: { front: Front }) {
           <ChangesPanel bank="RBI" latest={o.rbi} changes={rbiChanges} policies={policies} now={now} footer={changesFoot("RBI")} />
         </PanelGrid>
       </Section>
+
+      <CompanyResearch research={front.research} freshness={front.freshness.ok ? front.freshness.tasks : null} />
 
       <Section id="front-votes" tour="front-votes" title="How the members voted" note="One dot per member, at the change they voted for.">
         <PanelGrid>
