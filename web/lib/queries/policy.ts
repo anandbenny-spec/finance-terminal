@@ -34,6 +34,7 @@ import type {
   SeriesRow,
 } from "@/lib/queries/api";
 import type { StripDiff, StripDocument } from "@/lib/policy/changestrip";
+import { MEASURES, type ProjectionHistoryRow, type ResolutionTitle } from "@/lib/policy/revisions";
 import type { DiffPairs } from "@/lib/policy/timeline";
 import { IncompleteReadError, readAll, type PageResult } from "@/lib/queries/read";
 
@@ -449,6 +450,30 @@ export async function readDiff(db: PolicyDb, documentId: number): Promise<Docume
 }
 
 // ------------------------------------------------------------------ How much each statement changed (ChangeStrip)
+
+/** Every stored RBI projection, all meetings, in primary-key order so pages can't overlap (the revisions panel, #705). */
+export async function readProjectionHistory(db: PolicyDb): Promise<ProjectionHistoryRow[]> {
+  return readAll<ProjectionHistoryRow>("api.forecasts projection history", (from, to) =>
+    db
+      .from("forecasts")
+      .select("series_key, vintage_date, target_label, target_start, target_end, value, value_low, value_high, label, document_id", {
+        count: "exact",
+      })
+      .in("series_key", MEASURES.map((m) => m.key))
+      .order("series_key")
+      .order("vintage_date")
+      .order("target_start")
+      .order("target_end")
+      .range(from, to),
+  );
+}
+
+/** Every MPC resolution's title, for its press-release number (RBI is named by it, never linked). */
+export async function readResolutionTitles(db: PolicyDb): Promise<ResolutionTitle[]> {
+  return readAll<ResolutionTitle>("api.documents MPC resolutions", (from, to) =>
+    db.from("documents").select("id, title", { count: "exact" }).eq("doc_type", "mpc_resolution").order("id").range(from, to),
+  );
+}
 
 /**
  * What ChangeStrip reads (Pass 1b, #89), for /policy and the front page: every version of both banks' decision

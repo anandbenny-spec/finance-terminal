@@ -12,6 +12,7 @@ import { ChangeStrip } from "@/components/ai/ChangeStrip";
 import { HistoryPanel } from "@/components/policy/HistoryPanel";
 import { ErrorPanel, Foot, latestOf } from "@/components/policy/PanelFoot";
 import { PolicyCard } from "@/components/policy/PolicyCard";
+import { ProjectionRevisionsPanel } from "@/components/policy/ProjectionRevisions";
 import { RateStats } from "@/components/policy/RateStats";
 import { ReactionsPanel } from "@/components/policy/ReactionsPanel";
 import { LanguageTimelinePanel } from "@/components/policy/LanguageTimeline";
@@ -29,6 +30,7 @@ import { languageTimelineShown } from "@/lib/policy/timeline";
 import { votesOverTime, votesOverTimeShown } from "@/lib/policy/votes-over-time";
 import { readPolicyOverview } from "@/lib/queries/overview";
 import { POLICY_START } from "@/lib/queries/policy";
+import { readProjectionRevisions } from "@/lib/queries/revisions";
 import { readFreshness, readNextMeetings } from "@/lib/queries/shell";
 import { readLanguageTimeline } from "@/lib/queries/timeline";
 import { panelFreshness } from "@/lib/shell/freshness";
@@ -43,7 +45,7 @@ export const metadata: Metadata = {
 const RBI_SOURCE = "Source: Reserve Bank of India";
 
 export default async function PolicyPage() {
-  const [o, fresh, next] = await Promise.all([readPolicyOverview(), readFreshness(), readNextMeetings()]);
+  const [o, fresh, next, revisions] = await Promise.all([readPolicyOverview(), readFreshness(), readNextMeetings(), readProjectionRevisions()]);
   const now = o.readAt;
   const freshness = fresh.ok ? fresh.tasks : null;
   const policies = o.fieldPolicy.ok ? o.fieldPolicy.rows : null;
@@ -222,6 +224,25 @@ export default async function PolicyPage() {
           </PanelGrid>
         </Section>
       )}
+
+      <Section {...POLICY_SECTIONS.projectionRevisions}>
+        <PanelGrid>
+          {revisions.ok ? (
+            <ProjectionRevisionsPanel
+              measures={revisions.measures}
+              refresh={FEEDS.policyProjections}
+              footer={foot([`${rbiSource} · MPC resolutions`], FEEDS.policyProjections, revisions.latest)}
+            />
+          ) : (
+            <ErrorPanel
+              title="RBI projections, meeting by meeting"
+              id="panel-projection-revisions"
+              market="IN"
+              refresh={FEEDS.policyProjections}
+            />
+          )}
+        </PanelGrid>
+      </Section>
 
       <Section {...POLICY_SECTIONS.history}>
         <PanelGrid>
