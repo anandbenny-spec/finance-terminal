@@ -12,6 +12,7 @@ import { Panel } from "@/components/data/Panel";
 import { StateNote } from "@/components/data/StateNote";
 import { changeOf } from "@/lib/delta";
 import { NOT_AVAILABLE, formatAxisNumber, formatTableDate } from "@/lib/format";
+import { titleCase } from "@/lib/title-case";
 import type { Direction, HistoryRow } from "@/lib/policy/decisions";
 
 const SELECT =
@@ -24,7 +25,7 @@ function Filter({ label, value, onChange, options }: { label: string; value: str
       <select className={SELECT} value={value} onChange={(e) => onChange(e.target.value)}>
         {options.map(([v, text]) => (
           <option key={v} value={v}>
-            {text}
+            {titleCase(text)}
           </option>
         ))}
       </select>

@@ -15,6 +15,7 @@ import { StateNote } from "@/components/data/StateNote";
 import { changeOf } from "@/lib/delta";
 import { NOT_AVAILABLE, formatDate, formatTableDate } from "@/lib/format";
 import { meetingHref } from "@/lib/policy/decisions";
+import { titleCase } from "@/lib/title-case";
 import { NOT_WORKED_OUT, type RevisionMeasure, type RevisionPeriod, type RevisionPoint } from "@/lib/policy/revisions";
 
 const SELECT = "h-8 rounded-md border border-line-input bg-raised px-2 text-read md:text-data text-ink-1 hover:border-ink-3";
@@ -184,7 +185,7 @@ export function ProjectionRevisionsPanel({
               <select className={SELECT} value={measure.key} onChange={(e) => setMeasure(e.target.value)}>
                 {measures.map((m) => (
                   <option key={m.key} value={m.key}>
-                    {m.name}
+                    {titleCase(m.name)}
                   </option>
                 ))}
               </select>
@@ -193,12 +194,12 @@ export function ProjectionRevisionsPanel({
               Period
               <select className={SELECT} value={period.key} onChange={(e) => setPeriod(e.target.value)}>
                 {(["year", "quarter"] as const).map((kind) => (
-                  <optgroup key={kind} label={kind === "year" ? "Financial years" : "Quarters"}>
+                  <optgroup key={kind} label={kind === "year" ? "Financial Years" : "Quarters"}>
                     {measure.periods
                       .filter((p) => p.kind === kind)
                       .map((p) => (
                         <option key={p.key} value={p.key}>
-                          {p.label}
+                          {titleCase(p.label)}
                         </option>
                       ))}
                   </optgroup>

@@ -845,7 +845,9 @@ def test_a_refresh_writes_every_company_s_metrics_and_a_rerun_writes_nothing(s3)
     assert {n: (x["passed"], x["blocking"]) for n, x in c.items()} == {
         "ttm_sums": (True, True), "ebit_inputs": (True, True), "keys": (True, True), "roa_scale": (False, False),
         "ebit_margin": (True, False), "companies": (True, False), "shares_unchecked": (True, False),
-        "computed": (True, False)}
+        "cap_on_results_count": (False, False), "computed": (True, False)}
+    # no shareholding filing is stored here, so every market cap falls back to the results count and is named (#679)
+    assert "zm-reliance" in c["cap_on_results_count"]["detail"]
     n = q("select count(*) from equity.metric_value where entity_id in (select id from core.entity where slug like 'zm-%%')")
     assert tr[1] == n[0][0] > 500
     assert stored("SBIN", "roa", "quarter", D(2026, 6, 30))[0][:3] == ("standalone", Decimal("0.0111"), None)

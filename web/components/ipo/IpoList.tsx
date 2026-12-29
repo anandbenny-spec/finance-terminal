@@ -40,6 +40,7 @@ import {
   NOT_AVAILABLE,
   NOT_AVAILABLE_LABEL,
 } from "@/lib/format";
+import { titleCase } from "@/lib/title-case";
 import type { IpoRow } from "@/lib/queries/api";
 
 const INPUT =
@@ -301,7 +302,7 @@ export function IpoList({
                     onChange={(event) => setFilters((current) => ({ ...current, year: event.target.value || null }))}
                     className={SELECT}
                   >
-                    <option value="">All years</option>
+                    <option value="">All Years</option>
                     {years.map((year) => (
                       <option key={year} value={year}>
                         {year}
@@ -316,10 +317,10 @@ export function IpoList({
                     onChange={(event) => setFilters((current) => ({ ...current, industry: event.target.value || null }))}
                     className={SELECT}
                   >
-                    <option value="">All industries</option>
+                    <option value="">All Industries</option>
                     {industries.map((industry) => (
                       <option key={industry} value={industry}>
-                        {industry}
+                        {titleCase(industry)}
                       </option>
                     ))}
                   </select>

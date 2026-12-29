@@ -395,3 +395,24 @@ def test_the_run_fails_if_a_direction_on_a_growth_rate_is_ever_scored(monkeypatc
     failed = q("select checks from ops.task_run where task_key = %s order by id desc limit 1", KEY)[0][0]
     assert [c["name"] for c in failed if not c["passed"] and c["blocking"]] == ["growth_direction"], failed
     assert outcomes(eid) == {}                                                           # rolled back: nothing published
+
+
+@pytest.mark.db
+def test_a_direction_about_guidance_is_not_scored_and_the_check_refuses_one_that_is(monkeypatch):
+    """#704: the rule holds it, and the blocking check asks the stored rows, so a broken rule can't publish it."""
+    eid, slug = company()
+    for end, revenue in ((D(2025, 3, 31), 4000), (D(2026, 3, 31), 4600)):
+        year(eid, end, revenue)
+    ev, doc = call(eid, slug, D(2025, 7, 20), "Q1 FY26")
+    raised, level = extraction(eid, ev, doc, D(2025, 7, 20), [
+        {"metric": "revenue", "kind": "direction", "direction": "increase", "span": (10, 20), "quote": "we raise our guida nce"},
+        {"metric": "revenue", "kind": "direction", "direction": "increase", "span": (30, 40), "quote": "revenue will rise"}])
+    tr = go(slug)
+    assert all(c["passed"] for c in tr[2] if c["blocking"]), tr[2]
+    got = outcomes(eid)
+    assert (got[raised][0], got[raised][7], got[level][0]) == ("not_scored", "vague_figure", "delivered")
+    monkeypatch.setattr(sc, "speaks_of_guidance", lambda text: False)
+    assert run(JOB, "refresh", [task(slug)], only=KEY, force=True, clock=lambda: NOW) != 0
+    failed = q("select checks from ops.task_run where task_key = %s order by id desc limit 1", KEY)[0][0]
+    assert [c["name"] for c in failed if not c["passed"] and c["blocking"]] == ["guidance_direction"], failed
+    assert outcomes(eid) == got                                                          # rolled back: the good rows stay

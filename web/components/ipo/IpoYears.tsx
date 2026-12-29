@@ -55,6 +55,7 @@ import {
   NOT_AVAILABLE,
   NOT_AVAILABLE_LABEL,
 } from "@/lib/format";
+import { titleCase } from "@/lib/title-case";
 import type { IpoHorizonStatRow, IpoLeadRow, IpoYearsRow } from "@/lib/queries/api";
 
 const SELECT =
@@ -422,7 +423,7 @@ export function IpoYears({
               <label className="flex min-w-0 flex-wrap items-center gap-2 text-meta text-ink-2">
                 Listing year
                 <select name="horizon-year" value={selected} onChange={(event) => setKey(event.target.value)} className={SELECT}>
-                  <option value="all">All years</option>
+                  <option value="all">All Years</option>
                   {keys.map((option) => (
                     <option key={option} value={option}>
                       {option}
@@ -507,7 +508,7 @@ export function IpoYears({
                     onChange={(event) => setFilters((current) => ({ ...current, year: event.target.value || null }))}
                     className={SELECT}
                   >
-                    <option value="">All years</option>
+                    <option value="">All Years</option>
                     {yearOptions.map((year) => (
                       <option key={year} value={year}>
                         {year}
@@ -523,10 +524,10 @@ export function IpoYears({
                     onChange={(event) => setFilters((current) => ({ ...current, industry: event.target.value || null }))}
                     className={SELECT}
                   >
-                    <option value="">All industries</option>
+                    <option value="">All Industries</option>
                     {industries.map((industry) => (
                       <option key={industry} value={industry}>
-                        {industry}
+                        {titleCase(industry)}
                       </option>
                     ))}
                   </select>

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -190,3 +192,12 @@ def test_push_to_main_uses_the_parent_and_the_merged_pull_requests_label(tmp_pat
     routes["issues/48/events"] = []
     code, out = run(tmp_path, routes, pytest_line="500 passed", **kwargs)
     assert code == 1 and "fell from 507 on main (ppppppp) to 500" in out
+
+
+def test_the_wait_for_main_outlasts_a_test_job_and_fits_the_job_s_timeout():
+    """A merge made while main's run was still going found no baseline, turning main red (30 Dec 2026). A test job takes about
+    21 minutes and may queue first, so the wait is at least 40; the job must have room for its own run and then that wait."""
+    ci = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text()
+    minutes = int(re.search(r"^  test:\n(?:    .*\n)*?    timeout-minutes: (\d+)$", ci, re.MULTILINE).group(1))
+    assert ci_counts.WAIT_SECONDS >= 40 * 60
+    assert minutes * 60 >= ci_counts.WAIT_SECONDS + 25 * 60
