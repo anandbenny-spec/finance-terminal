@@ -146,13 +146,14 @@ def extraction(eid: int, ev: int, doc: int, day: date, targets: list[dict]) -> l
                 """insert into equity.guidance (call_event_id, entity_id, ai_output_id, citation_no, document_id, char_start,
                                                 char_end, metric, metric_label, metric_text, kind, value, low, high, unit,
                                                 period_text, period_kind, target_start, target_end, growth_basis,
-                                                vintage_date, not_scored_reason, speaker_role)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'FY26', %s, %s, %s, %s, %s, %s, %s)
+                                                vintage_date, not_scored_reason, speaker_role, direction)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'FY26', %s, %s, %s, %s, %s, %s, %s, %s)
                    returning id""",
                 (ev, eid, out, i + 1, doc, *t["span"], t["metric"], t["metric"].replace("_", " ").capitalize(),
                  t["metric"], t["kind"], t.get("value"), t.get("low"), t.get("high"), t.get("unit"),
                  t.get("period_kind", "year"), t.get("start", D(2025, 4, 1)), t.get("end", D(2026, 3, 31)),
-                 t.get("growth_basis"), day, t.get("reason"), t.get("role", "management"))).fetchone()[0])
+                 t.get("growth_basis"), day, t.get("reason"), t.get("role", "management"),
+                 t.get("direction"))).fetchone()[0])
         c.commit()
     return ids
 
@@ -359,3 +360,38 @@ def test_the_run_fails_if_the_rule_ever_lets_one_through(monkeypatch):
     assert [c["name"] for c in failed if not c["passed"] and c["blocking"]] == ["constant_currency"], failed
     assert outcomes(eid) == {}                                                           # rolled back: nothing published
 
+
+
+def growing() -> tuple[int, str, int, int]:
+    """Revenue up 15% after 10%: a direction on the growth rate, and one on revenue itself."""
+    eid, slug = company()
+    for end, revenue in ((D(2024, 3, 31), 3636), (D(2025, 3, 31), 4000), (D(2026, 3, 31), 4600)):
+        year(eid, end, revenue)
+    ev, doc = call(eid, slug, D(2025, 7, 20), "Q1 FY26")
+    rate, level = extraction(eid, ev, doc, D(2025, 7, 20), [
+        {"metric": "revenue_growth", "kind": "direction", "direction": "increase", "span": (10, 20)},
+        {"metric": "revenue", "kind": "direction", "direction": "increase", "span": (30, 40)}])
+    return eid, slug, rate, level
+
+
+@pytest.mark.db
+def test_a_direction_on_a_growth_rate_is_stored_as_not_scored():
+    eid, slug, rate, level = growing()
+    tr = go(slug)
+    assert all(c["passed"] for c in tr[2] if c["blocking"]), tr[2]
+    got = outcomes(eid)
+    assert (got[rate][0], got[rate][7]) == ("not_scored", "vague_figure")
+    assert got[level][0] == "delivered"
+
+
+@pytest.mark.db
+def test_the_run_fails_if_a_direction_on_a_growth_rate_is_ever_scored(monkeypatch):
+    """The blocking check asks the stored rows, so breaking the rule in the scorer can't publish the fault again (#702)."""
+    eid, slug, _rate, _level = growing()
+    real = sc.statement_reason
+    monkeypatch.setattr(sc, "statement_reason", lambda s, line, c: (None, None, s.direction)
+                        if s.kind == "direction" else real(s, line, c))
+    assert run(JOB, "refresh", [task(slug)], only=KEY, force=True, clock=lambda: NOW) != 0
+    failed = q("select checks from ops.task_run where task_key = %s order by id desc limit 1", KEY)[0][0]
+    assert [c["name"] for c in failed if not c["passed"] and c["blocking"]] == ["growth_direction"], failed
+    assert outcomes(eid) == {}                                                           # rolled back: nothing published
