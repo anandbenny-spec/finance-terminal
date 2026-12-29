@@ -502,6 +502,7 @@ def test_a_market_wide_read_matches_actions_by_isin_and_checks_each_factor_again
     assert rows == [("ZQALPHA", D(2019, 6, 10), "bonus", DEC("0.5"), "applied"),
                     ("ZQSPLIT", D(2019, 6, 3), "split", DEC("0.2"), "held")]
     assert "plausibility" in c["held"]["detail"]
+    assert "ZQGAMMA 2019-06-17: Bonus 1:1 (ISIN INE9ZQX01019" in c["unread_rows"]["detail"]       # another company's
     src.asked.clear()
     again = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
     assert again[0] == "success" and again[1] == 0 and not src.asked           # the same day's stored replies
@@ -522,6 +523,27 @@ def test_without_a_date_range_read_each_issue_is_asked_for_by_its_symbol(s3, mon
                where i.symbol like 'ZQ%%' order by 1""")
     assert got == [("ZQALPHA", "held"), ("ZQSPLIT", "held")]                 # no closes: held, never guessed
     q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+
+
+@pytest.mark.db
+def test_a_price_move_no_action_explains_is_named_and_so_is_a_row_no_rule_reads(s3):
+    """NSE's record can lack an action: AvenuesAI's 10-for-1 consolidation of October 2026 (#688)."""
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    assert go(Source(), lp.IpoListingPrices, PRICES, **SAMPLE)[0] == "success"
+    for sym in ("ZQALPHA", "ZQGAMMA"):                       # both fall to a tenth on 3 May: one has its split on record
+        q("""insert into ipo.price (issue_id, trade_date, series, open, high, low, close, prev_close, volume, is_weekly,
+                                    raw_file_id)
+             select issue_id, date '2019-05-03', series, open / 10, high / 10, low / 10, close / 10, close, volume, true,
+                    raw_file_id from ipo.price where trade_date = '2019-04-30'
+                and issue_id = (select id from ipo.issue where symbol = %s)""", sym)
+    src = ActionSource()
+    src.rows = [action("ZQALPHA", "INE9ZQA01011", D(2019, 5, 3), "Face Value Split - From Rs 10/- To Re 1/-"),
+                action("ZQSPLIT", "INE9ZQS01027", D(2019, 5, 2), "Something New")]
+    c = checks(go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1)))
+    assert not c["unexplained_moves"]["passed"] and not c["unexplained_moves"]["blocking"]
+    assert "ZQGAMMA 2019-04-30 to 2019-05-03" in c["unexplained_moves"]["detail"]
+    assert "0.10 times" in c["unexplained_moves"]["detail"] and "ZQALPHA" not in c["unexplained_moves"]["detail"]
+    assert c["unread_rows"]["detail"] == "ZQSPLIT 2019-05-02: Something New"
 
 
 @pytest.mark.db

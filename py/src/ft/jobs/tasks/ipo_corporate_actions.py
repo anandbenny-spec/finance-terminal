@@ -27,6 +27,11 @@ Checks, B blocking, W warning:
 - (B) `ratios_exact`: every split, bonus and consolidation factor equals its ratio exactly (12 places);
 - (W) `route`: market-wide or per issue, and why;
 - (W) `held`: the held factors with their reasons;
+- (W) `unread_rows`: an issue's row that no rule reads (not a price kind, a dividend, a merger, a buyback or a notice), and
+  a price-changing row under an issue's symbol with another company's ISIN, all named;
+- (W) `unexplained_moves`: two neighbouring stored closes more than `MOVE` times apart once every stored factor between them
+  is taken out, all named: a crash, or an action missing from NSE's record (AvenuesAI's 10-for-1 consolidation of October
+  2026, found by hand on #688). A weekly run looks at its own window. A smaller missing action can't be told from trading;
 - (W) `not_followed`: issues with no symbol to ask for, or no ISIN to match by.
 """
 from __future__ import annotations
@@ -55,6 +60,7 @@ MARKET_MIN_ROWS = 50                     # a market-wide year: at least this man
 MARKET_MIN_SYMBOLS = 20
 KEEP = (*ac.PRICE_KINDS, "other")
 SHOWN = 12
+MOVE = Decimal(5) / 3                    # up by two thirds, or down by 40%: a missing 1:1 bonus or 1:2 split halves the price
 
 
 def _names(items: list[str]) -> str:
@@ -119,6 +125,8 @@ class Fetched:
     actions: list[Action] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     not_followed: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
+    since: date | None = None            # a weekly run's first ex-date; None on a backfill, which looks at every price
     closes: dict[tuple[int, date], tuple[Decimal | None, Decimal]] = field(default_factory=dict)  # (open, close)
     wants: list[Want] = field(default_factory=list)
     inexact: list[str] = field(default_factory=list)
@@ -156,6 +164,7 @@ class IpoCorporateActions(Task):
             out.route = "no issue to read"
             return out
         start = min(i.listed for i in out.issues.values()) if backfill else today - WEEKLY_BACK
+        out.since = None if backfill else start
         probe = (date(max(start.year, today.year - 1), 1, 1), date(max(start.year, today.year - 1), 12, 31))
         if not backfill:
             probe = (start, today)
@@ -249,6 +258,7 @@ class IpoCorporateActions(Task):
 
     @staticmethod
     def _keep(out: Fetched, rows: list, raw: int, by_key: dict, only: Issue | None = None) -> None:
+        by_symbol = {x: i for i in out.issues.values() for x in (i.symbol, i.now_symbol) if x}
         seen = {(a.issue_id, a.ex_date, ac.clean(a.subject).lower()) for a in out.actions}
         for r in rows:
             if not isinstance(r, dict):
@@ -265,7 +275,12 @@ class IpoCorporateActions(Task):
             if ex is None or not subject:
                 continue
             p = ac.parse_subject(subject, _face(r.get("faceVal")))
+            named = by_symbol.get(str(r.get("symbol") or "").strip())
+            if p.kind in ac.PRICE_KINDS and not matches and named is not None and ex > named.listed:
+                out.unread.append(f"{named.symbol} {ex}: {subject} (ISIN {isin or 'not given'}, not the issue's)")
             if p.kind not in KEEP or (p.kind == "other" and not p.restructuring):
+                if p.kind == "other" and not p.notice:
+                    out.unread += [f"{i.symbol} {ex}: {subject}" for i in matches if ex > i.listed]
                 continue
             for i in matches:
                 if ex <= i.listed:
@@ -387,12 +402,25 @@ class IpoCorporateActions(Task):
         held = [f"{f.issues[w.issue_id].symbol} {w.ex_date} {w.kind}: {w.reason}" for w in f.wants
                 if w.status == "held"]
         applied = sum(1 for w in f.wants if w.status == "applied")
+        unread = list(dict.fromkeys(f.unread))
+        moves = [f"{f.issues[i].symbol} {a} to {b} ({c0} to {c1}, {m:.2f} times)" for i, a, b, c0, c1, m in tx.execute(
+            """with p as (select issue_id, trade_date, close, lag(trade_date) over w as d0, lag(close) over w as c0
+                           from ipo.price where issue_id = any(%(ids)s) window w as (partition by issue_id order by trade_date)),
+                    m as (select p.*, close / (c0 * coalesce((select exp(sum(ln(a.factor))) from ipo.corporate_action a
+                                 where a.issue_id = p.issue_id and a.factor > 0 and a.ex_date > d0
+                                   and a.ex_date <= p.trade_date), 1)) as x
+                            from p where c0 > 0 and (%(since)s::date is null or p.trade_date >= %(since)s))
+               select issue_id, d0, trade_date, c0, close, x from m where x > %(up)s or x < 1 / %(up)s
+                order by trade_date, issue_id""", {"ids": list(f.issues), "since": f.since, "up": MOVE}).fetchall()]
         return [
             Check("lists_read", not f.failed, _names(f.failed) if f.failed else "every request read"),
             Check("ratios_exact", not f.inexact, _names(f.inexact) if f.inexact else "every ratio factor exact"),
             Check("route", True, f.route, blocking=False),
             Check("held", not held, (f"{applied} applied; held: " + _names(held)) if held
                   else f"{applied} applied, none held", blocking=False),
+            Check("unread_rows", not unread, "; ".join(unread) if unread else "every row of an issue read", blocking=False),
+            Check("unexplained_moves", not moves, "; ".join(moves) if moves
+                  else "no stored price moves by two thirds up or 40% down without an action", blocking=False),
             Check("not_followed", not f.not_followed, _names(f.not_followed) if f.not_followed
                   else "every issue followed", blocking=False),
         ]
