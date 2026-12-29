@@ -14,6 +14,79 @@
 # 2027: the same ten weekday holidays are in the F&O copy (NSE/FAOP/78112, read 25 Dec 2026). The Muhurat session of
 # 29 Oct 2027 has no times yet, so it is not listed and the day reads as closed: add it before that date
 # (docs/OPERATIONS.md 5.11).
+# 2016 to 2018 (added 27 Dec 2026, IPO-04, #688, for the IPOs listed then): read from NSE's own circulars on 27 Dec 2026.
+# No amendment circular for those years was found. The 2016 and 2018 Muhurat sessions have no times (their timing
+# circulars weren't found): `close_time` refuses those two days, which only a past run would ask about.
+2016:
+  source: NSE/CMTR/31297 (No. 73/2015), 2015-12-07, https://nsearchives.nseindia.com/content/circulars/CMTR31297.pdf
+  holidays:
+  - {date: 2016-01-26, name: Republic Day}
+  - {date: 2016-03-07, name: Mahashivratri}
+  - {date: 2016-03-24, name: Holi}
+  - {date: 2016-03-25, name: Good Friday}
+  - {date: 2016-04-14, name: Dr. Baba Saheb Ambedkar Jayanti}
+  - {date: 2016-04-15, name: Ram Navami}
+  - {date: 2016-04-19, name: Mahavir Jayanti}
+  - {date: 2016-07-06, name: Id-Ul-Fitr (Ramzan ID)}
+  - {date: 2016-08-15, name: Independence Day}
+  - {date: 2016-09-05, name: Ganesh Chaturthi}
+  - {date: 2016-09-13, name: Bakri ID}
+  - {date: 2016-10-11, name: Dasera}
+  - {date: 2016-10-12, name: Moharram}
+  - {date: 2016-10-31, name: Diwali-Balipratipada}
+  - {date: 2016-11-14, name: Gurunanak Jayanti}
+  special_sessions:
+  - date: 2016-10-30
+    kind: muhurat
+    source: NSE/CMTR/31297 names the Muhurat session on Sunday 30 Oct 2016 and says its timings follow later; that circular
+      was not found, so the times are not given (a past session, whose close time is never asked for)
+2017:
+  source: NSE/FAOP/33750 (No. 103/2016), 2016-12-05, https://nsearchives.nseindia.com/content/circulars/FAOP33750.pdf (the
+    F&O copy of the year's list; the Capital Market copy was not found)
+  holidays:
+  - {date: 2017-01-26, name: Republic Day}
+  - {date: 2017-02-24, name: Mahashivratri}
+  - {date: 2017-03-13, name: Holi}
+  - {date: 2017-04-04, name: Ram Navami}
+  - {date: 2017-04-14, name: Good Friday and Dr. Baba Saheb Ambedkar Jayanti}
+  - {date: 2017-05-01, name: Maharashtra Day}
+  - {date: 2017-06-26, name: Id-Ul-Fitr (Ramzan ID)}
+  - {date: 2017-08-15, name: Independence Day}
+  - {date: 2017-08-25, name: Ganesh Chaturthi}
+  - {date: 2017-10-02, name: Mahatama Gandhi Jayanti}
+  - {date: 2017-10-19, name: Diwali-Laxmi Pujan}
+  - {date: 2017-10-20, name: Diwali-Balipratipada}
+  - {date: 2017-12-25, name: Christmas}
+  special_sessions:
+  - date: 2017-10-19
+    kind: muhurat
+    open: '18:30'
+    close: '19:30'
+    source: NSE/CMTR/35993 (No. 60/2017), 2017-10-04, https://nsearchives.nseindia.com/content/circulars/CMTR35993.pdf
+2018:
+  source: NSE/CMTR/36475 (No. 71/2017), 2017-12-12, https://nsearchives.nseindia.com/content/circulars/CMTR36475.pdf
+  holidays:
+  - {date: 2018-01-26, name: Republic Day}
+  - {date: 2018-02-13, name: Mahashivratri}
+  - {date: 2018-03-02, name: Holi}
+  - {date: 2018-03-29, name: Mahavir Jayanti}
+  - {date: 2018-03-30, name: Good Friday}
+  - {date: 2018-05-01, name: Maharashtra Day}
+  - {date: 2018-08-15, name: Independence Day}
+  - {date: 2018-08-22, name: Bakri ID}
+  - {date: 2018-09-13, name: Ganesh Chaturthi}
+  - {date: 2018-09-20, name: Moharram}
+  - {date: 2018-10-02, name: Mahatama Gandhi Jayanti}
+  - {date: 2018-10-18, name: Dasera}
+  - {date: 2018-11-07, name: Diwali-Laxmi Pujan}
+  - {date: 2018-11-08, name: Diwali-Balipratipada}
+  - {date: 2018-11-23, name: Gurunanak Jayanti}
+  - {date: 2018-12-25, name: Christmas}
+  special_sessions:
+  - date: 2018-11-07
+    kind: muhurat
+    source: NSE/CMTR/36475 names the Muhurat session on Wednesday 7 Nov 2018; its timings are in Capital Market circular
+      No. 93/2018 (cited by NCL/CMPT/39244, 2018-10-25), which was not found, so the times are not given
 2019:
   source: NSE/CMTR/39612 (No. 115/2018), 2018-12-07, https://nsearchives.nseindia.com/content/circulars/CMTR39612.pdf
   holidays:

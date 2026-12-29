@@ -102,6 +102,9 @@ SITES: tuple[Site, ...] = (
     # I19, I20, I24). About 1-2 s apart, as the audit kit's T6 fetched it; a plain client passed from GitHub's runners
     # in the audit's G1 add-on (21 Oct 2026). IPO-07.
     Site("sebi", ("sebi.gov.in",), 1.0, 1.0),
+    # NSE Indices (niftyindices.com): the Nifty IPO index history, one JSON post a calendar year (Spec 03 §5.1; Data
+    # Audit 03 T7, read in full from 2019 on 20 Oct 2026 with a plain client). About 1 s apart, as the audit kit. IPO-04.
+    Site("niftyindices", ("niftyindices.com",), 1.0, 1.0),
 )
 
 # Earnings-call transcripts the companies host themselves, reached only from a link in their own exchange filing or a
@@ -278,7 +281,8 @@ class HttpClient:
         unlisted host is never contacted. A form post (`data`) that redirects continues as a GET, as browsers do."""
         method = "POST" if data is not None else "GET"
         for _ in range(MAX_REDIRECTS + 1):
-            with self._client(chrome).stream(method, url, params=params, headers=headers, data=data) as r:
+            body = {"content": data} if isinstance(data, bytes) else {"data": data}   # bytes: a raw body (a JSON post)
+            with self._client(chrome).stream(method, url, params=params, headers=headers, **body) as r:
                 if follow and r.status_code in REDIRECT_STATUS and (location := r.headers.get("location")):
                     nxt = r.url.join(location)
                     if nxt.scheme not in ("http", "https") or not any(s.matches(nxt.host) for s in sites):
@@ -298,7 +302,7 @@ class HttpClient:
 
     def get(self, url: str, *, record_url: str | None = None, params: Mapping[str, str] | None = None,
             headers: Mapping[str, str] | None = None, stats: Counter | None = None,
-            data: Mapping[str, str] | None = None, follow_redirects: bool = True, chrome: bool = False,
+            data: Mapping[str, str] | bytes | None = None, follow_redirects: bool = True, chrome: bool = False,
             extra_sites: tuple[Site, ...] = ()) -> Response:
         """GET, or a form post with `data`, with pacing and retries. Returns the last response whatever its status
         (the caller decides what a 404 means); raises FetchError for an unlisted host, an oversized body, a
@@ -486,19 +490,21 @@ class Fetcher:
             return Fetched(record, r.status, False, None, None, None, None, r.fetched_at)
         raise FetchError(record, f"HTTP {r.status}", r.status)
 
-    def post(self, url: str, data: Mapping[str, str], *, source: str, record_url: str,
+    def post(self, url: str, data: Mapping[str, str] | bytes, *, source: str, record_url: str,
              media_type: str | None = None, ext: str | None = None, content_date: date | None = None,
              headers: Mapping[str, str] | None = None) -> Fetched:
         """A form post (the RBI's Annual Policy page for an earlier fiscal year). `record_url` names what was asked
         for (e.g. the page's URL with `#hdnYear=2020`): it is what ops.http_cache and core.raw_file record, since the
         form's fields (ASP.NET view state) are neither stable nor worth keeping. No validators: a post isn't
         conditional, but a body identical to the last one is still no new raw file. `headers` go on the request only
-        (SEBI's listing pages answer their own page's XMLHttpRequest post: ipo.pipeline, IPO-07)."""
+        (SEBI's listing pages answer their own page's XMLHttpRequest post: ipo.pipeline, IPO-07). `data` as bytes is sent
+        as the body itself, with the caller's Content-Type (niftyindices' JSON post: ipo.benchmark, IPO-04)."""
         if record_url == url:
             raise ValueError("a form post needs its own record_url (the URL alone doesn't say what was asked for)")
         source_id = self._source_id(source)
         cached = self._cached(record_url, source_id)
-        r = self.http.get(url, record_url=record_url, data=dict(data), headers=dict(headers or {}), stats=self.counts)
+        body = data if isinstance(data, bytes) else dict(data)      # bytes go as they are: niftyindices' JSON post
+        r = self.http.get(url, record_url=record_url, data=body, headers=dict(headers or {}), stats=self.counts)
         if r.status == 200:
             return self._store(r, url, source, source_id, cached, media_type, ext, content_date)
         raise FetchError(record_url, f"HTTP {r.status}", r.status)

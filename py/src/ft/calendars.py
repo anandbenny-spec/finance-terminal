@@ -32,7 +32,7 @@ class CalendarYearError(ValueError):
 class _Calendar:
     years: frozenset[int]
     holidays: frozenset[date]
-    special: dict[date, tuple[time, time, str]]  # date -> (open, close, kind)
+    special: dict[date, tuple[time | None, time | None, str]]  # date -> (open, close, kind); times None if unknown
     early_close: dict[date, time]
 
 
@@ -53,7 +53,8 @@ def _load(exchange: str) -> _Calendar:
         years.add(int(year))
         holidays.update(h["date"] for h in body.get("holidays") or [])
         for s in body.get("special_sessions") or []:
-            special[s["date"]] = (_t(s["open"]), _t(s["close"]), s["kind"])
+            times = (_t(s["open"]), _t(s["close"])) if "open" in s else (None, None)  # 2016, 2018: not found
+            special[s["date"]] = (*times, s["kind"])
         for e in body.get("early_closes") or []:
             early[e["date"]] = _t(e["close"])
     return _Calendar(frozenset(years), frozenset(holidays), special, early)
@@ -122,6 +123,8 @@ def close_time(exchange: str, d: date) -> datetime:
     cal = _load(exchange)
     if d in cal.special:
         at = cal.special[d][1]
+        if at is None:
+            raise ValueError(f"{exchange}'s session on {d} has no known close time (its circular wasn't found)")
     else:
         at = cal.early_close.get(d, _REGULAR_CLOSE[exchange])
     return datetime.combine(d, at, tzinfo=ZoneInfo(_ZONES[exchange]))

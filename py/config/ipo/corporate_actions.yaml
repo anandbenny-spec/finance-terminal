@@ -1,0 +1,56 @@
+# ipo.corporate_actions (IPO-04, #688): share adjustments reviewed by hand. Every entry names its source and who approved
+# it; an entry that doesn't parse fails the run, and one the run finds no use for is named by the `reviewed` check.
+#
+# releases: a split, bonus or consolidation in NSE's record that the task held only because its price check failed (the
+#   adjusted move is outside the ±20% band). The factor must be the one the record's own ratio gives, and every action
+#   held for that ex-date must be released, or all of them stay held.
+#   - symbol, ex_date, kind, factor, reason, source, approved
+#
+# added: a split, bonus or consolidation missing from NSE's corporate-actions record. Its subject must give the factor, and
+#   the closes either side must still pass the price check, or it is stored as held. If NSE's record later carries the
+#   action, NSE's row is used and this one's row keeps no factor (then delete the entry here).
+#   - symbol, ex_date, kind, subject, factor, reason, source, approved
+#     resumed_on: the first session traded on the new shares, where trading was suspended from the ex-date (else left out)
+releases:
+  - symbol: VISHWARAJ
+    ex_date: 2021-10-21
+    kind: split
+    factor: 0.2
+    reason: the close after the split was at the 20% price limit, which rounding to 5 paise put just past the band
+    source: NSE's corporate-actions record (Rs 10 to Rs 2, ex-date 21 Oct 2021); Trendlyne's split history gives the same face
+      values and ex-date, https://trendlyne.com/equity/Split/VISHWARAJ/166857/vishwaraj-sugar-industries-ltd-split/ ; read
+      29 Dec 2026
+    approved: Anand, 29 Dec 2026
+  - symbol: EASEMYTRIP
+    ex_date: 2022-11-21
+    kind: split
+    factor: 0.5
+    reason: the close after the split and bonus was at the 20% price limit, which rounding to 5 paise put just past the band
+    source: NSE's corporate-actions record (Rs 2 to Re 1, ex-date 21 Nov 2022); Business Standard, 21 Nov 2022, gives the same
+      split and ex-date,
+      https://www.business-standard.com/amp/article/markets/easy-trip-planners-surges-20-as-stock-turns-ex-date-for-split-bonus-issue-122112100158_1.html
+      ; read 29 Dec 2026
+    approved: Anand, 29 Dec 2026
+  - symbol: EASEMYTRIP
+    ex_date: 2022-11-21
+    kind: bonus
+    factor: 0.25
+    reason: the close after the split and bonus was at the 20% price limit, which rounding to 5 paise put just past the band
+    source: NSE's corporate-actions record (3:1, ex-date 21 Nov 2022); Business Today, 21 Nov 2022, gives the same bonus and
+      ex-date,
+      https://www.businesstoday.in/markets/company-stock/story/easy-trip-planners-soars-20-as-stock-goes-ex-split-ex-bonus-353505-2022-11-21
+      ; read 29 Dec 2026
+    approved: Anand, 29 Dec 2026
+added:
+  - symbol: INFIBEAM
+    ex_date: 2026-10-13
+    kind: consolidation
+    subject: Consolidation Of Equity Shares From Re 1/- Per Share To Rs 10/- Per Share
+    factor: 10
+    resumed_on: 2026-10-19
+    reason: NSE's corporate-actions record has no row for it (read 29 Dec 2026)
+    source: NSE circular 1829/2026 of 12 Oct 2026 (Re 1 to Rs 10, suspended from 13 Oct),
+      https://nsearchives.nseindia.com/content/circulars/CML76849.pdf ; NSE circular 1864/2026 of 15 Oct 2026 (trading
+      resumes 19 Oct, new ISIN INE483S01038), https://nsearchives.nseindia.com/content/circulars/CML76916.pdf ; Business
+      Today, 14 Oct 2026 (10 shares into 1, record date 13 Oct)
+    approved: Anand, 29 Dec 2026

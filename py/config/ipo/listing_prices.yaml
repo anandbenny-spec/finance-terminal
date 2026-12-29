@@ -1,0 +1,8 @@
+# ipo.listing_prices (IPO-04, #688): named exceptions to Spec 03 §5.2's rule that the listing day's PREV_CLOSE is
+# within 0.5% of the final issue price (else the issue "listed elsewhere first"). Each entry names its source.
+prev_close_exceptions:
+  - symbol: AUBANK
+    reason: listed on NSE and BSE the same day (10 Jul 2017); NSE's trading was halted for three hours, and its file gives
+      BSE's listing price (525) as the previous close against the issue price of 358 (Spec 03 §3 item 13)
+    source: Business Standard, 11 Jul 2017, https://www.pressreader.com/india/business-standard/20170711/282067686971367;
+      approved by Anand on #688, 27 Dec 2026

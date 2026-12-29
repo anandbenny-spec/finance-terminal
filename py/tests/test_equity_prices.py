@@ -664,8 +664,9 @@ def test_the_guard_holds_a_scheduled_run_until_the_task_has_a_recorded_success(s
 
 
 def test_the_session_before_the_calendars_first_year_is_none_not_an_error():
-    assert ep._previous_session(D(2019, 1, 1)) is None
-    assert ep._previous_session(D(2019, 1, 2)) == D(2019, 1, 1)
+    assert ep._previous_session(D(2016, 1, 1)) is None              # the calendar starts in 2016 (IPO-04, #688)
+    assert ep._previous_session(D(2016, 1, 4)) == D(2016, 1, 1)
+    assert ep._previous_session(D(2019, 1, 1)) == D(2018, 12, 31)
 
 
 @pytest.mark.db
