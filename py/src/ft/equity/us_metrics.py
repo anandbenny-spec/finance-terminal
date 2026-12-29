@@ -13,6 +13,10 @@ dividend yield and one-year return apply as they are (the yield with one US hold
 - Shares today: the newest cover page's figure, after the split, bonus and consolidation factors with ex-dates after
   the cover page's own date (its tag gives it: a cover page is dated weeks after the period end), not the period end.
   A held share count (Visa's classes) holds every market figure that needs it.
+- The second source for a share count (`mx._sources_agree`, #674) isn't used: there is no shareholding filing here, and
+  EPS alone would hold right counts. On dev (29 Dec 2026) 829 of the 839 cover pages with a profit and EPS for the period
+  are within 15%, but Boeing's is out at its latest quarter and at four others (preferred dividends and a share issue
+  move EPS away from its small profits), although its counts run in line from one filing to the next.
 - Dividend yield: held when a split or reverse split went ex on a dividend's own ex-date, because the source doesn't
   show which share that amount is per (India counts it as declared on the old shares).
 - Structural breaks: a price adjustment Yahoo lists as a split that isn't a simple ratio (`us.corporate_actions`'
