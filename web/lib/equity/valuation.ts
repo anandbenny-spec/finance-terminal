@@ -326,6 +326,9 @@ function inVisitorWords(row: AssumptionRow): AssumptionRow {
   return { ...row, source: visitorText(row.source), held: visitorText(row.held), note: visitorText(row.note) };
 }
 
+/** The page's market cap and P/B count every share issued; the model keeps the results filing's count (#679). */
+export const RESULTS_COUNT_NOTE = "On the latest results filing's share count, so it can differ from the company's market cap and P/B, which also count the shares that filing leaves out";
+
 function fromInput(id: string, label: string, kind: AssumptionKind, input: StoredInput | null, note: string | null = null): AssumptionRow | null {
   if (!input) return null;
   const expectedUnit = kind === "price" ? "money" : kind;
@@ -395,7 +398,7 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
     const model = rec(inputs.model) ?? {};
     rows.push(
       fromInput("price", "Latest close", "price", storedInput(lender.price)),
-      fromInput("pb", "Price to book", "multiple", storedInput(lender.pb)),
+      fromInput("pb", "Price to book", "multiple", storedInput(lender.pb), companyMarket === "IN" ? RESULTS_COUNT_NOTE : null),
       fromInput("rf", "Risk-free rate", "fraction", rf, rf?.detail ? riskFreeNote(rf.detail) : null),
       fromInput("erp", "Equity risk premium", "fraction", erp, erp?.detail ? erpNote(erp.detail) : null),
       fromInput("beta", "Industry beta, as published", "beta", storedInput(lender.beta)),
@@ -466,7 +469,7 @@ export function assumptionRows(run: CompanyValuationRow, companyMarket: Market =
   rows.push(
     derived("wacc", "Cost of capital (WACC)", "fraction", baseline ? drivers.wacc : capital.wacc ?? drivers.wacc, null, CAPITAL_SOURCE, "Blends the cost of equity and after-tax cost of debt using their capital weights. Used to discount future cash flows. Inputs have their own observation dates."),
     derived("gt", "Terminal growth", "fraction", drivers.terminal_growth, rf?.asOf ?? null, baseline ? rf?.source || "Stored model assumption" : DRIVER_SOURCE, baseline ? "Set equal to the risk-free rate. Revenue growth moves to this rate in years 6 to 10. In perpetuity, return on capital equals WACC." : "Set equal to the risk-free rate"),
-    fromInput("shares", "Shares outstanding today", "shares", storedInput(company.shares)),
+    fromInput("shares", "Shares outstanding today", "shares", storedInput(company.shares), companyMarket === "IN" ? RESULTS_COUNT_NOTE : null),
   );
   if (baseline) {
     rows.push(

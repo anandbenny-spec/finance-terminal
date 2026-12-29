@@ -65,8 +65,11 @@ def test_a_count_misfiled_the_same_way_twice_is_held_with_every_figure_built_on_
     """Bajaj Finserv's shape (#223, #671): the previous filings carry the same mistake, so the company's own filings agree
     with each other. The shareholding filing and EPS both say 1,000 shares, not 10."""
     v = values(rows(quarter(4, END, "10"), before="10"), [holding("1000")])
-    for key in MARKET_KEYS:
+    for key in ("shares_today", "pe_ttm"):              # since #679 the others use the shareholding filing's own count
         assert (v[(key, "market", T)].value, v[(key, "market", T)].held) == (None, BOTH), key
+    none = values(rows(quarter(4, END, "10"), before="10"))                 # with no shareholding filing, all are held
+    for key in MARKET_KEYS:
+        assert (none[(key, "market", T)].value, none[(key, "market", T)].held) == (None, EPS_ONLY), key
     got = v[SHARES].inputs
     assert got["shares_check"]["agrees_with"]["ratio"] == "1.0000"          # the old check alone lets it through
     assert got["shares_sources"]["status"] == "disagrees" and got["shares_sources"]["agrees_with"] == []
@@ -306,7 +309,8 @@ def test_the_task_reads_the_stored_holdings_and_stores_the_count_as_held():
             got = c.execute("""select v.metric_key, v.value, v.held_reason, v.inputs from equity.metric_value v
                                  join core.entity e on e.id = v.entity_id where e.slug = %s and v.period_kind = 'market'
                                   and v.metric_key in ('shares_today', 'market_cap')""", (SLUG,)).fetchall()
-        assert {k: (v, h) for k, v, h, _ in got} == {"shares_today": (None, BOTH), "market_cap": (None, BOTH)}
+        # The results count stays held. Market cap counts the shareholding filing's 1,000 shares at 80 (#679), so it isn't.
+        assert {k: (v, h) for k, v, h, _ in got} == {"shares_today": (None, BOTH), "market_cap": (Decimal(80000), None)}
         src = next(i for k, _, _, i in got if k == "shares_today")["shares_sources"]
         assert src["shareholding"]["shares"] == src["eps"]["shares"] == "1000"
     finally:

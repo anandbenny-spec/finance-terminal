@@ -2,7 +2,7 @@
 // date and source, the grid's centre and the cell a choice names, and the IMF context. No valuation maths is tested
 // here because none runs in the browser: the cell read is the stored row, whatever its value.
 import { describe, expect, it } from "vitest";
-import { IMF_CPI, IMF_GDP, assumptionRows, baselineChoice, baselineValue, visitorText, cellOf, gridCentre, gridOptions, imfContext, leadKind, leadOf, num, runOf, storedInput } from "@/lib/equity/valuation";
+import { IMF_CPI, IMF_GDP, RESULTS_COUNT_NOTE, assumptionRows, baselineChoice, baselineValue, visitorText, cellOf, gridCentre, gridOptions, imfContext, leadKind, leadOf, num, runOf, storedInput } from "@/lib/equity/valuation";
 import { OPERATING_INPUTS, baselineRun, forecast, grid, lenderRun, run } from "@/tests/valuation-rows";
 
 describe("reading stored decimals", () => {
@@ -72,6 +72,10 @@ describe("assumptionRows", () => {
   });
   it("reads a lender's inputs", () => {
     expect(assumptionRows(lenderRun()).map((r) => r.id)).toEqual(["price", "pb", "rf", "erp", "beta", "ke", "g", "delivered"]);
+    // The Overview's P/B counts every share issued, so the model's own P/B says which count it is on (#679).
+    expect(assumptionRows(lenderRun()).find((r) => r.id === "pb")?.note).toBe(RESULTS_COUNT_NOTE);
+    expect(assumptionRows(run("reverse_dcf")).find((r) => r.id === "shares")?.note).toBe(RESULTS_COUNT_NOTE);
+    expect(assumptionRows(run("reverse_dcf"), "US").find((r) => r.id === "shares")?.note).toBeNull();
   });
   it("has no rows when the inputs are hidden", () => {
     expect(assumptionRows(run("reverse_dcf", { inputs: null }))).toEqual([]);
