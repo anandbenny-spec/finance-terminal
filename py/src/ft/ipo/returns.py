@@ -333,14 +333,14 @@ def _offset(name: str, offset: int, days: list[date], listing: int) -> _When:
 
 def _anniversary(name: str, years: int, days: list[date], listed: date) -> _When:
     """The last session on or before the anniversary. Pending once the anniversary is still in the future."""
-    anniversary = _anniversary_date(listed, years)
+    anniversary = anniversary_date(listed, years)
     if anniversary > days[-1]:
         return _When(name, True, None, None)
     index = bisect_right(days, anniversary) - 1
     return _When(name, False, days[index], index)
 
 
-def _anniversary_date(listed: date, years: int) -> date:
+def anniversary_date(listed: date, years: int) -> date:
     """The calendar anniversary. 29 February moves to 28 February when the later year has no 29 February."""
     year = listed.year + years
     day = 28 if listed.month == 2 and listed.day == 29 and not calendar.isleap(year) else listed.day
