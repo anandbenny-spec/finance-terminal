@@ -440,6 +440,47 @@ def test_a_scheduled_run_reads_a_file_once_and_reads_back_only_for_an_issue_that
 
 
 @pytest.mark.db
+def test_a_company_that_stopped_mid_week_gets_its_last_trading_day_and_loses_it_if_it_trades_again(s3, monkeypatch):
+    """#721: past session 273 only each week's last session was read, so the days before a mid-week stop were lost."""
+    import sys
+    listed = ISSUES["ZQALPHA"][3]
+    days = calendars.sessions(CAL, listed, D(2020, 9, 30))
+    # a Wednesday well past session 273, whose week ends on a Friday
+    stop = next(d for d in days[300:] if d.weekday() == 2 and calendars.next_session(CAL, d).weekday() == 3)
+    later = [d for d in calendars.sessions(CAL, listed, D(2020, 12, 31)) if d > stop]
+    end = later[29]                                                     # 30 sessions on
+    src = Source()
+    for d in later[:30]:
+        src.skip[d] = ("ZQALPHA",)
+
+    def at(d):
+        monkeypatch.setattr(sys.modules[__name__], "NOW", datetime(d.year, d.month, d.day, 16, tzinfo=UTC))
+        monkeypatch.setattr(lp, "newest_stored_session", lambda db: d)
+
+    def last_traded():
+        return q("select last_traded from ipo.issue where symbol = 'ZQALPHA'")[0][0]
+
+    at(end)
+    assert go(src, FileStore, "test.ipo_price_files", since=D(2019, 3, 5), until=end)[0] == "success"
+    tr = go(src, lp.IpoListingPrices, PRICES, since=D(2019, 1, 1))     # a backfill without --until
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert last_traded() == stop, checks(tr)["last_traded"]
+    mine = [r for r in prices() if r[0] == "ZQALPHA"]
+    assert max(r[1] for r in mine) == stop and mine[-1][4] is True
+    assert [r[1] for r in mine if r[1] > stop - timedelta(days=stop.weekday())] == [stop]     # that week: the last day only
+    again = go(src, lp.IpoListingPrices, PRICES, since=D(2019, 1, 1))
+    assert again[0] == "success" and again[1] == 0, again[3] or again[2]
+    # it trades again on a week's last session, which a later run reads
+    back = next(d for d in calendars.sessions(CAL, end + timedelta(days=1), end + timedelta(days=21))
+                if calendars.next_session(CAL, d).isocalendar()[:2] != d.isocalendar()[:2])
+    at(back)
+    assert go(src, FileStore, "test.ipo_price_files", since=calendars.next_session(CAL, end), until=back)[0] == "success"
+    tr = go(src, lp.IpoListingPrices, PRICES, since=D(2019, 1, 1))
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert last_traded() is None and "ZQALPHA trades again" in checks(tr)["last_traded"]["detail"]
+
+
+@pytest.mark.db
 def test_an_issue_listed_before_the_calendar_starts_is_named_and_skipped(s3):
     q("""insert into ipo.issue (slug, company, symbol, status, opened, closed, listed_on, final_price)
          values ('zqold', 'Zq Old Limited', 'ZQOLD', 'listed', '2015-05-01', '2015-05-03', '2015-05-11', 50)""")
