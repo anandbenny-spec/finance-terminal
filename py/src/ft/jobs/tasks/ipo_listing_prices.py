@@ -1,6 +1,13 @@
 """ipo.listing_prices: each listed IPO's daily prices from NSE's bhavcopies into `ipo.price` (Spec 03 §4, §5.1, §5.6;
-job IPO-04, issue #688). It writes `ipo.price`, and an issue's ISIN where the detail record gave none (§5.2: from its
-listing-day row), and nothing else (the raw files and job records aside).
+job IPO-04, issue #688). It writes `ipo.price`, an issue's ISIN where the detail record gave none (§5.2: from its
+listing-day row) and its last trading day where it stopped trading, and nothing else (the raw files and job records aside).
+
+Last trading day (#721). After 273 sessions only each week's last session is read, so a company that stopped trading
+mid-week lost its last days. Once an issue has had no row for more than `returns.ENDED_GAP` sessions, the sessions right
+after its latest row that §5.6 doesn't keep are read from the stored files, `LOOK_BACK` at a time until a window has no
+row. The last row found is stored. If that day is still more than `ENDED_GAP` sessions old, `ipo.issue.last_traded` is that
+day; if not, the company trades (only not on the sessions kept) and no day is set. It is cleared if it trades again. Where one of those
+files isn't stored, the day stays unknown and is named. A backfill with `--until` judges nothing.
 
 Sessions kept (§5.6), counted on NSE's calendar from the listing day (session 0): sessions 0 to 273, every one; after
 that the last session of each calendar week; and the six sessions up to and including the last session on or before
@@ -43,7 +50,8 @@ Checks, B blocking, W warning:
 - (W) `no_prices`: every issue of the window without a single stored price, all named (never cut short);
 - (W) `no_row`: wanted sessions with no row for an issue (a suspension, or it stopped trading), counted and named, and the
   issues whose earlier sessions a scheduled run didn't read again, each with its last stored price's date;
-- (W) `isin_filled`: issues whose ISIN came from their listing-day row.
+- (W) `isin_filled`: issues whose ISIN came from their listing-day row;
+- (W) `last_traded`: the last trading days this run set or cleared, and the stopped issues whose day is unknown.
 """
 from __future__ import annotations
 
@@ -58,6 +66,7 @@ from ft import calendars
 from ft.equity import bhavcopy as bh
 from ft.equity import universe as u
 from ft.equity.guard import equity_due
+from ft.ipo.returns import ENDED_GAP
 from ft.jobs.due import Due
 from ft.jobs.fetch import Fetched as FileGot
 from ft.jobs.fetch import FetchError
@@ -72,6 +81,7 @@ ANNIVERSARY_SPAN = timedelta(days=20)    # calendar days that always hold the si
 LISTING_DAY_SHARE = Decimal("0.98")
 PREV_CLOSE_BAND = Decimal("0.005")
 CONFIG = Path(__file__).resolve().parents[4] / "config" / "ipo" / "listing_prices.yaml"
+LOOK_BACK = 25                           # sessions after the latest row read for a stopped company's last days
 ISSUER = 9                               # Spec 03 §3 item 12: a company is followed by its ISIN's first nine characters
 SHOWN = 12
 
@@ -161,6 +171,7 @@ class Issue:
     listed: date
     final_price: Decimal | None
     bse_first: bool
+    last_traded: date | None = None
     @property
     def key(self) -> str | None:
         """The first nine characters of the ISIN: the issuer and the security, which a split doesn't change."""
@@ -184,6 +195,8 @@ class Fetched:
     ambiguous: list[str] = field(default_factory=list)
     asleep: dict[int, date | None] = field(default_factory=dict)  # sessions read before, no row since: latest price's day
     stopped: bool = False                # a wanted file couldn't be had, so no stored file was read
+    last_traded: dict[int, date | None] = field(default_factory=dict)  # only the issues whose stored value changes
+    unknown: list[str] = field(default_factory=list)                   # stopped, but a file needed isn't stored
 
 
 @register
@@ -210,7 +223,7 @@ class IpoListingPrices(Task):
             last = min(got, last_closed_session(ctx.now))
         out.last = last
         rows = db.execute(
-            """select id, symbol, isin, listed_on, final_price, bse_first from ipo.issue
+            """select id, symbol, isin, listed_on, final_price, bse_first, last_traded from ipo.issue
                 where status = 'listed' and listed_on is not null and listed_on <= %s
                   and (%s::date is null or listed_on >= %s) order by listed_on, id""",
             (last, ctx.since if backfill else None, ctx.since if backfill else None)).fetchall()
@@ -255,7 +268,52 @@ class IpoListingPrices(Task):
             for d in want:
                 again.setdefault(d, []).append(iid)
         self._read(f, again, {}, out)
+        if not out.failed and not (backfill and ctx.until):
+            self._last_days(f, latest, last, out)
         return out
+
+    def _last_days(self, f, latest: dict[int, date], last: date, out: Fetched) -> None:
+        """Each stopped issue's last trading day (#721), and no day for one that trades."""
+        newest = dict(latest)
+        for iid, d in out.rows:
+            newest[iid] = max(newest.get(iid, d), d)
+        for iid, i in out.issues.items():
+            seen = newest.get(iid)
+            if seen is None:
+                continue
+            stopped = len(calendars.sessions(CALENDAR, seen, last)) - 1 > ENDED_GAP
+            if not stopped:
+                if i.last_traded is not None:
+                    out.last_traded[iid] = None
+                continue
+            if i.last_traded == seen:
+                continue
+            kept = kept_sessions(i.listed, last)
+            extra = None                                 # the one unkept row to store: the latest found
+            while True:                                  # until a whole window has no row
+                after = calendars.sessions(CALENDAR, seen + timedelta(days=1), min(last, seen + timedelta(days=60)))
+                days = [d for d in after[:LOOK_BACK] if d not in kept]
+                have = {d: f.stored(bh.url_for("NSE", d)[1], source="nse") for d in days}
+                if None in have.values():
+                    out.unknown.append(f"{i.symbol} (latest row {seen})")
+                    stopped = None
+                    break
+                self._read(f, {d: [iid] for d in days}, have, out)
+                found = [d for d in days if (iid, d) in out.rows]
+                if not found:
+                    break
+                for d in ([extra] if extra else []) + found[:-1]:
+                    del out.rows[(iid, d)]
+                extra = seen = found[-1]
+            if stopped is None:
+                continue
+            if len(calendars.sessions(CALENDAR, seen, last)) - 1 <= ENDED_GAP:     # it trades, just not at week ends
+                if i.last_traded is not None:
+                    out.last_traded[iid] = None
+                continue
+            if extra:
+                out.wanted[iid][extra] = True            # the last session its week traded
+            out.last_traded[iid] = seen
 
     @staticmethod
     def _last_scheduled(db, key: str) -> datetime | None:
@@ -388,7 +446,9 @@ class IpoListingPrices(Task):
                 new)
         for iid, isin in f.isin_found.items():
             tx.execute("update ipo.issue set isin = %s where id = %s and isin is null", (isin, iid))
-        return len(new)
+        for iid, d in f.last_traded.items():
+            tx.execute("update ipo.issue set last_traded = %s where id = %s", (d, iid))
+        return len(new) + len(f.last_traded)
 
     # ------------------------------------------------------------------ checks (same transaction)
     def checks(self, tx, f: Fetched, task_run_id) -> list[Check]:
@@ -458,4 +518,9 @@ class IpoListingPrices(Task):
         out.append(Check("isin_filled", not f.isin_found, _names(
             [f"{f.issues[i].symbol} {v}" for i, v in f.isin_found.items()]) if f.isin_found
             else "no ISIN filled", blocking=False))
+        said = [f"{f.issues[i].symbol} {d or 'trades again'}" for i, d in f.last_traded.items()]
+        out.append(Check("last_traded", not f.unknown, "; ".join(
+            (["set: " + ", ".join(said)] if said else [])
+            + (["stopped, but a file needed isn't stored: " + ", ".join(f.unknown)] if f.unknown else []))
+            or "no change", blocking=False))
         return out
