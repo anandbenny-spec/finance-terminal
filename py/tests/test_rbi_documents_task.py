@@ -387,6 +387,7 @@ def test_backfill_stores_resolutions_rates_votes_projections_and_diffs_and_rerun
     assert (code, r["status"]) == (0, "success"), r["error"]
     assert r["checks"]["resolutions_stored"]["passed"], r["checks"]["resolutions_stored"]["detail"]
     assert r["checks"]["meetings_failed"]["passed"]
+    assert r["checks"]["projection_stated_twice"]["passed"]
     assert f"POST {rbi_calendar.ANNUAL_POLICY} hdnYear=2012" in sites.seen     # the earlier fiscal year, by form post
 
     # Part 3: the Governor's statements after the baseline (never the baseline's: its decision document only), the
@@ -1152,13 +1153,15 @@ def test_a_backfill_over_the_saved_pages_loads_every_resolution_and_minutes_from
     counts = json_counts(r)
     # Resolution-vs-minutes differences: zero (Spec 01 §5.1), in the table and in the resolutions' copies.
     # 45 dissents since 26 Dec 2026: the 45th is Prof. Ram Singh's on the stance, 6 Feb 2026, which the parser had missed.
+    # 420 projections since #705: 30 Sep 2022's Q1 2023-24 GDP, in a sentence saying only "it", had been skipped.
     assert counts | {"roster": 21} == {"targets": 49, "loaded": 49, "waiting": 0, "failed": 0, "rates": 196,
-                                       "votes": 294, "rate_votes": 294, "dissents": 45, "projections": 419,
+                                       "votes": 294, "rate_votes": 294, "dissents": 45, "projections": 420,
                                        "from_rss": 0, "roster": 21, "minutes": 48, "minutes_failed": 0,
                                        "minutes_votes": 0, "minutes_differ": 0, "d4": True,
                                        "statements": 48, "statements_failed": 0, "transcripts": 44,
                                        "transcripts_failed": 0}, counts
     assert r["checks"]["minutes_changed_vote"]["passed"]
+    assert r["checks"]["projection_period_missing"]["passed"], r["checks"]["projection_period_missing"]["detail"]
     # Part 3: every decision since 2019 has its Governor's statement, every press conference from Dec 2018 its transcript
     # (none for the four 2020 COVID meetings or 4 May 2022); the pages' other statements are left out; nothing 404s.
     for name in ("statements_stored", "transcripts_stored", "statements_failed", "transcripts_failed", "statement_link",
@@ -1205,3 +1208,16 @@ def test_a_backfill_over_the_saved_pages_loads_every_resolution_and_minutes_from
     assert q("select dissent_count from api.policy_meetings where slug = 'mpc-2026-10-07'") in ([(2,)], [])
     may20 = next(x for x in rates("mpc-2020-05-22") if x[0] == "reverse_repo")
     assert may20[2] == -40 and "the previous MPC meeting set 4 per cent (-65 bps from it)" in may20[3]   # 17 Apr 2020
+
+    # #705: the warning, through the load. With the row the reader once skipped gone, a run that doesn't load that
+    # meeting still warns, and it stays open; re-loading the meeting brings the row back and closes it.
+    lost = """delete from core.forecast f using core.series s where s.id = f.series_id and s.key = 'rbi.proj_gdp'
+               and f.vintage_date = '2022-09-30' and f.target_label = 'Q1 2023-24'"""
+    assert q(lost) == 1
+    alert = f"check:{KEY}:projection_period_missing"
+    for since, passed, open_alerts in ((date(2026, 10, 7), False, [alert]), (date(2022, 9, 30), True, [])):
+        code, r = go(sites, t, "backfill", datetime(2026, 10, 23, 13, tzinfo=UTC), since=since, until=since)
+        assert (code, r["status"]) == (0, "success"), r["error"]
+        check = r["checks"]["projection_period_missing"]
+        assert check["passed"] is passed and alerts(alert) == open_alerts, check
+        assert passed or check["detail"] == "30 Sep 2022: no GDP Q1 2023-24 (the meeting before gave it)"
