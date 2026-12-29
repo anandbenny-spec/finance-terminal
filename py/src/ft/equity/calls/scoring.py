@@ -21,7 +21,8 @@ figures cover, up to the period's end), `definition` (the definition check, belo
 parsed 90 days after the period's end, 120 after a fiscal year's end; or a filed fraction outside 0 to 1, held and named),
 and `no_filed_figure` where the map has no line for the statement (a period, basis, format or growth basis it doesn't hold,
 or a constant-currency figure, which no filing reports). A direction on a growth rate is `vague_figure` (#702): what is
-stored can't tell "profit will grow" from "growth will be faster", nor hold a base such as the industry's growth.
+stored can't tell "profit will grow" from "growth will be faster", nor hold a base such as the industry's growth. So is a
+direction that speaks of guidance or a target (#704): "we are raising our capex guidance" says nothing about last year's capex.
 The extraction's own reasons (`no_filed_figure`, `currency`, `undated`, `vague_figure`, `scope`) are kept as it set them.
 
 **The definition check** (EBITDA margin, EBIT margin, net debt): our figure for each quarter management stated on a call
@@ -58,7 +59,7 @@ import yaml
 
 from ft.equity import metrics as mx
 
-RULE_VERSION = "3"
+RULE_VERSION = "4"
 MAP_PATH = Path(__file__).resolve().parents[4] / "config" / "equity" / "guidance_metrics.yaml"
 CRORE = Decimal(10_000_000)
 HUNDRED = Decimal(100)
@@ -87,6 +88,17 @@ IMPROVE = re.compile(r"\bimprov", re.IGNORECASE)
 # set by the job from the transcripts). Infosys was shown "above the range" against rupee growth this way (29 Dec 2026).
 CONSTANT_CURRENCY = re.compile(r"constantcurrenc", re.IGNORECASE)
 CC_ABBREVIATION = re.compile(r"\bcc\b", re.IGNORECASE)
+
+
+# A direction in words about guidance or a target may be a move of the guidance itself, or a comparison with a guided range:
+# "increasing our capex guidance", "higher than our earlier guidance", "back to our guidance range". None of these is a claim
+# about the period before, which is what the scorer compares with, and the range or amount meant isn't stored (#704). Spaces
+# are removed first, as for constant currency.
+GUIDANCE_WORDS = r"guid(ance|ed|ing)|target"
+
+
+def speaks_of_guidance(text: str) -> bool:
+    return bool(re.search(GUIDANCE_WORDS, re.sub(r"[\s-]+", "", text), re.IGNORECASE))
 
 
 def says_constant_currency(text: str) -> bool:
@@ -700,6 +712,8 @@ def statement_reason(s: Statement, line: Line | None, c: Company) -> tuple[str |
         # "Profit will grow" and "growth will be faster" are stored the same way, as are "faster than the industry" and "than
         # the balance sheet". Judged against the company's own earlier rate, a profit up 14.3% was shown as "Missed" (#702).
         return "vague_figure", "a direction on a growth rate: what it is compared with isn't stored", eff
+    if s.kind == "direction" and speaks_of_guidance(f"{s.quote or ''} {s.metric_text or ''}"):
+        return "vague_figure", "a direction in words about guidance or a target: it may not be a change on the period before", eff
     if line.formula == "growth" and s.growth_basis == "qoq":
         return "no_filed_figure", "the map's growth lines are year on year; quarter-on-quarter growth has no line", eff
     if s.period_kind == "multi_year" and line.formula == "growth" and s.growth_basis != "cagr":
