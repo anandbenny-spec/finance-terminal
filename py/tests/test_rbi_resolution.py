@@ -4,6 +4,7 @@ the repo). The last tests read the 49 resolutions saved in data/fixtures/rbi (th
 this machine, and check the spot values of Prompt 01 B6's done-when."""
 import csv
 import os
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -11,6 +12,8 @@ from pathlib import Path
 import pytest
 from policy_docs import mpc_new, mpc_old, mpc_title, rbi_page
 
+from ft.engines.document.text import sentence_spans
+from ft.jobs.tasks.rbi_documents import WARN_CHECKS
 from ft.policy import rbi_resolution as rr
 
 FIXTURES = Path(os.environ.get("FT_FIXTURES", Path(__file__).resolve().parents[2] / "data" / "fixtures"))
@@ -299,6 +302,182 @@ def test_the_page_checks_refuse_a_wrong_corridor_floor_date_or_title():
         rr.parse(b"<html><body><p>Press Releases</p></body></html>", URL)
 
 
+# ---- a projection that says "it" (#705: 30 Sep 2022's Q1 2023-24 GDP was dropped without a trace)
+def figures(text: str) -> tuple[dict, list[str]]:
+    found, unparsed = rr.read_projections(text)
+    return ({(p.variable, p.target_label): str(p.value) for p in found}, [text[s:e] for s, e in unparsed])
+
+
+@pytest.mark.parametrize(("what", "variable"), [("real GDP growth", "gdp"), ("CPI inflation", "cpi")])
+def test_a_sentence_saying_it_takes_what_the_sentence_before_projected(what, variable):
+    text = (f"Taking these factors into consideration, {what} for 2040-41 is projected at 7.0 per cent with Q2 at 6.3 "
+            "per cent, and risks broadly balanced. For Q1:2041-42, it is projected at 7.2 per cent (Chart 2). "
+            "For Q2:2041-42, it is projected at 7.1 per cent.")
+    got, unparsed = figures(text)
+    assert got == {(variable, "FY 2040-41"): "7.0", (variable, "Q2 2040-41"): "6.3",
+                   (variable, "Q1 2041-42"): "7.2", (variable, "Q2 2041-42"): "7.1"}
+    assert unparsed == []
+
+
+@pytest.mark.parametrize("text", [
+    # Nothing before it says what "it" is.
+    "For Q1:2041-42, it is projected at 7.2 per cent.",
+    # Another sentence came between.
+    ("CPI inflation is projected at 5.0 per cent for 2040-41. Output was firm. For Q1:2041-42, it is projected at 4.8 "
+     "per cent."),
+    # The sentence before was about core inflation, which isn't stored: "it" must not reach past it.
+    ("Real GDP growth is projected at 7.0 per cent for 2040-41. Core inflation is projected at 4.0 per cent in Q4. "
+     "For Q1:2041-42, it is projected at 4.2 per cent."),
+    # A quarter's projection that names nothing at all.
+    "For Q3:2040-41, the figure is now placed at 6.1 per cent.",
+])
+def test_a_projection_that_names_nothing_is_listed_never_dropped(text):
+    got, unparsed = figures(text)
+    assert not [k for k in got if k[1].endswith("2041-42") or k[1] == "Q3 2040-41"]
+    assert len(unparsed) == 1 and ("it is projected" in unparsed[0] or "is now placed" in unparsed[0])
+
+
+# ---- the rows of #707's review (29 Dec 2026), on made-up sentences
+GDP_FY = "Real GDP growth for 2041-42 is projected at 7.0 per cent."
+CPI_FY = "CPI inflation for 2041-42 is projected at 4.5 per cent."
+
+
+def test_an_it_sentence_that_mentions_the_other_measure_cannot_remove_a_good_figure():
+    second = "For Q1:2042-43, it is projected at 7.2 per cent, as lower inflation supports incomes."
+    got, unparsed = figures(f"{GDP_FY} {second}\n\n{CPI_FY} CPI inflation for Q1:2042-43 is projected at 5.0 per cent.")
+    assert got[("cpi", "Q1 2042-43")] == "5.0" and ("gdp", "Q1 2042-43") not in got
+    assert unparsed == [second]
+
+
+@pytest.mark.parametrize(("first", "second"), [
+    (GDP_FY, "For Q1:2042-43, it is projected at 7.2 per cent, as lower inflation supports incomes."),
+    (CPI_FY, "For Q1:2042-43, it is projected at 4.2 per cent even as real GDP growth stays firm."),
+    (GDP_FY, "Export growth has picked up and it is projected at 12.0 per cent in Q1:2042-43."),
+    (CPI_FY, "The current account deficit is modest and it is expected to be 1.2 per cent in Q1:2042-43."),
+    (CPI_FY, "Given the outturn in Q2:2041-42, it is projected at 5.2 per cent for the full year."),
+    # The sentence before names both measures, so "it" can't be told.
+    ("Given the inflation outlook, " + GDP_FY, "For Q1:2042-43, it is projected at 7.2 per cent."),
+    # ... or also projects something this reader doesn't store.
+    (GDP_FY[:-1] + ", with GVA growth also firm.", "For Q1:2042-43, it is projected at 7.2 per cent."),
+])
+def test_an_it_sentence_that_cannot_be_told_is_listed_and_stores_nothing(first, second):
+    got, unparsed = figures(f"{first} {second}")
+    assert [k for _, k in got] == ["FY 2041-42"]                        # the first sentence's figure, and no other
+    assert unparsed == [second]
+
+
+@pytest.mark.parametrize("first", [CPI_FY, GDP_FY])
+@pytest.mark.parametrize("second", [
+    "For Q1:2042-43, it is projected at 4.0 per cent, even as core inflation stays firm.",
+    "For Q1:2042-43, it is projected at 4.0 per cent, with GVA growth also firm.",
+    "For Q1:2042-43, it is projected at 4.0 per cent, as was projected earlier.",
+    "For Q1:2042-43, it is also projected at 4.0 per cent.",
+    "For Q1:2042-43, it is seen at 4.0 per cent.",
+    "In the baseline, for Q1:2042-43, it is projected at 4.0 per cent.",
+    "In the baseline, CPI inflation for Q1:2042-43 is projected at 4.0 per cent.",
+    "CPI inflation for Q1:2042-43 is seen at 4.0 per cent.",
+    "For Q1:2042-43, the figure is seen at 4.0 per cent, with GVA growth also firm.",
+    "While core inflation is sticky, CPI inflation for Q1:2042-43 is projected at 4.0 per cent.",
+])
+def test_a_quarter_figure_the_reader_will_not_read_is_listed(first, second):
+    got, unparsed = figures(f"{first} {second}")
+    assert [k for _, k in got] == ["FY 2041-42"] and unparsed == [second]
+
+
+@pytest.mark.parametrize(("first", "variable"), [(CPI_FY, "cpi"), (GDP_FY, "gdp")])
+def test_every_it_sentence_with_a_quarter_figure_is_read_as_the_right_measure_or_listed(first, variable):
+    """The whole kind, over every combination: never dropped, never filed under the other measure."""
+    leads = ["For Q1:2042-43, it", "In the baseline, for Q1:2042-43, it", "Exports rose and in Q1:2042-43 it",
+             "For Q1:2042-43, as the deficit narrows, it"]
+    verbs = ["is projected at", "is now projected at", "is also projected at", "has been projected at", "is placed at",
+             "is seen at", "is revised to", "is retained at", "is expected to be", "is forecast at"]
+    tails = ["", " (Chart 2)", ", with GVA growth also firm", ", even as core inflation stays firm",
+             ", as was projected earlier", ", as lower inflation supports incomes", " even as real GDP growth stays firm",
+             ", while the deficit is 1.2 per cent of GDP"]
+    read = 0
+    for lead in leads:
+        for verb in verbs:
+            for tail in tails:
+                second = f"{lead} {verb} 4.0 per cent{tail}."
+                got, unparsed = figures(f"{first} {second}")
+                quarter = {k: v for k, v in got.items() if k[1] != "FY 2041-42"}
+                if quarter:
+                    read += 1
+                    assert quarter == {(variable, "Q1 2042-43"): "4.0"} and unparsed == [], second
+                    assert lead == leads[0] and verb in verbs[:2] and tail in tails[:2], second
+                else:
+                    assert unparsed == [second], second
+    assert read == 4                                       # the one shape, with and without "now" and "(Chart 2)"
+
+
+@pytest.mark.parametrize("clause", ["it is expected that", "it is also expected that", "it has been expected that"])
+def test_it_is_expected_that_is_not_an_it_that_stands_for_a_figure(clause):
+    """The review of 98a2ad9: the pronoun rule listed the whole sentence, so its named quarters were lost."""
+    said = ("CPI inflation for Q1:2042-43 is projected at 4.0 per cent and Q2 at 4.4 per cent, and "
+            f"{clause} food prices will ease.")
+    assert figures(said) == ({("cpi", "Q1 2042-43"): "4.0", ("cpi", "Q2 2042-43"): "4.4"}, [])
+    # A quarter's figure under it, naming nothing the reader stores, is still listed, never dropped or filed.
+    after = f"For Q1:2042-43, {clause} it will be 7.2 per cent."
+    got, unparsed = figures(f"Real GDP growth for 2041-42 is projected at 7.0 per cent. {after}")
+    assert set(got) == {("gdp", "FY 2041-42")} and unparsed == [after]
+    # Another "it" claim in the same sentence still counts.
+    both = f"For Q1:2042-43, {clause} exports rise, and it is projected at 7.2 per cent."
+    assert figures(f"Real GDP growth for 2041-42 is projected at 7.0 per cent. {both}")[1] == [both]
+
+
+def meetings(*gives: tuple[date, str]) -> dict:
+    """{meeting date: {(variable, period)}} from "cpi Q1 2041-42, gdp FY 2041-42"."""
+    return {d: {tuple(x.split(" ", 1)) for x in what.split(", ")} for d, what in gives}
+
+
+@pytest.mark.parametrize(("before", "day", "now", "dropped"), [
+    # a period still running that isn't given again; one that has ended
+    ("cpi Q2 2041-42, cpi Q3 2041-42", date(2041, 8, 6), "cpi Q2 2041-42", ["cpi Q3 2041-42"]),
+    ("cpi Q1 2041-42, cpi Q2 2041-42", date(2041, 8, 6), "cpi Q2 2041-42", []),
+    ("gdp Q1 2041-42", date(2041, 6, 30), "cpi Q1 2041-42", ["gdp Q1 2041-42"]),      # it ends that day
+    # the other measure's figure for the same period doesn't stand in
+    ("gdp Q3 2041-42", date(2041, 8, 6), "cpi Q3 2041-42", ["gdp Q3 2041-42"]),
+    # a half given as its quarters: all those still running
+    ("cpi H2 2041-42", date(2041, 8, 6), "cpi Q3 2041-42, cpi Q4 2041-42", []),
+    ("cpi H2 2041-42", date(2041, 8, 6), "cpi Q3 2041-42", ["cpi H2 2041-42"]),
+    ("cpi H1 2041-42", date(2041, 8, 6), "cpi Q2 2041-42", []),                       # Q1 has ended
+    # a quarter given only inside its half; not once the half's other quarter is given without it
+    ("cpi Q3 2041-42", date(2041, 8, 6), "cpi H2 2041-42", []),
+    ("cpi Q3 2041-42", date(2041, 8, 6), "cpi H2 2041-42, cpi Q4 2041-42", ["cpi Q3 2041-42"]),
+    ("cpi Q3 2041-42", date(2041, 8, 6), "cpi H1 2041-42", ["cpi Q3 2041-42"]),
+    # GDP for the year the meeting is in, January to March only; never CPI, never next year
+    ("gdp FY 2041-42, gdp Q4 2041-42, gdp H2 2041-42", date(2042, 2, 8), "gdp Q1 2042-43", []),
+    ("cpi Q4 2041-42", date(2042, 2, 8), "cpi Q1 2042-43", ["cpi Q4 2041-42"]),
+    ("gdp Q1 2042-43", date(2042, 2, 8), "gdp Q2 2042-43", ["gdp Q1 2042-43"]),
+    ("gdp Q4 2041-42", date(2041, 12, 8), "gdp Q1 2042-43", ["gdp Q4 2041-42"]),
+])
+def test_a_period_the_meeting_before_gave_is_dropped_unless_it_ended_or_changed_form(before, day, now, dropped):
+    got = rr.dropped_periods(meetings((date(2041, 4, 6), before), (day, now)))
+    assert got == ({day: [tuple(x.split(" ", 1)) for x in dropped]} if dropped else {})
+
+
+def test_a_period_is_compared_only_with_the_meeting_just_before():
+    gives = meetings((date(2041, 4, 6), "cpi Q3 2041-42, cpi Q4 2041-42"), (date(2041, 6, 6), "cpi Q4 2041-42"),
+                     (date(2041, 8, 6), "cpi Q4 2041-42"))
+    assert rr.dropped_periods(gives) == {date(2041, 6, 6): [("cpi", "Q3 2041-42")]}
+
+
+def test_two_figures_for_one_quarter_are_held_back_and_a_check_says_so():
+    body = CUT.replace("In the April policy, CPI inflation was projected",
+                       "CPI inflation for Q1:2041-42 is projected at 5.0 per cent. CPI inflation for Q1:2041-42 is "
+                       "projected at 5.4 per cent. In the April policy, CPI inflation was projected")
+    r = parse(body, day="May 04, 2019")
+    assert ("cpi", "Q1 2041-42") not in projections(r)
+    failed = [c for c in rr.checks(r, date(2019, 5, 4)) if not c.passed]
+    assert [(c.name, c.blocking) for c in failed] == [("projection_stated_twice", False)]
+    assert "cpi Q1 2041-42 stated twice: 5.0 and 5.4" in failed[0].detail
+
+
+def test_every_warning_the_page_checks_give_reaches_the_runs_report():
+    warnings = [c.name for c in rr.checks(parse(CUT, day="May 04, 2019"), date(2019, 5, 4)) if not c.blocking]
+    assert {"stance_label", "projection_stated_twice"} <= set(warnings) <= set(WARN_CHECKS)
+
+
 def test_the_rss_feed_and_links():
     feed = ("﻿<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\"><channel><title>PRESS RELEASES FROM RBI"
             "</title><item><title><![CDATA[Monetary Policy Statement, 2040-41 Resolution of the Monetary Policy Committee"
@@ -368,4 +547,37 @@ def test_every_saved_resolution_passes_and_the_spot_checks_hold():
     none = {d for d, (r, _, _) in by.items() if not r.projections}
     assert none == {date(2020, 3, 27), date(2020, 5, 22), date(2020, 8, 6), date(2022, 5, 4)}
     assert all({p.variable for p in r.projections} == {"cpi", "gdp"} for r, _, _ in by.values() if r.projections)
-    assert sum(len(r.projections) for r, _, _ in by.values()) == 419
+    assert sum(len(r.projections) for r, _, _ in by.values()) == 420       # 419 until #705's missed sentence
+    sep22 = {(p.variable, p.target_label): p.value for p in by[date(2022, 9, 30)][0].projections}
+    assert sep22[("gdp", "Q1 2023-24")] == Decimal("7.2")
+
+
+@pytest.mark.skipif(not (RBI / "INDEX.tsv").exists(), reason="the saved pages aren't checked out (data/fixtures)")
+def test_no_saved_projection_for_a_quarter_is_dropped_in_silence():
+    """Every sentence giving a current figure for a quarter or half ends up read or listed as unparsed (#705: "For
+    Q1:2023-24, it is projected at 7.2 per cent" was neither, so nothing flagged it). Its own pattern, deliberately
+    wider than the reader's: a verb the reader doesn't know must fail here."""
+    says = re.compile(r"\b(?:is|are|has\s+been|have\s+been|remains?|stands?|will\s+be)\s+(?:\w+\s+){0,3}?"
+                      r"(?:projected|placed|retained|revised|expected|seen|forecast|pegged|at)\b")
+    not_stored = re.compile(r"\bcore\b|\bexcluding\b|\bGVA\b|than\s+expected")
+    looked = 0
+    for d, r in saved():
+        text = r.text.text
+        for s, e in sentence_spans(text):
+            sent = text[s:e]
+            if not (says.search(sent) and re.search(r"per\s*cent", sent) and re.search(r"\b(?:Q[1-4]|H[12])\b", sent)):
+                continue
+            if not_stored.search(sent):
+                continue
+            looked += 1
+            assert any(s <= p.span[0] < e for p in r.projections) or (s, e) in r.unparsed, (d, sent)
+    assert looked > 80
+
+
+def test_no_saved_meeting_drops_a_period_and_the_sep_2022_gap_would_be_seen():
+    """#705: the reader skipped 30 Sep 2022's Q1 2023-24 GDP and listed nothing. Only its absence showed it."""
+    gives = {d: {(p.variable, p.target_label) for p in r.projections} for d, r in saved() if r.projections}
+    assert len(gives) == 45 and rr.dropped_periods(gives) == {}
+    sep22, lost = date(2022, 9, 30), ("gdp", "Q1 2023-24")
+    assert lost in gives[sep22]
+    assert rr.dropped_periods({**gives, sep22: gives[sep22] - {lost}}) == {sep22: [lost]}
