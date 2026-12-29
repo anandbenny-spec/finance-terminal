@@ -646,16 +646,80 @@ def test_the_checks_catch_a_ttm_that_isnt_its_quarters_and_an_ebit_without_its_i
     assert len(mx.ttm_sum_errors(bad)) == 1 and len(mx.ebit_input_errors(bad)) == 1
 
 
-def test_every_key_computed_is_one_of_the_catalogue_s_35_non_beta_keys():
+def _year(i: int, fy: int, **vals) -> mx.Fin:
+    base = {"pat": 100, "cfo": 80, "dna": 30, "finance_cost": 5}
+    values = {k: Decimal(v) for k, v in (base | vals).items() if v is not None}
+    return mx.Fin(i, "consolidated", "year", D(fy - 1, 4, 1), D(fy, 3, 31), values, {}, "ind_as")
+
+
+def _balance(i: int, fy: int, receivables: int, inventories: int | None = 40) -> mx.Fin:
+    values = {"total_assets": Decimal(1000), "trade_receivables": Decimal(receivables)}
+    if inventories is not None:
+        values["inventories"] = Decimal(inventories)
+    return mx.Fin(100 + i, "consolidated", "instant", None, D(fy, 3, 31), values, {}, "ind_as")
+
+
+def _cash(rows, family="operating") -> dict[tuple, mx.Value]:
+    return {(v.key, v.period_end): v for v in mx.compute(mx.Data(company("X", family), rows), RULES)
+            if v.key in mx.CASH_KEYS}
+
+
+def test_cash_conversion_by_year_and_over_five_by_hand():
+    """Profit 100 a year and 200 in FY26, cash 80 a year and 20 in FY26: five years give 340 ÷ 600."""
+    rows = [_year(i, y) for i, y in enumerate(range(2022, 2026))] + [_year(9, 2026, pat=200, cfo=20)]
+    rows += [_balance(1, 2025, 70), _balance(2, 2026, 190, 35)]
+    v, end = _cash(rows), D(2026, 3, 31)
+    assert v["cash_conversion", end].value == Decimal("0.1")
+    assert v["cfo_addback", end].value == 35 and v["cfo_remainder", end].value == 20 - 200 - 35
+    assert v["pat_5y", end].value == 600 and v["cfo_5y", end].value == 340
+    assert v["cfo_addback_5y", end].value == 175 and v["cfo_remainder_5y", end].value == 340 - 600 - 175
+    assert v["cash_conversion_5y", end].value == mx.ratio(Decimal(340), Decimal(600))
+    assert v["receivables_change", end].value == 120 and v["inventories_change", end].value == -5
+    assert len(v["cash_conversion_5y", end].inputs["financials"]) == 5
+    assert v["cash_conversion_5y", D(2025, 3, 31)].held == "The five financial years aren't all filed on one basis."
+
+
+def test_cash_conversion_holds_a_loss_and_a_line_not_filed():
+    rows = [_year(1, 2025), _year(2, 2026, pat=-10, dna=None)]
+    v, end = _cash(rows), D(2026, 3, 31)
+    assert v["cash_conversion", end].held == "Profit is zero or negative, so a ratio to it means nothing."
+    assert v["cfo_addback", end].held == "The filing doesn't report depreciation and amortisation."
+    assert v["receivables_change", end].value is None and v["receivables_change", end].held
+
+
+def test_a_demerger_holds_its_year_and_every_five_year_window_that_spans_it():
+    rows = [_year(i, y) for i, y in enumerate(range(2021, 2027))]
+    d = mx.Data(company("X", "operating"), rows, breaks=[mx.Break("demerger", D(2025, 1, 6), "itc")])
+    v = {(x.key, x.period_end): x for x in mx.compute(d, RULES) if x.key in mx.CASH_KEYS}
+    year = "The financial year has a demerger, so profit and cash don't compare."
+    five = "The five years span a demerger, so profit and cash don't compare."
+    assert v["cash_conversion", D(2025, 3, 31)].held == v["cfo_remainder", D(2025, 3, 31)].held == year
+    assert v["cash_conversion", D(2026, 3, 31)].value == Decimal("0.8")
+    for key in ("cfo_5y", "pat_5y", "cfo_addback_5y", "cfo_remainder_5y", "cash_conversion_5y"):
+        assert v[key, D(2025, 3, 31)].held == v[key, D(2026, 3, 31)].held == five, key
+
+
+@pytest.mark.parametrize("family, reason", [("lender", "N/A: not meaningful for a lender"),
+                                            ("insurer", "N/A: not meaningful for an insurer"),
+                                            ("mixed", mx.LENDING_REASON)])
+def test_cash_conversion_is_not_applicable_where_lending_runs_through_cash_flow(family, reason):
+    v = _cash([_year(1, 2026)], family)
+    assert len(v) == len(mx.CASH_KEYS) and {x.held for x in v.values()} == {reason}
+
+
+def test_every_key_computed_is_one_of_the_catalogue_s_45_non_beta_keys():
     keys = set(mx.OPERATING_ONLY) | {"revenue", "pat_owners", "net_margin", "effective_tax", "roe", "revenue_yoy",
                                      "pat_owners_yoy", "revenue_cagr_3y", "revenue_cagr_5y", "nii", "roa",
                                      "nim_proxy", "gnpa", "nnpa", "cet1", "tier1", "shares_today", "market_cap",
                                      "pe_ttm", "pb", "dividend_yield", "return_1y", "traded_value_median_3m"}
-    assert len(keys) == 35
+    keys |= set(mx.CASH_KEYS)
+    assert len(keys) == 45
     import re
     from pathlib import Path
-    sql = (Path(__file__).resolve().parents[2] / "supabase" / "migrations" / "20261028001900_equity_schema.sql").read_text()
+    migrations = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
+    sql = (migrations / "20261028001900_equity_schema.sql").read_text()
     block = sql.split("the metric catalogue (Spec")[1].split("field policy (Spec")[0]
+    block += (migrations / "20261230006300_cash_conversion.sql").read_text()
     catalogue = set(re.findall(r"^\s+\('([a-z0-9_]+)',\s+'", block, re.MULTILINE))
     assert keys == catalogue - {"beta_regression", "beta_bottom_up"}
 
