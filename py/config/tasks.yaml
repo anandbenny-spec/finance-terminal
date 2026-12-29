@@ -299,3 +299,10 @@ ipo.corporate_actions:
   run_after: [ipo.issues]
   overdue_after: 10 days
   uses_nse: true
+
+ipo.performance:
+  description: Each listed IPO's returns from the issue price and from the first day's close, over 1, 3 and 6 months, 1 to 5 years and to the latest close, beside the Nifty IPO index and the Nifty 50, and the statistics by listing year and subscription level
+  # IPO-05 (#713, Spec 03 §5.5 to §5.7): computed from stored rows, no outside request.
+  workflows: {daily: every 16 hours}
+  run_after: [ipo.listing_prices, ipo.benchmark, ipo.corporate_actions, ipo.subscription, policy.market_series]
+  overdue_after: 3 days

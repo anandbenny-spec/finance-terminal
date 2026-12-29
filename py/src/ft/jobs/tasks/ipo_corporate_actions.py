@@ -86,6 +86,20 @@ def _names(items: list[str]) -> str:
     return "; ".join(items[:SHOWN]) + (f"; and {len(items) - SHOWN} more" if len(items) > SHOWN else "")
 
 
+def unexplained_moves(tx, ids: list[int], since: date | None = None) -> list[tuple]:
+    """(issue, day, next stored day, close, close, ratio) where two neighbouring stored closes are more than `MOVE` times
+    apart once every stored factor between them is taken out. `ipo.performance` holds the returns that cross one."""
+    return tx.execute(
+        """with p as (select issue_id, trade_date, close, lag(trade_date) over w as d0, lag(close) over w as c0
+                       from ipo.price where issue_id = any(%(ids)s) window w as (partition by issue_id order by trade_date)),
+                m as (select p.*, close / (c0 * coalesce((select exp(sum(ln(a.factor))) from ipo.corporate_action a
+                             where a.issue_id = p.issue_id and a.factor > 0 and a.ex_date > d0
+                               and a.ex_date <= p.trade_date), 1)) as x
+                        from p where c0 > 0 and (%(since)s::date is null or p.trade_date >= %(since)s))
+           select issue_id, d0, trade_date, c0, close, x from m where x > %(up)s or x < 1 / %(up)s
+            order by trade_date, issue_id""", {"ids": ids, "since": since, "up": MOVE}).fetchall()
+
+
 @dataclass(frozen=True)
 class Reviewed:
     symbol: str
@@ -581,15 +595,7 @@ class IpoCorporateActions(Task):
                 if w.status == "held"]
         applied = sum(1 for w in f.wants if w.status == "applied")
         unread = list(dict.fromkeys(f.unread))
-        moves = [f"{f.issues[i].symbol} {a} to {b} ({c0} to {c1}, {m:.2f} times)" for i, a, b, c0, c1, m in tx.execute(
-            """with p as (select issue_id, trade_date, close, lag(trade_date) over w as d0, lag(close) over w as c0
-                           from ipo.price where issue_id = any(%(ids)s) window w as (partition by issue_id order by trade_date)),
-                    m as (select p.*, close / (c0 * coalesce((select exp(sum(ln(a.factor))) from ipo.corporate_action a
-                                 where a.issue_id = p.issue_id and a.factor > 0 and a.ex_date > d0
-                                   and a.ex_date <= p.trade_date), 1)) as x
-                            from p where c0 > 0 and (%(since)s::date is null or p.trade_date >= %(since)s))
-               select issue_id, d0, trade_date, c0, close, x from m where x > %(up)s or x < 1 / %(up)s
-                order by trade_date, issue_id""", {"ids": list(f.issues), "since": f.since, "up": MOVE}).fetchall()]
+        moves = [f"{f.issues[i].symbol} {a} to {b} ({c0} to {c1}, {m:.2f} times)" for i, a, b, c0, c1, m in unexplained_moves(tx, list(f.issues), f.since)]
         twice = [f"{f.issues[i].symbol} {kind} {a} and {b}" for i, kind, a, b in tx.execute(
             """select a.issue_id, a.kind, a.ex_date, b.ex_date from ipo.corporate_action a
                  join ipo.corporate_action b on b.issue_id = a.issue_id and b.kind = a.kind

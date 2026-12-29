@@ -639,3 +639,25 @@ def test_the_real_task_reads_the_17_seeded_series_and_never_publishes_sp500(s3):
     publishable = [k for k in keys if k not in MarketSeries.never_publish]
     assert len(publishable) == 16
     assert json.dumps(MarketSeries.cross_check) == '["yf.^GSPC", "fred.SP500"]'
+
+
+def test_a_backfill_from_before_december_2018_reaches_back_for_the_named_series_only(s3):
+    prefix, data = make_series(), Data()
+
+    class Deep(MarketSeries):
+        before_history_start = frozenset({"^GSPC"})
+
+    asked = {}
+
+    def seen(request):
+        p = dict(request.url.params)
+        if "period1" in p:
+            day = datetime.fromtimestamp(int(p["period1"]), UTC).date()
+            asked[request.url.path.rsplit("/", 1)[1].replace("%5E", "^").replace("%3D", "=")] = day
+        elif "observation_start" in p:
+            asked[p["series_id"]] = date.fromisoformat(p["observation_start"])
+        return data(request)
+
+    series_run(prefix, seen, workflow="backfill", since=date(2016, 1, 1), base=Deep)
+    assert asked["^GSPC"] < date(2016, 1, 2)
+    assert asked["INR=X"] >= date(2018, 11, 29) and asked["SP500"] == date(2018, 12, 1)
