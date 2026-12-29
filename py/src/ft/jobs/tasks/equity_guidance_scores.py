@@ -23,6 +23,8 @@ otherwise (§10 decision 15: `api.forecasts` shows every forecast of a visible s
 Checks, B blocking, W warning:
 - (B) `inputs`: every outcome's inputs give its outcome, relation, actual and base again on their own (`scoring.recompute`);
 - (B) `management_only`: no outcome and no forecast for a statement whose speaker's role couldn't be read (C5's two counts);
+- (B) `constant_currency`: no revenue growth or revenue direction scored or pending for a company whose calls say "constant
+  currency";
 - (W) `not_scored`: targets not scored, counted by reason (always passes);
 - (W) `definition`: companies whose definition check failed, named with the median and n;
 - (W) `units`: a filed fraction outside 0 to 1 (held, never rescaled), named;
@@ -151,6 +153,15 @@ class EquityGuidanceScores(Task):
             eid, doc, basis, kind, start, end, tags, fmt, filed_at, *vals = row
             values = {c: v for c, v in zip(cols, vals, strict=True) if v is not None}
             f.companies[eid].fins.append(mx.Fin(doc, basis, kind, start, end, values, tags or {}, fmt, filed_at))
+        # From the calls' own text, not the model's quote (scoring.statement_reason says why); the text stays in the database.
+        for (eid,) in db.execute(
+                r"""select distinct ec.entity_id
+                      from equity.earnings_call ec
+                     cross join lateral (select string_agg(k.body, '' order by k.chunk_no) as text from core.chunk k
+                                          where k.document_id = ec.transcript_document_id) t
+                     where ec.entity_id = any(%s) and regexp_replace(t.text, '[[:space:]-]+', '', 'g') ~* %s""",
+                (ids, sc.CONSTANT_CURRENCY.pattern)).fetchall():
+            f.companies[eid].constant_currency = True
         curated = mx.load_breaks()
         for eid, slug, kind, ex in db.execute(
                 """select ev.entity_id, ev.slug, ca.kind, ca.ex_date
@@ -313,6 +324,7 @@ class EquityGuidanceScores(Task):
                         where g.speaker_role <> 'management')""").fetchone()
         out.append(Check("management_only", forecasts == 0 and outcomes == 0,
                          f"forecasts on unattributed statements: {forecasts}; outcomes on them: {outcomes}"))
+        out.append(self._constant_currency(tx, f))
         reasons = Counter(o.reason for o in f.outcomes if o.outcome == "not_scored")
         out.append(Check("not_scored", True, "targets not scored by reason: " + (
             ", ".join(f"{r} {n}" for r, n in reasons.most_common()) or "none")
@@ -335,6 +347,21 @@ class EquityGuidanceScores(Task):
                          blocking=False))
         out.append(self._scored(f, slug, ent))
         return out
+
+    def _constant_currency(self, tx, f: Fetched) -> Check:
+        """Asked of the stored rows, not of the rule that wrote them: no revenue growth or revenue direction is scored, or
+        waiting to be, for a company whose calls speak in constant currency."""
+        ids = sorted(eid for eid, c in f.companies.items() if c.constant_currency)
+        bad = tx.execute(
+            """select e.slug, g.id from equity.guidance_outcome o
+                 join equity.guidance g on g.id = o.guidance_id join core.entity e on e.id = g.entity_id
+                where g.entity_id = any(%s) and o.outcome <> 'not_scored'
+                  and (g.metric = 'revenue_growth' or (g.metric = 'revenue' and g.kind = 'direction'))
+                order by g.id""", (ids,)).fetchall()
+        return Check("constant_currency", not bad,
+                     ("scored in rupees for a company that speaks in constant currency: "
+                      + _names([f"{s} guidance {g}" for s, g in bad])) if bad
+                     else f"no revenue growth is scored for the {len(ids)} companies that speak in constant currency")
 
     def _inputs(self, tx, f: Fetched, slug: dict, ent: dict) -> Check:
         bad = []

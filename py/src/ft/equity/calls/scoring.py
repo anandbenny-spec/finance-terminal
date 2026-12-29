@@ -57,7 +57,7 @@ import yaml
 
 from ft.equity import metrics as mx
 
-RULE_VERSION = "1"
+RULE_VERSION = "2"
 MAP_PATH = Path(__file__).resolve().parents[4] / "config" / "equity" / "guidance_metrics.yaml"
 CRORE = Decimal(10_000_000)
 HUNDRED = Decimal(100)
@@ -81,6 +81,9 @@ IMPROVE = re.compile(r"\bimprov", re.IGNORECASE)
 # Constant-currency growth is a company's own restatement at fixed exchange rates, so no filed figure answers it (§5.10). The
 # extraction is told to label it "other"; this catches the times it labels it revenue_growth anyway (found by #178's scoring gate).
 # Transcripts break words with stray spaces ("consta nt currency"), so the phrase is looked for with spaces and hyphens removed.
+# The quoted words alone aren't enough: a speaker says "constant currency" once and gives the growth figure without it, so a
+# company whose stored calls use the phrase has no revenue growth or revenue direction scored at all (`Company.constant_currency`,
+# set by the job from the transcripts). Infosys was shown "above the range" against rupee growth this way (29 Dec 2026).
 CONSTANT_CURRENCY = re.compile(r"constantcurrenc", re.IGNORECASE)
 CC_ABBREVIATION = re.compile(r"\bcc\b", re.IGNORECASE)
 
@@ -227,6 +230,7 @@ class Company:
     fins: list[mx.Fin] = field(default_factory=list)
     breaks: list[mx.Break] = field(default_factory=list)
     stated: list[Stated] = field(default_factory=list)
+    constant_currency: bool = False  # a stored transcript of the company's calls says "constant currency"
 
 
 @dataclass(frozen=True)
@@ -674,6 +678,9 @@ def statement_reason(s: Statement, line: Line | None, c: Company) -> tuple[str |
         return "no_filed_figure", "the map has no line for this metric", eff
     if says_constant_currency(" ".join(t for t in (s.quote, s.metric_text, s.scope_text, s.period_text) if t)):
         return "no_filed_figure", "a constant-currency figure: the filings report no such figure", eff
+    if c.constant_currency and line.of == "revenue" and (line.formula == "growth" or s.kind == "direction"):
+        return "no_filed_figure", ("the company's calls speak in constant currency, so this may not be rupee growth; "
+                                   "the filings report rupees only"), eff
     if s.period_kind not in line.periods:
         return "no_filed_figure", f"the map's line isn't scored for a {s.period_kind.replace('_', ' ')} period", eff
     if line.format == "bank" and "bank" not in c.formats:

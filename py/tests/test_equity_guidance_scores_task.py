@@ -4,6 +4,7 @@ its stored inputs alone, a re-run that writes nothing, and a superseded output's
 tested in test_equity_guidance_scoring.py."""
 import hashlib
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -99,17 +100,25 @@ def year(eid: int, end: date, revenue: int) -> None:
       Jsonb({"revenue": "RevenueFromOperations"}))
 
 
-def call(eid: int, slug: str, day: date, label: str) -> tuple[int, int]:
-    """A stored, published earnings call with its transcript document (no text: only what the scorer reads)."""
+def call(eid: int, slug: str, day: date, label: str, text: str | None = None) -> tuple[int, int]:
+    """A stored, published earnings call with its transcript document, and its text where a test gives one."""
     season = "q" + label[1] + "-fy" + label[-2:]
     ev = q("""insert into core.event (event_type, entity_id, slug, title, starts_on, status, source_id, is_published)
               select 'earnings_call', %s, %s, 'call', %s, 'stored', s.id, true from core.source s where s.key = 'nse'
               returning id""", eid, f"{slug}-call-{season}", day)[0][0]
     doc = q("""insert into core.document (doc_type, entity_id, event_id, title, source_id, external_key, source_url,
                                           char_count, text_sha256, is_published)
-               select 'call_transcript', %s, %s, 'transcript', s.id, %s, 'https://example.invalid/t.pdf', 10000, %s, true
+               select 'call_transcript', %s, %s, 'transcript', s.id, %s, 'https://example.invalid/t.pdf', %s, %s, true
                  from core.source s where s.key = 'nse' returning id""",
-            eid, ev, f"/test/gs/{slug}-{season}.pdf", hashlib.sha256(f"{slug}{season}".encode()).digest())[0][0]
+            eid, ev, f"/test/gs/{slug}-{season}.pdf", 10000 if text is None else len(text),
+            hashlib.sha256((text or f"{slug}{season}").encode()).digest())[0][0]
+    if text is not None:
+        cut = len(text) // 2                                     # two chunks: the phrase may straddle them
+        with psycopg.connect(ADMIN) as c:
+            for no, (a, b) in enumerate(((0, cut), (cut, len(text)))):
+                c.execute("insert into core.chunk (document_id, chunk_no, char_start, char_end, body) "
+                          "values (%s, %s, %s, %s, %s)", (doc, no, a, b, text[a:b]))
+            c.commit()
     x("""insert into equity.earnings_call (event_id, entity_id, fiscal_label, period_end, season_key, quarter_source,
                                            call_date, call_date_source, filed_at, exchange, route, transcript_document_id)
          values (%s, %s, %s, %s, %s, 'text', %s, 'text', %s, 'NSE', 'exchange_pdf', %s)""",
@@ -305,3 +314,48 @@ def test_an_unscoped_run_scores_every_company_as_production_does():
     assert run(JOB, "refresh", [t], only=KEY, force=True, clock=lambda: NOW) == 0
     assert outcomes(eid)[gid][:2] == ("delivered", "within")
     assert q("select count(*) from core.series where key = %s", f"guidance.{slug}.revenue") == [(1,)]
+
+
+def speaks(text: str) -> tuple[int, str, int, int]:
+    """A company whose one call has this transcript text, a revenue growth range and a rupee revenue target."""
+    eid, slug = company()
+    year(eid, D(2025, 3, 31), 4000)
+    year(eid, D(2026, 3, 31), 4600)
+    ev, doc = call(eid, slug, D(2025, 7, 20), "Q1 FY26", text)
+    growth, amount = extraction(eid, ev, doc, D(2025, 7, 20), [
+        {"metric": "revenue_growth", "kind": "range", "low": 2, "high": 3, "unit": "pct", "growth_basis": "yoy",
+         "span": (10, 20)},
+        {"metric": "revenue", "kind": "point", "value": 4600, "unit": "inr", "span": (30, 40)}])
+    return eid, slug, growth, amount
+
+
+FILLER = "Good morning and welcome to the call. " * 3
+
+
+@pytest.mark.db
+def test_the_calls_own_words_stop_revenue_growth_being_scored():
+    """The quoted sentence says nothing of currency; the transcript does, broken as PDF text breaks it."""
+    cc_eid, cc, cc_growth, cc_amount = speaks(FILLER + "In consta nt cur-\nrency terms we grew. " + FILLER)
+    in_eid, plain, in_growth, _ = speaks(FILLER + "Revenue grew well in a stable currency. " + FILLER)
+    tr = go(cc, plain)
+    assert all(c["passed"] for c in tr[2]), tr[2]
+    got = outcomes(cc_eid)
+    assert (got[cc_growth][0], got[cc_growth][7]) == ("not_scored", "no_filed_figure")
+    assert got[cc_amount][0] == "delivered"                                              # a rupee amount is still scored
+    assert outcomes(in_eid)[in_growth][:2] == ("delivered", "above")
+    assert q("""select count(*) from core.forecast f join core.series s on s.id = f.series_id
+                 where s.key = %s""", f"guidance.{cc}.revenue_growth")[0][0] == 0
+
+
+@pytest.mark.db
+def test_the_run_fails_if_the_rule_ever_lets_one_through(monkeypatch):
+    """The blocking check asks the stored rows, so breaking the rule in the scorer can't publish the fault again."""
+    eid, slug, _growth, _ = speaks(FILLER + "In constant currency terms we grew. " + FILLER)
+    real = sc.statement_reason
+    monkeypatch.setattr(sc, "statement_reason",
+                        lambda s, line, c: real(s, line, replace(c, constant_currency=False)))
+    assert run(JOB, "refresh", [task(slug)], only=KEY, force=True, clock=lambda: NOW) != 0
+    failed = q("select checks from ops.task_run where task_key = %s order by id desc limit 1", KEY)[0][0]
+    assert [c["name"] for c in failed if not c["passed"] and c["blocking"]] == ["constant_currency"], failed
+    assert outcomes(eid) == {}                                                           # rolled back: nothing published
+
