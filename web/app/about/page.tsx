@@ -88,6 +88,10 @@ export default function AboutPage() {
                 This site sets no cookies for visitors, has no visitor accounts and runs no analytics or advertising trackers. Only the
                 site&apos;s administrator logs in.
               </p>
+              <p>
+                Your browser remembers the theme you chose and which notifications you have already seen. Both stay on your device
+                and are never sent to this site.
+              </p>
               <CommandBarLogged />
               <p>
                 The figures are read straight from the project&apos;s database, so your browser talks to the site and to its database
