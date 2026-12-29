@@ -107,7 +107,8 @@ describe("/ipos/years", () => {
     expect(body.match(/Data to 15 Jun 2024/g)).toHaveLength(1);
     expect(body).not.toContain("Data to 2 Jan 2020");
     expect(body).not.toContain("Data to 1 Mar 2024");
-    expect(body.match(/Source: NSE/g)).toHaveLength(3);
+    expect(body.match(/Source: NSE(?! Indices)/g)).toHaveLength(3);
+    expect(body.match(/Source: NSE Indices, via Yahoo Finance/g)).toHaveLength(3);
     expect(body.match(/checked 20 Dec, 09:30 IST/g)).toHaveLength(3);
     expect(body).not.toContain("checked 20 Dec 2024");
     expect(body).not.toContain("ipo.issues");

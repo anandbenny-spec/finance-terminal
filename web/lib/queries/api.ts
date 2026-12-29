@@ -1062,7 +1062,7 @@ export type CitationPageRow = {
   page_url: string;
 };
 
-// IPO tracker. The database views are not built yet: these rows are the contract they will match.
+// IPO tracker. The database views (0064) match these rows name for name.
 // Dates are YYYY-MM-DD. Instants (`book_as_on`, `as_on`) are ISO 8601 with an offset. Money is full rupees.
 // `return_listing`, `excess_nifty_ipo` and `excess_nifty_50` are measured from the first day's closing price.
 // `return_issue` is measured from the issue price. `now_symbol` is set only when the symbol changed.

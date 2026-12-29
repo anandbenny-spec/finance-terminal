@@ -10,7 +10,7 @@ import { IpoTabs } from "@/components/ipo/IpoTabs";
 import { IpoYears } from "@/components/ipo/IpoYears";
 import { ErrorPanel, Foot } from "@/components/policy/PanelFoot";
 import { PREVIEW_FEEDS } from "@/lib/feeds";
-import { ipoShown } from "@/lib/ipo/list";
+import { ipoShown, NIFTY_50_SOURCE } from "@/lib/ipo/list";
 import { yearsDataTo } from "@/lib/ipo/years";
 import type { TaskFreshnessRow } from "@/lib/queries/api";
 import { readIpoGate, readIpoYears } from "@/lib/queries/ipo";
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
 const NSE = "Source: NSE";
 
 function YearsFoot({ dataTo, freshness, now }: { dataTo: string | null; freshness: TaskFreshnessRow[] | null; now: string }) {
-  return <Foot sources={[NSE]} tasks={PREVIEW_FEEDS.ipoStats} dataTo={dataTo} freshness={freshness} now={now} />;
+  return <Foot sources={[NSE, NIFTY_50_SOURCE]} tasks={PREVIEW_FEEDS.ipoStats} dataTo={dataTo} freshness={freshness} now={now} />;
 }
 
 export default async function Page() {
