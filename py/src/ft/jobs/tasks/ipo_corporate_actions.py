@@ -22,11 +22,17 @@ the ex-date's pre-open price over the previous close for a demerger; TERP for a 
 multiplied and checked against the closes either side (`actions.plausible`): passed, each is `applied`; else `held`,
 with the reason. The closes are `ipo.price`'s where it keeps that day, else the stored NSE bhavcopy's; none is fetched.
 
+Reviewed by hand (`config/ipo/corporate_actions.yaml`, every entry with its source). A release applies a ratio factor that
+only the price check held, if it equals the record's own ratio and every action of that ex-date is released. An added action
+is one missing from NSE's record: it passes through the same ratio and price checks, its reason starts with `ADDED`, its raw
+file is the stored bhavcopy of the first session on the new shares, and it loses its factor once NSE's record has the action.
+
 Checks, B blocking, W warning:
 - (B) `lists_read`: every request asked for was read as a JSON list;
 - (B) `ratios_exact`: every split, bonus and consolidation factor equals its ratio exactly (12 places);
 - (W) `route`: market-wide or per issue, and why;
 - (W) `held`: the held factors with their reasons;
+- (W) `reviewed`: the releases and added actions used, and every reviewed entry the run found no use for, with why;
 - (W) `unread_rows`: an issue's row that no rule reads (not a price kind, a dividend, a merger, a buyback or a notice), and
   a price-changing row under an issue's symbol with another company's ISIN, all named;
 - (W) `unexplained_moves`: two neighbouring stored closes more than `MOVE` times apart once every stored factor between them
@@ -40,8 +46,10 @@ import json
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import httpx
+import yaml
 
 from ft import calendars
 from ft.equity import actions as ac
@@ -60,11 +68,81 @@ MARKET_MIN_ROWS = 50                     # a market-wide year: at least this man
 MARKET_MIN_SYMBOLS = 20
 KEEP = (*ac.PRICE_KINDS, "other")
 SHOWN = 12
+REVIEW_FILE = Path(__file__).resolve().parents[4] / "config" / "ipo" / "corporate_actions.yaml"
+ADDED = "added by hand"                  # how an added action's reason starts, applied or held
+RETIRED = f"{ADDED}, no longer used: its entry was removed or NSE's record now has the action"
+SAME_ACTION = timedelta(days=30)         # NSE's row of the same kind this near an added action's ex-date is that action
 MOVE = Decimal(5) / 3                    # up by two thirds, or down by 40%: a missing 1:1 bonus or 1:2 split halves the price
 
 
 def _names(items: list[str]) -> str:
     return "; ".join(items[:SHOWN]) + (f"; and {len(items) - SHOWN} more" if len(items) > SHOWN else "")
+
+
+@dataclass(frozen=True)
+class Reviewed:
+    symbol: str
+    ex_date: date
+    kind: str
+    factor: Decimal
+    reason: str
+    source: str
+    approved: str
+    subject: str | None = None           # an added action's
+    resumed_on: date | None = None
+
+    @property
+    def name(self) -> str:
+        return f"{self.symbol} {self.ex_date} {self.kind}"
+
+
+def load_reviewed(path: Path | None = None) -> tuple[list[Reviewed], list[Reviewed]]:
+    """(releases, added). A malformed entry fails the run: a review that silently didn't apply would leave prices unadjusted."""
+    path = path or REVIEW_FILE
+    raw = yaml.safe_load(path.read_text()) or {}
+    if not isinstance(raw, dict) or set(raw) - {"releases", "added"}:
+        raise ValueError(f"{path.name}: only `releases` and `added` are allowed at the top")
+    out: dict[str, list[Reviewed]] = {"releases": [], "added": []}
+    texts = ("symbol", "kind", "reason", "source", "approved")
+    for part, got in out.items():
+        need = {*texts, "ex_date", "factor"} | ({"subject"} if part == "added" else set())
+        for n, e in enumerate(raw.get(part) or []):
+            where = f"{path.name} {part}[{n}]"
+            if not isinstance(e, dict) or need - set(e) or set(e) - need - ({"resumed_on"} if part == "added" else set()):
+                raise ValueError(f"{where}: keys are {', '.join(sorted(need))}")
+            for k in need - {"ex_date", "factor"}:
+                if not isinstance(e[k], str) or not e[k].strip():
+                    raise ValueError(f"{where}: {k} is missing")
+            for k in ("ex_date", "resumed_on"):
+                if k in e and type(e[k]) is not date:
+                    raise ValueError(f"{where}: {k} isn't a date (yyyy-mm-dd)")
+            if e["kind"] not in ac.RATIO_KINDS:
+                raise ValueError(f"{where}: kind is one of {', '.join(ac.RATIO_KINDS)}")
+            factor = Decimal(str(e["factor"])) if type(e["factor"]) in (int, float) else None
+            if factor is None or not factor.is_finite() or factor <= 0:
+                raise ValueError(f"{where}: factor must be a number above 0")
+            r = Reviewed(e["symbol"], e["ex_date"], e["kind"], ac.q(factor), " ".join(e["reason"].split()),
+                         " ".join(e["source"].split()), " ".join(e["approved"].split()),
+                         ac.clean(e["subject"]) if part == "added" else None, e.get("resumed_on"))
+            if any(x.name == r.name for x in got):
+                raise ValueError(f"{where}: {r.name} is there twice")
+            if part == "added":
+                if r.resumed_on and r.resumed_on < r.ex_date:
+                    raise ValueError(f"{where}: resumed_on is before the ex-date")
+                p = ac.parse_subject(r.subject)
+                if p.kind != r.kind or p.problem or _ratio(p) != r.factor:
+                    raise ValueError(f"{where}: the subject doesn't give a {r.kind} of factor {r.factor.normalize():f}")
+            got.append(r)
+    return out["releases"], out["added"]
+
+
+def _ratio(p: ac.Parsed) -> Decimal | None:
+    """A split's, bonus's or consolidation's factor from its own numbers; None if they can't be read."""
+    if p.kind == "bonus" and p.ratio_new and p.ratio_old:
+        return ac.ratio_factor("bonus", ratio_new=p.ratio_new, ratio_old=p.ratio_old)
+    if p.kind in ("split", "consolidation") and p.face_value_old and p.face_value_new:
+        return ac.ratio_factor(p.kind, face_value_old=p.face_value_old, face_value_new=p.face_value_new)
+    return None
 
 
 def market_wide(rows: object, start: date, end: date) -> str | None:
@@ -103,6 +181,7 @@ class Action:
     subject: str
     parsed: ac.Parsed
     raw_file_id: int
+    added: Reviewed | None = None        # an action added by hand, missing from NSE's record
 
 
 @dataclass
@@ -130,6 +209,9 @@ class Fetched:
     closes: dict[tuple[int, date], tuple[Decimal | None, Decimal]] = field(default_factory=dict)  # (open, close)
     wants: list[Want] = field(default_factory=list)
     inexact: list[str] = field(default_factory=list)
+    reviewed: list[str] = field(default_factory=list)    # reviewed entries used
+    unused: list[str] = field(default_factory=list)      # reviewed entries not used, with why
+    waiting: set[tuple] = field(default_factory=set)     # added actions this run couldn't build: a stored row stays
 
 
 @register
@@ -144,6 +226,7 @@ class IpoCorporateActions(Task):
     def fetch(self, ctx: Context) -> Fetched:
         f, db = ctx.fetcher, ctx.fetcher.db
         out = Fetched(ctx.now)
+        self.releases, added = load_reviewed()
         today = self.today = ctx.now.astimezone(INDIA).date()
         backfill = ctx.workflow == "backfill"
         first_year = calendars.covered_years(CALENDAR)[0]
@@ -213,6 +296,7 @@ class IpoCorporateActions(Task):
                     continue
                 self._keep(out, got, raw, by_key, only=i)
         if not out.failed:                   # else the load rolls back: no stored file is read for its factors
+            self._add(f, out, added)
             self._factors(f, out)
         return out
 
@@ -315,7 +399,40 @@ class IpoCorporateActions(Task):
         out.closes[(iid, d)] = (found[0].open, found[0].close)
         return out.closes[(iid, d)]
 
+    @staticmethod
+    def _in_view(out: Fetched, r: Reviewed) -> bool:
+        return out.since is None or r.ex_date >= out.since
+
+    @staticmethod
+    def _add(f, out: Fetched, added: list[Reviewed]) -> None:
+        """The added actions of this run's window, each beside NSE's own unless NSE's record has it by now."""
+        for r in added:
+            if not IpoCorporateActions._in_view(out, r):
+                continue
+            found = [i for i in out.issues.values() if r.symbol in (i.symbol, i.now_symbol) and i.listed < r.ex_date]
+            if len(found) != 1:
+                out.unused.append(f"{r.name}: {len(found)} listed issues have the symbol")
+                continue
+            iid = found[0].id
+            days = [a.ex_date for a in out.actions if a.issue_id == iid and a.kind == r.kind]
+            days += [d for (d,) in f.db.execute("""select ex_date from ipo.corporate_action where issue_id = %s and kind = %s
+                      and coalesce(not starts_with(reason, %s), true)""", (iid, r.kind, ADDED)).fetchall()]
+            if any(abs(d - r.ex_date) <= SAME_ACTION for d in days):
+                out.unused.append(f"{r.name}: NSE's record has it now, so its row is used; delete the entry")
+                continue
+            first = r.resumed_on or r.ex_date
+            got = f.stored(bh.url_for("NSE", first)[1], source="nse")
+            if got is None:
+                out.waiting.add((iid, r.ex_date, r.kind, r.subject))
+                out.unused.append(f"{r.name}: no stored NSE price file for {first}")
+                continue
+            out.actions.append(Action(iid, r.ex_date, r.kind, r.subject, ac.parse_subject(r.subject), got.raw_file_id, r))
+
     def _factors(self, f, out: Fetched) -> None:
+        releases = {(i.id, r.ex_date, r.kind): r for r in self.releases for i in out.issues.values()
+                    if r.symbol in (i.symbol, i.now_symbol)}
+        unused = {r.name: "no split, bonus or consolidation of that date is held by the price check"
+                  for r in self.releases if self._in_view(out, r)}
         groups: dict[tuple[int, date], list[Action]] = {}
         for a in out.actions:
             groups.setdefault((a.issue_id, a.ex_date), []).append(a)
@@ -326,23 +443,22 @@ class IpoCorporateActions(Task):
             except calendars.CalendarYearError:
                 prev = None
             p0 = self._close(f, out, iid, prev) if prev else None
-            p1 = self._close(f, out, iid, ex) if prev else None
+            first = next((a.added.resumed_on for a in members if a.added and a.added.resumed_on), ex)
+            p1 = self._close(f, out, iid, first) if prev else None
             c0 = p0[1] if p0 else None
             c1, open1 = (p1[1], p1[0]) if p1 else (None, None)
             price_problem = ("the ex-date isn't a trading session" if prev is None
                              else f"no close on the previous session ({prev})" if c0 is None
-                             else f"no close on the ex-date ({ex})" if c1 is None else None)
+                             else f"no close on the ex-date ({ex})" if c1 is None and first == ex
+                             else f"no close on the day trading resumed ({first})" if c1 is None else None)
             rows = []
             for a in members:
                 p, factor, problem = a.parsed, None, None
                 if p.several:
                     problem = p.problem
-                elif a.kind == "bonus" and p.ratio_new and p.ratio_old:
-                    factor = ac.ratio_factor("bonus", ratio_new=p.ratio_new, ratio_old=p.ratio_old)
-                elif a.kind in ("split", "consolidation") and p.face_value_old and p.face_value_new:
-                    factor = ac.ratio_factor(a.kind, face_value_old=p.face_value_old, face_value_new=p.face_value_new)
                 elif a.kind in ac.RATIO_KINDS:
-                    problem = p.problem or "the ratio can't be read from the subject"
+                    factor = _ratio(p)
+                    problem = None if factor is not None else p.problem or "the ratio can't be read from the subject"
                 elif a.kind == "demerger":
                     if not open1 or c0 is None or open1 >= c0:
                         problem = "no pre-open price below the previous close on the ex-date"
@@ -367,14 +483,36 @@ class IpoCorporateActions(Task):
             if not price_problem and all(x[1] is not None for x in rows):
                 check = ac.plausible(c0, c1, ac.product([x[1] for x in rows]))
             blocker = next((x for x in rows if x[2]), None)
-            for a, factor, problem in rows:
-                reason = (problem or (f"another action on the same ex-date is held ({blocker[0].subject})"
+            named = [releases.get((iid, ex, a.kind)) for a, _, _ in rows]
+            failed = check is not None and not check.passed
+            released = failed and all(r is not None and r.factor == x[1] for r, x in zip(named, rows, strict=True))
+            for r, x in zip(named, rows, strict=True):
+                if r is None or not failed:
+                    continue
+                if released:
+                    unused.pop(r.name, None)
+                    out.reviewed.append(f"{r.name} released")
+                else:
+                    unused[r.name] = (f"its factor {r.factor.normalize():f} isn't the record's {x[1].normalize():f}"
+                                      if r.factor != x[1] else "another action held on that ex-date isn't released")
+            for (a, factor, problem), release in zip(rows, named, strict=True):
+                held = (problem or (f"another action on the same ex-date is held ({blocker[0].subject})"
                                       if blocker else None) or price_problem
                           or (None if check and check.passed else
                               f"the plausibility check failed: {check.reason}" if check else
                               "the factor can't be computed"))
+                reason = held
+                if released:
+                    held = None
+                    reason = f"released by review ({check.reason}): {release.reason}. Source: {release.source}. " \
+                             f"Approved: {release.approved}"
+                elif a.added:
+                    r = a.added
+                    reason = f"{ADDED}{f', held ({held})' if held else ''}: {r.reason}. Source: {r.source}. Approved: {r.approved}"
+                    out.reviewed.append(f"{r.name} added ({c0} on {prev} to {c1} on {first})")
                 out.wants.append(Want(iid, ex, a.kind, a.subject, factor if factor and factor > 0 else None,
-                                      "held" if reason else "applied", reason, a.raw_file_id))
+                                      "held" if held else "applied", reason, a.raw_file_id))
+        out.unused += [f"{k}: {v}" for k, v in unused.items()]
 
     # ------------------------------------------------------------------ load (one transaction)
     def load(self, tx, f: Fetched, task_run_id) -> int:
@@ -395,6 +533,13 @@ class IpoCorporateActions(Task):
                                where issue_id = %s and ex_date = %s and kind = %s and subject = %s""",
                            (w.factor, w.status, w.reason, *k))
                 n += 1
+        wanted = {(w.issue_id, w.ex_date, w.kind, w.subject) for w in f.wants} | f.waiting
+        for k, (_, _, reason) in stored.items():          # an added row whose entry went, or that NSE's own row replaces:
+            if (reason or "").startswith(ADDED) and reason != RETIRED and k not in wanted \
+                    and (f.since is None or k[1] >= f.since):   # it keeps no factor (the job role can't delete here)
+                n += tx.execute("""update ipo.corporate_action set factor = null, status = 'held', reason = %s
+                                    where issue_id = %s and ex_date = %s and kind = %s and subject = %s""",
+                                (RETIRED, *k)).rowcount
         return n
 
     # ------------------------------------------------------------------ checks (same transaction)
@@ -418,6 +563,9 @@ class IpoCorporateActions(Task):
             Check("route", True, f.route, blocking=False),
             Check("held", not held, (f"{applied} applied; held: " + _names(held)) if held
                   else f"{applied} applied, none held", blocking=False),
+            Check("reviewed", not f.unused, "; ".join(
+                [", ".join(f.reviewed) or "no reviewed entry used"] + (["not used: " + "; ".join(f.unused)] if f.unused else [])),
+                blocking=False),
             Check("unread_rows", not unread, "; ".join(unread) if unread else "every row of an issue read", blocking=False),
             Check("unexplained_moves", not moves, "; ".join(moves) if moves
                   else "no stored price moves by two thirds up or 40% down without an action", blocking=False),

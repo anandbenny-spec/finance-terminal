@@ -546,6 +546,127 @@ def test_a_price_move_no_action_explains_is_named_and_so_is_a_row_no_rule_reads(
     assert c["unread_rows"]["detail"] == "ZQSPLIT 2019-05-02: Something New"
 
 
+def review(tmp_path, text):
+    from textwrap import dedent
+    path = tmp_path / "corporate_actions.yaml"
+    path.write_text(dedent(text))
+    return path
+
+
+def test_the_reviewed_list_names_a_source_for_every_entry_and_a_malformed_one_fails(tmp_path):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    releases, added = ica.load_reviewed()                    # the real file
+    assert {(r.name, r.factor) for r in releases} == {("VISHWARAJ 2021-10-21 split", DEC("0.2")),
+                                                      ("EASEMYTRIP 2022-11-21 split", DEC("0.5")),
+                                                      ("EASEMYTRIP 2022-11-21 bonus", DEC("0.25"))}
+    assert [(r.name, r.factor, r.resumed_on) for r in added] == [("INFIBEAM 2026-10-13 consolidation", 10, D(2026, 10, 19))]
+    assert all("https://" in r.source and r.approved for r in releases + added)
+    good = {"symbol": "ZQALPHA", "ex_date": "2019-06-10", "kind": "bonus", "factor": "0.5", "reason": "r", "source": "s",
+            "approved": "a", "subject": "Bonus 1:1"}
+    def load(part="added", **change):
+        e = {k: v for k, v in (good | change).items() if v is not None}
+        return ica.load_reviewed(review(tmp_path, f"{part}:\n  - " + "\n    ".join(f"{k}: {v}" for k, v in e.items())))
+    assert load()[1][0].factor == DEC("0.5")
+    for bad in ({"source": None}, {"source": "''"}, {"approved": None}, {"factor": "0.25"}, {"factor": "-1"}, {"factor": "x"},
+                {"ex_date": "soon"}, {"kind": "demerger"}, {"subject": "Bonus"}, {"extra": "1"}, {"resumed_on": "2019-06-01"}):
+        with pytest.raises(ValueError, match="corporate_actions.yaml added"):
+            load(**bad)
+    with pytest.raises(ValueError, match="releases"):
+        load("releases")                                     # a subject belongs to an added action only
+    with pytest.raises(ValueError, match="at the top"):
+        load("other")
+
+
+@pytest.mark.db
+def test_a_release_applies_only_what_the_price_check_held_and_only_with_the_records_own_ratio(s3, monkeypatch, tmp_path):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+    def before(d):
+        return calendars.previous_session(CAL, d)
+    a, b = D(2019, 6, 3), D(2019, 6, 10)
+    monkeypatch.setattr(ica.IpoCorporateActions, "_close", closes({
+        ("ZQSPLIT", before(a)): (DEC(181), DEC("181.45")), ("ZQSPLIT", a): (DEC(40), DEC("43.55")),   # +20.01%: at the limit
+        ("ZQALPHA", before(b)): (DEC(400), DEC(400)), ("ZQALPHA", b): (DEC(55), DEC("60.05")),        # split and bonus, +20.1%
+    }))
+    src = ActionSource()
+    src.rows = [action("ZQSPLIT", "INE9ZQS01027", a, "Face Value Split - From Rs 10/- Per Share To Rs 2/- Per Share"),
+                action("ZQALPHA", "INE9ZQA01011", b, "Bonus 3:1"),
+                action("ZQALPHA", "INE9ZQA01011", b, "Face Value Split - From Rs 2/- Per Share To Re 1/- Per Share"),
+                action("ZQGAMMA", "INE9ZQG01018", b, "Bonus 1:1")]                                    # no closes: held
+    def entry(sym, d, kind, factor):
+        return f"\n  - {{symbol: {sym}, ex_date: {d}, kind: {kind}, factor: {factor}, reason: r, source: s, approved: me}}"
+    def run_with(*entries):
+        monkeypatch.setattr(ica, "REVIEW_FILE", review(tmp_path, "releases:" + "".join(entries)))
+        tr = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
+        assert tr[0] == "success", tr[3] or tr[2]
+        return tr, {(r[0], r[1]): r[2:] for r in q("""select i.symbol, a.kind, a.status, a.factor, a.reason
+            from ipo.corporate_action a join ipo.issue i on i.id = a.issue_id where i.symbol like 'ZQ%%'""")}
+    tr, got = run_with(entry("ZQSPLIT", a, "split", 0.25), entry("ZQALPHA", b, "split", 0.5), entry("ZQGAMMA", b, "bonus", 0.5))
+    assert {v[0] for v in got.values()} == {"held"}
+    said = checks(tr)["reviewed"]
+    assert not said["passed"] and not said["blocking"]
+    assert "ZQSPLIT 2019-06-03 split: its factor 0.25 isn't the record's 0.2" in said["detail"]
+    assert "ZQALPHA 2019-06-10 split: another action held on that ex-date isn't released" in said["detail"]
+    assert "ZQGAMMA 2019-06-10 bonus: no split" in said["detail"]                # no close to check against: never released
+    every = (entry("ZQSPLIT", a, "split", 0.2), entry("ZQALPHA", b, "split", 0.5), entry("ZQALPHA", b, "bonus", 0.25))
+    tr, got = run_with(*every)
+    assert tr[1] == 3 and checks(tr)["reviewed"]["passed"]
+    assert got[("ZQSPLIT", "split")][:2] == ("applied", DEC("0.2")) and "Source: s. Approved: me" in got[("ZQSPLIT", "split")][2]
+    assert got[("ZQALPHA", "split")][0] == got[("ZQALPHA", "bonus")][0] == "applied" and got[("ZQGAMMA", "bonus")][0] == "held"
+    assert run_with(*every)[0][1] == 0                                          # a repeat writes nothing
+    assert run_with()[1][("ZQSPLIT", "split")][0] == "held"                       # an entry taken out holds it again
+    q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+
+
+@pytest.mark.db
+def test_an_action_missing_from_nses_record_is_added_with_its_source_and_never_applied_twice(s3, monkeypatch, tmp_path):
+    from ft.jobs.tasks import ipo_corporate_actions as ica
+    q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+    assert go(Source(), lp.IpoListingPrices, PRICES, **SAMPLE)[0] == "success"
+    ex, back = D(2019, 4, 10), D(2019, 4, 15)                                    # suspended from the 10th, back on the 15th
+    price = {("ZQALPHA", calendars.previous_session(CAL, ex)): (DEC(15), DEC("14.5")), ("ZQALPHA", back): (DEC(140), DEC(139))}
+    monkeypatch.setattr(ica.IpoCorporateActions, "_close", closes(price))
+    monkeypatch.setattr(ica, "REVIEW_FILE", review(tmp_path, """
+        added:
+          - symbol: ZQALPHA
+            ex_date: 2019-04-10
+            resumed_on: 2019-04-15
+            kind: consolidation
+            subject: Consolidation Of Equity Shares From Re 1/- Per Share To Rs 10/- Per Share
+            factor: 10
+            reason: not in the record
+            source: the exchange's circular
+            approved: me
+        """))
+    src = ActionSource()
+    src.rows = []
+    def run_now():
+        tr = go(src, ica.IpoCorporateActions, CA, since=D(2019, 1, 1))
+        assert tr[0] == "success", tr[3] or tr[2]
+        return tr, q("""select a.ex_date, a.status, a.factor, a.reason, r.content_date from ipo.corporate_action a
+                        join ipo.issue i on i.id = a.issue_id join core.raw_file r on r.id = a.raw_file_id
+                        where i.symbol = 'ZQALPHA' order by a.ex_date, a.factor nulls first""")
+    tr, got = run_now()
+    assert tr[1] == 1 and len(got) == 1 and got[0][:3] == (ex, "applied", 10)
+    assert got[0][3] == "added by hand: not in the record. Source: the exchange's circular. Approved: me"
+    assert got[0][4] == back                                                     # the file of the first new-share session
+    assert "ZQALPHA 2019-04-10 consolidation added (14.5 on 2019-04-09 to 139 on 2019-04-15)" in checks(tr)["reviewed"]["detail"]
+    assert run_now()[0][1] == 0
+    price[("ZQALPHA", back)] = (DEC(15), DEC(15))                                # no rise: held, though a hand added it
+    tr, got = run_now()
+    assert got[0][1] == "held" and "added by hand, held (the plausibility check failed" in got[0][3]
+    price[("ZQALPHA", back)] = (DEC(140), DEC(139))
+    src.rows = [action("ZQALPHA", "INE9ZQA01011", back, "Consolidation Of Shares From Re 1/- To Rs 10/-")]
+    price[("ZQALPHA", calendars.previous_session(CAL, back))] = (DEC(15), DEC("14.5"))
+    q("delete from ops.http_cache where url like '%%corporates-corporateActions%%'")   # NSE's record has it now
+    tr, got = run_now()
+    assert [(g[0], g[1], g[2]) for g in got] == [(ex, "held", None), (back, "applied", 10)]
+    assert got[0][3].startswith("added by hand, no longer used")
+    assert "NSE's record has it now" in checks(tr)["reviewed"]["detail"]
+    assert run_now()[0][1] == 0
+    q("delete from ipo.corporate_action where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+
+
 @pytest.mark.db
 def test_a_refusal_never_falls_back_to_one_request_per_company(s3):
     from ft.jobs.tasks import ipo_corporate_actions as ica
