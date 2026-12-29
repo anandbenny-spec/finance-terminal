@@ -61,6 +61,8 @@ export const FEEDS = {
   policyLongRates: ["policy.market_series"],
   policyLatestFed: ["policy.fed_documents", "policy.ai_batch"],
   policyLatestRbi: ["policy.rbi_documents", "policy.ai_batch"],
+  // #705: the RBI's projections across meetings, parsed from the resolutions (AI extraction fills any the parser can't).
+  policyProjections: ["policy.rbi_documents", "policy.ai_batch"],
   policyHistory: ["policy.fed_documents", "policy.rbi_documents", "policy.ai_batch"],
   // Pass 1b (#89): the change strip counts words in the stored statements and their diffs (document engine, no AI).
   policyChanges: ["policy.fed_documents", "policy.rbi_documents"],
