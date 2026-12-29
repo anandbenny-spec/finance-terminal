@@ -309,7 +309,8 @@ def test_the_task_reads_the_stored_holdings_and_stores_the_count_as_held():
             got = c.execute("""select v.metric_key, v.value, v.held_reason, v.inputs from equity.metric_value v
                                  join core.entity e on e.id = v.entity_id where e.slug = %s and v.period_kind = 'market'
                                   and v.metric_key in ('shares_today', 'market_cap')""", (SLUG,)).fetchall()
-        assert {k: (v, h) for k, v, h, _ in got} == {"shares_today": (None, BOTH), "market_cap": (None, BOTH)}
+        # The results count stays held. Market cap counts the shareholding filing's 1,000 shares at 80 (#679), so it isn't.
+        assert {k: (v, h) for k, v, h, _ in got} == {"shares_today": (None, BOTH), "market_cap": (Decimal(80000), None)}
         src = next(i for k, _, _, i in got if k == "shares_today")["shares_sources"]
         assert src["shareholding"]["shares"] == src["eps"]["shares"] == "1000"
     finally:
