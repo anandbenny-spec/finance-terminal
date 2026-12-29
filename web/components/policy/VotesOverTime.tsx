@@ -71,7 +71,7 @@ export function VotesOverTimePanel({ data, footer, refresh }: { data: BankVotes;
             <label className="flex items-center gap-1.5 text-meta text-ink-2">
               Member
               <select className={SELECT} value={member} onChange={(e) => setMember(e.target.value)}>
-                <option value="all">All members</option>
+                <option value="all">All Members</option>
                 {data.members.map((m) => (
                   <option key={m.key} value={m.key}>
                     {m.name}

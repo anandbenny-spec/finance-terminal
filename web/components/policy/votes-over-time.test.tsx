@@ -37,7 +37,7 @@ describe("VotesOverTimePanel", () => {
   });
 
   it("offers a Member select with every member, and View as table", () => {
-    expect(html).toContain("All members");
+    expect(html).toContain("All Members");
     for (const n of six) expect(html).toContain(`>${n}</option>`);
     expect(html).toContain('aria-label="View as table"');
   });

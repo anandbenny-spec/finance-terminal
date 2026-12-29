@@ -1,7 +1,7 @@
 // VoteDotPlot's model (Design 01 §1.14; F23; Spec 01 §5.2 item 1): exact positions, the axis, hollow dissents.
 import { describe, expect, it } from "vitest";
 import type { PolicyMeetingRow, PolicyVoteRow } from "@/lib/queries/api";
-import { axisFor, dotPlot, summaryLine } from "@/lib/policy/votedots";
+import { NAME_ROWS, axisFor, dotPlot, nameSpots, summaryLine } from "@/lib/policy/votedots";
 
 function meeting(over: Partial<PolicyMeetingRow>): PolicyMeetingRow {
   return {
@@ -96,5 +96,46 @@ describe("dotPlot", () => {
 describe("summaryLine", () => {
   it("words holds and hikes", () => {
     expect(summaryLine(25, [vote("A", 25), vote("B", 0, { is_dissent: true })])).toBe("1 for a 25 bps hike · 1 preferred to hold");
+  });
+});
+
+describe("nameSpots", () => {
+  const rbi = (change: number) => meeting({ bank: "RBI", policy_rate_change_bps: change });
+
+  it("keeps the 4 Dec 2026 names inside the axis and off the dots", () => {
+    const plot = dotPlot(rbi(50), [
+      vote("Nagesh Kumar", 25, { is_dissent: true }), vote("Ram Singh", 50, { is_dissent: true, stance_vote: "neutral" }),
+      vote("A", 50), vote("B", 50), vote("C", 50), vote("D", 50),
+    ])!;
+    expect(nameSpots(plot.dots, plot.min, plot.max).map((n) => [n.member, n.at, n.lift, n.anchor])).toEqual([
+      ["Nagesh Kumar", 25, 0, "end"],
+      ["Ram Singh", 50, 4, "end"],
+    ]);
+  });
+
+  it("does so for every way six members can vote", () => {
+    const moves = [-50, -25, 0, 25, 50];
+    const faults: string[] = [];
+    for (let code = 0; code < moves.length ** 6; code++) {
+      const bps = [0, 1, 2, 3, 4, 5].map((i) => moves[Math.floor(code / moves.length ** i) % moves.length]);
+      for (const decision of moves) {
+        // Every other vote than the decision dissents; the first also dissents on the stance.
+        const plot = dotPlot(rbi(decision), bps.map((v, i) => vote(`M${i}`, v, { is_dissent: v !== decision || i === 0 })));
+        if (!plot || plot.dots.filter((d) => d.dissent).length > 3) continue;
+        const half = (plot.max - plot.min) / 2;
+        const spans = nameSpots(plot.dots, plot.min, plot.max).map((n) => {
+          const from = n.at - { start: 0, middle: half / 2, end: half }[n.anchor];
+          return { ...n, from, to: from + half };
+        });
+        for (const n of spans) {
+          if (n.from < plot.min || n.to > plot.max) faults.push(`${bps} at ${decision}: ${n.member} leaves the axis`);
+          if (plot.dots.some((d) => d.at >= n.from && d.at <= n.to && d.level > n.lift)) faults.push(`${bps} at ${decision}: ${n.member} covers a dot`);
+          if (spans.some((o) => o.key !== n.key && o.from < n.to && n.from < o.to && Math.abs(o.lift - n.lift) < NAME_ROWS)) {
+            faults.push(`${bps} at ${decision}: ${n.member} covers a name`);
+          }
+        }
+      }
+    }
+    expect(faults.slice(0, 5)).toEqual([]);
   });
 });

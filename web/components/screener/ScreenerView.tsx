@@ -40,6 +40,7 @@ import {
   NOT_AVAILABLE,
   NOT_AVAILABLE_LABEL,
 } from "@/lib/format";
+import { titleCase } from "@/lib/title-case";
 import type { ScreenerRow } from "@/lib/queries/api";
 
 const INPUT =
@@ -213,10 +214,10 @@ export function ScreenerView({
                 onChange={(e) => setFilters((f) => ({ ...f, peerGroup: e.target.value || null }))}
                 className="h-8 max-w-full rounded-sm border border-line-input bg-raised px-2 text-read md:text-data text-ink-1 focus-visible:outline-2 focus-visible:outline-highlight"
               >
-                <option value="">All peer groups</option>
+                <option value="">All Peer Groups</option>
                 {groups.map((g) => (
                   <option key={g.key} value={g.key}>
-                    {g.label}
+                    {titleCase(g.label)}
                   </option>
                 ))}
               </select>

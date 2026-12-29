@@ -4,7 +4,7 @@
 // middle, "← cut" and "hike →" under its ends, the decision's tick in ink-1 with "decision" under it. One 8 px dot per
 // member (2 px panel ring, 10 px vertical pitch), stacked upward at its value, in the bank's series colour (cyan Fed,
 // violet RBI): position carries the meaning. A dissent that isn't about the rate is a hollow dot at the decision.
-// Up to three dissenters are labelled by name. Each dot is a button with a 24 px hit area; activating it (click, tap,
+// Up to three dissenters are labelled by name, above the dots (lib/policy/votedots.ts: nameSpots). Each dot is a button with a 24 px hit area; activating it (click, tap,
 // Enter) opens the member's vote and a link to the cited passage. "View as table" swaps in VoteGrid. Plain HTML/CSS,
 // positioned by percentages, so it reflows to 320 px without sideways scroll. The vote's colour is never the meaning.
 import { Table2, ChartScatter } from "lucide-react";
@@ -12,11 +12,14 @@ import { useState } from "react";
 import { VoteGrid } from "@/components/ai/VoteGrid";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatAxisChange } from "@/lib/format";
-import type { DotPlot } from "@/lib/policy/votedots";
+import { nameSpots, type DotPlot, type NameSpot } from "@/lib/policy/votedots";
 import type { VoteRow } from "@/lib/policy/meeting";
 
 const PITCH = 10; // px between stacked dots
 const HIT = 24; // px hit area
+const NAME_UP = HIT / 2 + 6; // px from a dot level's bottom to just above its dot
+const NAME_HEIGHT = 16; // px, one line of text-meta
+const ANCHOR: Record<NameSpot["anchor"], string> = { start: "-ml-1", middle: "-translate-x-1/2", end: "ml-1 -translate-x-full" };
 
 function tickLabel(bps: number): string {
   return bps === 0 ? "Hold" : formatAxisChange(bps);
@@ -41,7 +44,8 @@ export function VoteDotPlot({
   const fill = bank === "Fed" ? "bg-series-1" : "bg-series-2";
   const ring = bank === "Fed" ? "border-series-1" : "border-series-2";
   const named = plot.dots.filter((d) => d.dissent).length <= 3;
-  const height = (plot.maxLevel + 1) * PITCH + HIT;
+  const names = named ? nameSpots(plot.dots, plot.min, plot.max) : [];
+  const height = Math.max((plot.maxLevel + 1) * PITCH + HIT, ...names.map((n) => n.lift * PITCH + NAME_UP + NAME_HEIGHT));
 
   return (
     <div>
@@ -61,7 +65,8 @@ export function VoteDotPlot({
       {asTable ? (
         <VoteGrid rows={rows} stance={stance} caption={caption} />
       ) : (
-        <div className="px-6 pb-3" role="group" aria-label={`${caption}: ${plot.summary}`}>
+        // The side padding holds the end labels ("Decision" under +50) on a phone.
+        <div className="px-8 pb-3" role="group" aria-label={`${caption}: ${plot.summary}`}>
           <div className="mx-auto max-w-120">
             <div className="relative" style={{ height }}>
               {plot.dots.map((d) => (
@@ -93,19 +98,16 @@ export function VoteDotPlot({
                   </PopoverContent>
                 </Popover>
               ))}
-              {named &&
-                plot.dots
-                  .filter((d) => d.dissent)
-                  .map((d) => (
-                    <span
-                      key={`n-${d.key}`}
-                      aria-hidden
-                      className="pointer-events-none absolute -translate-y-1/2 pl-3.5 text-meta whitespace-nowrap text-ink-2"
-                      style={{ left: pos(d.at), bottom: d.level * PITCH + HIT / 2 - 4 }}
-                    >
-                      {d.member}
-                    </span>
-                  ))}
+              {names.map((n) => (
+                <span
+                  key={`n-${n.key}`}
+                  aria-hidden
+                  className={`pointer-events-none absolute text-meta whitespace-nowrap text-ink-2 ${ANCHOR[n.anchor]}`}
+                  style={{ left: pos(n.at), bottom: n.lift * PITCH + NAME_UP }}
+                >
+                  {n.member}
+                </span>
+              ))}
             </div>
             <div className="relative h-px bg-line-strong">
               {plot.ticks.map((t) => (
