@@ -297,6 +297,31 @@ def test_the_sum_must_land_within_a_tenth_of_a_percent():
     assert bid_over.state == "broken" and bid_over.reason == "bid does not add up to the total"
 
 
+def test_figures_in_quotes_are_read_only_when_the_rows_own_times_confirms_them():
+    def one(offered, bid, times):
+        return parse_book(book([
+            cell("1", "Employees", offered, bid, times),
+            cell(None, "Total", "100", "250", "2.50"),
+        ]))
+    read = one('"100"', '"250"', '"2.50"')
+    assert read.state == "ok"
+    assert (read.rows[0].offered, read.rows[0].bid, read.rows[0].times) == (D(100), D(250), D("2.50"))
+    assert read.rows[0].times_derived is False
+    assert one('"100"', "250", "2.50").state == "ok"               # one wrapped cell, confirmed by the plain times
+    for unconfirmed in (
+        ('"100"', '"250"', '"9.99"'),           # times disagrees
+        ('"100"', '"250"', None),               # nothing to confirm with
+        ('"100"', '"250"', '""'),
+        ('"0"', '"250"', '"2.50"'),             # no ratio
+        ('"100', "250", "2.50"),                # one mark only: cut off
+        ('100"', "250", "2.50"),
+        ('"1,00"', '"250"', '"2.50"'),          # the inside must still be a plain number
+    ):
+        got = one(*unconfirmed)
+        assert got.state == "broken" and got.rows == (), unconfirmed
+        assert got.reason == "offered on 'Employees' is not a number", unconfirmed
+
+
 def test_a_stated_times_more_than_one_percent_off_breaks_the_book():
     def one(times):
         return parse_book(book([

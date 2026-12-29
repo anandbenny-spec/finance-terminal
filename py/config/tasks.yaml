@@ -261,6 +261,15 @@ ipo.issues:
   overdue_after: 10 days
   uses_nse: true
 
+ipo.subscription:
+  description: Each IPO's subscription book by investor category, from its opening day to its listing day, read from the detail records ipo.issues stores (Spec 03 §5.1, §5.4)
+  # IPO-06 (#690): daily while a stored issue is between its opening and listing days (the task's own due() adds that
+  # condition). It makes no NSE request: it reads the records ipo.issues fetched earlier in the same run.
+  workflows: {daily: every 16 hours}
+  run_after: [ipo.issues]
+  overdue_after: 10 days
+  uses_nse: true
+
 ipo.pipeline:
   description: SEBI's weekly processing status of draft offer documents (one row per table row), and its RHP list for the prospectus links NSE doesn't give (Spec 03 §5.1, §5.8)
   workflows: {weekly: every 6 days}

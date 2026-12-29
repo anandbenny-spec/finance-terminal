@@ -1,6 +1,7 @@
 """equity.metrics: every universe company's derived metrics in `equity.metric_value` (Spec 02A §5.6; job 2A-11), from
 the stored statements (`equity.financials`, 2A-09), prices (`equity.price_adjusted`, 2A-06), corporate actions and
-factors (2A-08). The rules are in `ft/equity/metrics.py`; the lease rule's threshold in `py/config/equity/metrics.yaml`
+factors (2A-08), and the shareholding filings' share totals (`equity.shareholding`, 2A-10), which check the filed share
+counts (#674). The rules are in `ft/equity/metrics.py`; the lease rule's threshold in `py/config/equity/metrics.yaml`
 and the curated structural breaks in `py/config/equity/structural_breaks.yaml`.
 
 Database only: it fetches nothing. Lease payments aren't in `equity.financials`, so for each company the newest
@@ -18,6 +19,7 @@ Checks, B blocking, W warning:
 - (W) `roa_scale`: the banks' quarters by ROA scale (quarterly, annualised, held), the held ones named;
 - (W) `ebit_margin`: an EBIT margin beyond ±100%, named;
 - (W) `companies`: a universe company with no value at all, named;
+- (W) `shares_unchecked`: a share count used with neither a shareholding filing nor EPS to compare it with, named (#674);
 - (W) `computed`: values and held reasons by key, always passing.
 """
 from __future__ import annotations
@@ -106,10 +108,15 @@ class EquityMetrics(Task):
                      left join equity.adjustment_factor af on af.event_id = ca.event_id
                     where ev.entity_id = any(%s) and ev.status <> 'withdrawn'""", (ids,)).fetchall():
             actions[eid].append(mx.Action(slug, kind, ex, dps, factor, status))
+        holdings: dict[int, list[mx.Holding]] = {i: [] for i in ids}
+        for eid, doc, as_of, total, filed_at in db.execute(
+                """select entity_id, document_id, as_of, total_shares, filed_at from equity.shareholding
+                    where entity_id = any(%s) and total_shares is not null""", (ids,)).fetchall():
+            holdings[eid].append(mx.Holding(doc, as_of, total, filed_at))
         for eid, comp in out.companies.items():
             breaks = [mx.Break(a.kind, a.ex_date, a.slug) for a in actions[eid] if a.kind in mx.BREAK_KINDS]
             breaks += curated.get(comp.slug, [])
-            data = mx.Data(comp, fins[eid], prices[eid], actions[eid], breaks)
+            data = mx.Data(comp, fins[eid], prices[eid], actions[eid], breaks, holdings=holdings[eid])
             last = prices[eid][-1].trade_date if prices[eid] else None
             row = mx.lease_row(mx.Book(fins[eid]), last) if last and comp.family not in mx.NON_OPERATING else None
             if row is not None:
@@ -189,6 +196,11 @@ class EquityMetrics(Task):
         empty = sorted(slug[eid] for eid, vs in f.values.items() if not vs)
         out.append(Check("companies", not empty, ("no metric at all: " + _names(empty)) if empty
                          else f"{len(f.values)} companies have metrics or their reasons", blocking=False))
+        alone = sorted(s for s, v in every if v.key == "shares_today"
+                       and (v.inputs.get("shares_sources") or {}).get("status") == "unchecked")
+        out.append(Check("shares_unchecked", not alone, (f"share counts with no second source ({len(alone)}): "
+                                                         + _names(alone)) if alone
+                         else "every share count used has a second source", blocking=False))
         counts: dict[str, list[int]] = {}
         reasons: dict[str, int] = {}
         for _, v in every:

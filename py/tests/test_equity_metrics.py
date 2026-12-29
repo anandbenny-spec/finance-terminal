@@ -558,7 +558,8 @@ def test_market_multiples_by_hand_for_an_operating_company():
 @needs_fixtures
 def test_pe_is_held_for_a_loss_and_a_lender_s_ev_multiples_are_na():
     t = D(2026, 10, 23)
-    loss = ("pat", "pat_owners", "pat_nci")          # all three, so owners + NCI still make the period's profit
+    # all three, so owners + NCI still make the period's profit, and EPS with them: a loss is a loss per share (#674)
+    loss = ("pat", "pat_owners", "pat_nci", "eps_basic", "eps_diluted")
     rows = [mx.Fin(f.document_id, f.basis, f.kind, f.start, f.end,
                    {**f.values, **{k: -f.values[k] for k in loss if k in f.values}} if "pat_owners" in f.values
                    else f.values, f.tags, f.format, f.filed_at) for f in fins("TCS")]
@@ -843,7 +844,8 @@ def test_a_refresh_writes_every_company_s_metrics_and_a_rerun_writes_nothing(s3)
     c = {x["name"]: x for x in tr[2]}
     assert {n: (x["passed"], x["blocking"]) for n, x in c.items()} == {
         "ttm_sums": (True, True), "ebit_inputs": (True, True), "keys": (True, True), "roa_scale": (False, False),
-        "ebit_margin": (True, False), "companies": (True, False), "computed": (True, False)}
+        "ebit_margin": (True, False), "companies": (True, False), "shares_unchecked": (True, False),
+        "computed": (True, False)}
     n = q("select count(*) from equity.metric_value where entity_id in (select id from core.entity where slug like 'zm-%%')")
     assert tr[1] == n[0][0] > 500
     assert stored("SBIN", "roa", "quarter", D(2026, 6, 30))[0][:3] == ("standalone", Decimal("0.0111"), None)

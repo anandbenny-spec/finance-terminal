@@ -71,7 +71,8 @@ class UsMetrics(EquityMetrics):
         return out
 
     def checks(self, tx, f: Fetched, task_run_id) -> list[Check]:
-        out = [c for c in super().checks(tx, f, task_run_id) if c.name not in ("ebit_inputs", "roa_scale")]
+        out = [c for c in super().checks(tx, f, task_run_id)
+               if c.name not in ("ebit_inputs", "roa_scale", "shares_unchecked")]    # India's checks only
         slug = {eid: c.slug for eid, c in f.companies.items()}
         bad = [f"{slug[eid]} {e}" for eid, vs in f.values.items() for e in um.ebit_input_errors(vs)]
         out.insert(1, Check("ebit_as_filed", not bad, ("EBIT not read as operating income as filed: " + _names(bad))
