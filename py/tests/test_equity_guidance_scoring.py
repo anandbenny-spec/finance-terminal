@@ -439,3 +439,28 @@ def test_forecast_labels_follow_the_rbi_projections_shape():
     assert sc.target_label("year", D(2025, 4, 1), D(2026, 3, 31), 3) == "FY 2025-26"
     assert sc.target_label("year", D(2026, 1, 1), D(2026, 12, 31), 12) == "FY 2026"
     assert sc.target_label("multi_year", D(2025, 4, 1), D(2028, 3, 31), 3) == "FY 2025-26 to FY 2027-28"
+
+
+@pytest.mark.parametrize("metric, direction, quote, text", [
+    ("capex", "increase", "We are also increasing our FY27 capex guidance.", "capex"),               # the guidance moved
+    ("ebitda_margin", "increase", "it is trending higher than our earlier guidance", "EBITDA margin"),     # against a range
+    ("ebitda_margin", "maintain", "we will stay within the guided range", "EBITDA margin"),
+    ("ebitda_margin", "increase", "we will go back to the usual range", "margin in normal guidance range"),
+    ("ebitda_margin", "increase", "we will continue to improve on it", "targeted margin"),
+    ("capex", "decrease", "we are lowering our guida nce for capex", "capex"),                       # a transcript's broken word
+])
+def test_a_direction_about_guidance_or_a_target_is_not_scored(metric, direction, quote, text):
+    """#704: Adani Ports raised its capex guidance, stored as "capex will rise" and due to be judged against last year's capex.
+    A comparison with guidance, or a move of it, isn't a claim about the period before, and the base meant isn't stored."""
+    s = stmt(metric=metric, kind="direction", direction=direction, unit=None, quote=quote, text=text)
+    o = one(company(), s)
+    assert (o.outcome, o.reason, o.counted, o.forecast_ok) == ("not_scored", "vague_figure", False, False)
+    assert "about guidance or a target" in o.inputs["note"]
+    assert sc.recompute(json.loads(json.dumps(o.inputs))) == ("not_scored", None, None, None)
+
+
+def test_a_direction_on_the_figure_itself_and_a_guided_amount_are_still_scored():
+    rows = [pl(1, "year", D(2025, 3, 31), 4000, 400), pl(2, "year", Q4, 4600, 500)]
+    up = one(company(rows), stmt(metric="revenue", kind="direction", direction="increase", unit=None, quote="revenue will rise"))
+    amount = one(company(rows), stmt(metric="revenue", kind="floor", value=4500, unit="inr", quote="our guidance is ₹4,500 crore"))
+    assert (up.outcome, amount.outcome) == ("delivered", "delivered")

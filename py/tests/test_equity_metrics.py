@@ -372,6 +372,15 @@ def test_profit_to_owners_that_doesnt_add_up_with_its_profit_is_held_and_roundin
     assert not mx.owners_disagree(_quarter(6, ends[3], "11000000000", None, None, basis="standalone"))
 
 
+def test_a_held_profit_says_so_instead_of_not_filed():
+    f = _quarter(1, D(2025, 3, 31), "100", "90", "10")
+    f.values.pop("pat")
+    f.tags["pat"] = st.PROFIT_HELD
+    with pytest.raises(mx.Held) as e:
+        mx.Calc().take(f, "pat")
+    assert e.value.reason == mx.PROFIT_HELD
+
+
 def _shares_row(i: int, end: date, shares: str) -> mx.Fin:
     return mx.Fin(i, "consolidated", "quarter", None, end, {"shares_outstanding": Decimal(shares)}, {}, "ind_as")
 
@@ -897,7 +906,9 @@ def test_a_refresh_writes_every_company_s_metrics_and_a_rerun_writes_nothing(s3)
     assert {n: (x["passed"], x["blocking"]) for n, x in c.items()} == {
         "ttm_sums": (True, True), "ebit_inputs": (True, True), "keys": (True, True), "roa_scale": (False, False),
         "ebit_margin": (True, False), "companies": (True, False), "shares_unchecked": (True, False),
-        "computed": (True, False)}
+        "cap_on_results_count": (False, False), "computed": (True, False)}
+    # no shareholding filing is stored here, so every market cap falls back to the results count and is named (#679)
+    assert "zm-reliance" in c["cap_on_results_count"]["detail"]
     n = q("select count(*) from equity.metric_value where entity_id in (select id from core.entity where slug like 'zm-%%')")
     assert tr[1] == n[0][0] > 500
     assert stored("SBIN", "roa", "quarter", D(2026, 6, 30))[0][:3] == ("standalone", Decimal("0.0111"), None)

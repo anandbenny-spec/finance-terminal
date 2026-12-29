@@ -53,6 +53,14 @@ describe("ScreenerView", () => {
     expect(out).toContain("down 4.1 percent");
     expect(out).toContain('href="/companies/tcs"');
   });
+  it("names the shareholding filings behind market cap with their dates, only when every market cap has one (#679)", () => {
+    const from = (day: string) => ({ market_cap: { label: `share count from the shareholding filing for ${day}`, reason: null } });
+    const two = [row("a", { notes: from("2026-09-30") }), row("b", { notes: from("2026-10-30") })];
+    expect(text(html([], two))).toContain("from each company's shareholding filing for 30 Sep 2026 to 30 Oct 2026. P/E uses the results filing's count");
+    expect(text(html([], two.slice(0, 1)))).toContain("shareholding filing for 30 Sep 2026. P/E");
+    expect(text(html([], [...two, row("c", {})]))).not.toContain("shareholding filing");
+    expect(text(html([]))).not.toContain("shareholding filing");
+  });
   it("underlines each company name as a link, with its target unchanged (R05-7)", () => {
     expect(html([])).toMatch(/<a[^>]*class="[^"]*\bunderline\b[^"]*"[^>]*href="\/companies\/tcs"|<a[^>]*href="\/companies\/tcs"[^>]*class="[^"]*\bunderline\b/);
   });
