@@ -25,6 +25,7 @@ Checks, B blocking, W warning:
 - (B) `management_only`: no outcome and no forecast for a statement whose speaker's role couldn't be read (C5's two counts);
 - (B) `constant_currency`: no revenue growth or revenue direction scored or pending for a company whose calls say "constant
   currency";
+- (B) `growth_direction`: no direction on a growth rate scored or pending (#702);
 - (W) `not_scored`: targets not scored, counted by reason (always passes);
 - (W) `definition`: companies whose definition check failed, named with the median and n;
 - (W) `units`: a filed fraction outside 0 to 1 (held, never rescaled), named;
@@ -325,6 +326,7 @@ class EquityGuidanceScores(Task):
         out.append(Check("management_only", forecasts == 0 and outcomes == 0,
                          f"forecasts on unattributed statements: {forecasts}; outcomes on them: {outcomes}"))
         out.append(self._constant_currency(tx, f))
+        out.append(self._growth_direction(tx, f))
         reasons = Counter(o.reason for o in f.outcomes if o.outcome == "not_scored")
         out.append(Check("not_scored", True, "targets not scored by reason: " + (
             ", ".join(f"{r} {n}" for r, n in reasons.most_common()) or "none")
@@ -362,6 +364,19 @@ class EquityGuidanceScores(Task):
                      ("scored in rupees for a company that speaks in constant currency: "
                       + _names([f"{s} guidance {g}" for s, g in bad])) if bad
                      else f"no revenue growth is scored for the {len(ids)} companies that speak in constant currency")
+
+    def _growth_direction(self, tx, f: Fetched) -> Check:
+        """Asked of the stored rows, not of the rule that wrote them: no direction on a growth rate is scored, or waiting to
+        be, for any company (#702)."""
+        growth = sorted(k for k, line in f.map.lines.items() if line.formula == "growth")
+        bad = tx.execute(
+            """select e.slug, g.id from equity.guidance_outcome o
+                 join equity.guidance g on g.id = o.guidance_id join core.entity e on e.id = g.entity_id
+                where g.entity_id = any(%s) and g.kind = 'direction' and g.metric = any(%s) and o.outcome <> 'not_scored'
+                order by g.id""", (sorted(f.companies), growth)).fetchall()
+        return Check("growth_direction", not bad,
+                     ("a direction on a growth rate is scored: " + _names([f"{s} guidance {g}" for s, g in bad])) if bad
+                     else "no direction on a growth rate is scored")
 
     def _inputs(self, tx, f: Fetched, slug: dict, ent: dict) -> Check:
         bad = []

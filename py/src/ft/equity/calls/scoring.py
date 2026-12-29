@@ -20,7 +20,8 @@ map is `py/config/equity/guidance_metrics.yaml`'s `lines` (map_version 1, fixed 
 figures cover, up to the period's end), `definition` (the definition check, below), `filed_figures_unavailable` (not filed and
 parsed 90 days after the period's end, 120 after a fiscal year's end; or a filed fraction outside 0 to 1, held and named),
 and `no_filed_figure` where the map has no line for the statement (a period, basis, format or growth basis it doesn't hold,
-or a constant-currency figure, which no filing reports).
+or a constant-currency figure, which no filing reports). A direction on a growth rate is `vague_figure` (#702): what is
+stored can't tell "profit will grow" from "growth will be faster", nor hold a base such as the industry's growth.
 The extraction's own reasons (`no_filed_figure`, `currency`, `undated`, `vague_figure`, `scope`) are kept as it set them.
 
 **The definition check** (EBITDA margin, EBIT margin, net debt): our figure for each quarter management stated on a call
@@ -29,8 +30,8 @@ is at most 0.5 pp (margins) or 5% of the stated figure (net debt), over at least
 
 **Tolerances** (§5.10's table, rounding half away from zero): a range by rounding the actual to the target's decimals; a point
 within ±0.5 pp (±10% of the target if smaller, never below ±0.1 pp) or ±5% of a ₹ amount, the actual rounded to one decimal
-(per cent) or the nearest ₹ crore; floors and ceilings at that rounding; directions against the period of the same length just
-before (or a year earlier when the statement says so), both rounded to one decimal. Past a target on its favourable side is
+(per cent) or the nearest ₹ crore; floors and ceilings at that rounding; directions, on a level only, against the period of the same
+length just before (or a year earlier when the statement says so), both rounded to one decimal. Past a target on its favourable side is
 delivered. A missed target is a fact about a figure, never a verdict on management (Brief §11).
 
 **Counting:** the target key is company, metric, basis and period (plus what tells apart statements the map can't score:
@@ -57,7 +58,7 @@ import yaml
 
 from ft.equity import metrics as mx
 
-RULE_VERSION = "2"
+RULE_VERSION = "3"
 MAP_PATH = Path(__file__).resolve().parents[4] / "config" / "equity" / "guidance_metrics.yaml"
 CRORE = Decimal(10_000_000)
 HUNDRED = Decimal(100)
@@ -695,6 +696,10 @@ def statement_reason(s: Statement, line: Line | None, c: Company) -> tuple[str |
             s.kind in ("point", "floor", "ceiling") and s.value is None) or (
             s.kind == "direction" and s.direction not in ("increase", "decrease", "maintain")):
         return "vague_figure", "no exact figure or direction to score", eff
+    if line.formula == "growth" and s.kind == "direction":
+        # "Profit will grow" and "growth will be faster" are stored the same way, as are "faster than the industry" and "than
+        # the balance sheet". Judged against the company's own earlier rate, a profit up 14.3% was shown as "Missed" (#702).
+        return "vague_figure", "a direction on a growth rate: what it is compared with isn't stored", eff
     if line.formula == "growth" and s.growth_basis == "qoq":
         return "no_filed_figure", "the map's growth lines are year on year; quarter-on-quarter growth has no line", eff
     if s.period_kind == "multi_year" and line.formula == "growth" and s.growth_basis != "cagr":
