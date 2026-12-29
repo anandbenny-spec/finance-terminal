@@ -206,7 +206,7 @@ def _stored(s: Stored, key: str, basis: str, kind: str, end: date | None, unit: 
     row = s.metrics.get((key, basis, kind, end)) if end else None
     if row is None:
         return Input.withheld(missing, unit, source, end)
-    value, held, inputs = row
+    value, held, inputs = mx.on_results_count(row)          # the DCF and implied ROE keep the results count (#679)
     if held is not None:
         return Input.withheld(_reason(held), unit, source, end)
     return Input.of(value, unit, end, source, metric=key, **({"inputs": inputs} if inputs else {}))

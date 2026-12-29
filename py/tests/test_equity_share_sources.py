@@ -65,8 +65,11 @@ def test_a_count_misfiled_the_same_way_twice_is_held_with_every_figure_built_on_
     """Bajaj Finserv's shape (#223, #671): the previous filings carry the same mistake, so the company's own filings agree
     with each other. The shareholding filing and EPS both say 1,000 shares, not 10."""
     v = values(rows(quarter(4, END, "10"), before="10"), [holding("1000")])
-    for key in MARKET_KEYS:
+    for key in ("shares_today", "pe_ttm"):              # since #679 the others use the shareholding filing's own count
         assert (v[(key, "market", T)].value, v[(key, "market", T)].held) == (None, BOTH), key
+    none = values(rows(quarter(4, END, "10"), before="10"))                 # with no shareholding filing, all are held
+    for key in MARKET_KEYS:
+        assert (none[(key, "market", T)].value, none[(key, "market", T)].held) == (None, EPS_ONLY), key
     got = v[SHARES].inputs
     assert got["shares_check"]["agrees_with"]["ratio"] == "1.0000"          # the old check alone lets it through
     assert got["shares_sources"]["status"] == "disagrees" and got["shares_sources"]["agrees_with"] == []
