@@ -77,8 +77,36 @@ def test_a_shareholding_count_that_neither_source_supports_is_held_never_replace
     v = values(rows(quarter(4, END, "1000")), [holding("100")])
     held(v, mx.FULL_HELD)
     assert v[PE].value is not None
-    for total, ok in (("1176", True), ("1177", False), ("870", True), ("869", False)):        # 1,000 within 15% of it
-        assert (values(rows(quarter(4, END, "1000")), [holding(total)])[CAP].value is not None) is ok, total
+    for total, why in (("1176", None), ("1177", mx.FULL_HELD), ("991", None), ("990", mx.BEHIND_HELD),
+                       ("870", mx.BEHIND_HELD), ("869", mx.FULL_HELD)):
+        assert values(rows(quarter(4, END, "1000")), [holding(total)])[CAP].held == why, total
+
+
+def test_shares_issued_after_the_shareholding_filing_hold_the_market_cap():
+    """The review of #710: a December pattern of 1,000 shares, a merger or a placement in February, March results with 1,120.
+    Inside the 15%, so the market cap was 11% too low."""
+    more, december = rows(last("1120"), "1120"), [holding("1000", D(2025, 12, 31))]
+    held(values(more, december), mx.BEHIND_HELD)
+    held(values(more, december, [mx.Action("x-merger", "merger", D(2026, 2, 10))]), mx.BEHIND_HELD)
+    assert values(more, [*december, holding("1130", END, 51)])[CAP].value == 80 * 1130          # March's pattern arrives
+
+
+def test_a_results_count_misfiled_too_high_does_not_hold_it():
+    v = values(rows(quarter(4, END, "5000"), "5000"), [holding("1000")])
+    assert v[CAP].value == 80_000 and v[CAP].inputs["shares_source"]["agrees_with"] == ["eps"]
+
+
+def test_a_pattern_after_a_buyback_may_be_smaller():
+    assert values(rows(last("1000"), "1000"), [holding("950", D(2026, 4, 20))])[CAP].value == 80 * 950
+
+
+def test_a_small_bonus_on_the_wrong_side_of_the_shareholding_filing_is_held():
+    """A 1:10 bonus on 10 April: 1,100 shares. It fits inside the 15%, so each wrong basis has to be seen another way."""
+    act, r = split(D(2026, 4, 10), "0.9090909090909091"), rows(last("1000"), "1000")
+    assert values(r, [holding("1000")], [act])[CAP].value == 80 * 1100
+    held(values(r, [holding("1100")], [act]), mx.COUNTED_HELD)                              # March's, filed after the bonus
+    held(values(r, [holding("1000", D(2026, 4, 10))], [act]), mx.BEHIND_HELD)               # dated the ex-date, not yet on it
+    assert values(r, [holding("1100", D(2026, 4, 10))], [act])[CAP].value == 80 * 1100
 
 
 def test_a_misfiled_results_count_gives_the_market_cap_back_when_eps_agrees():

@@ -896,6 +896,29 @@ def _partly_paid(c: Calc, d: Data, f: Fin, t: date) -> None:
         raise Held(PARTLY_PAID_HELD)
 
 
+COUNTS_GAP = Decimal("0.01")       # the two filings' counts of the same shares are within this: 0.155% at most on dev
+BEHIND_HELD = ("The latest results filing reports more shares than the shareholding filing, so the shareholding filing may be "
+               "out of date.")
+COUNTED_HELD = ("The shareholding filing may already count a bonus, split or consolidation, so its share count can't be "
+                "adjusted for it.")
+
+
+def _on_one_basis(d: Data, h: Holding, f: Fin, n: Decimal, results: Decimal) -> None:
+    """SOURCE_GAP leaves room for a trust's shares, which only ever make the shareholding count the larger one, so a
+    smaller fault fits inside it (review of #710). Two shapes give it away, both counts on today's basis:
+    - the results count is the larger, and the shareholding filing isn't dated after it, or a share action falls between
+      the two: a merger or an issue came after the pattern, or the pattern on an ex-date is still on the old basis. A
+      later pattern may be smaller with no action: a buyback;
+    - the filed total, not adjusted for the actions since its date, already is the results count: it carries them."""
+    if not _within(results, n):
+        return                                                  # a misfiled results count says nothing (EPS agreed)
+    between = any(a.kind in SHARE_KINDS and f.end < a.ex_date <= h.as_of for a in d.actions)
+    if (h.as_of <= f.end or between) and results > n * (1 + COUNTS_GAP):
+        raise Held(BEHIND_HELD)
+    if abs(n / h.total - 1) > COUNTS_GAP and abs(h.total / results - 1) <= COUNTS_GAP:
+        raise Held(COUNTED_HELD)
+
+
 def _full_count(c: Calc, d: Data, f: Fin, t: date) -> Decimal | None:
     """Every share issued, today: the newest shareholding filing's total at or before `t`, after the share actions since
     its date. The results filing's count or the one its EPS implies must agree within SOURCE_GAP, both brought to today's
@@ -920,6 +943,7 @@ def _full_count(c: Calc, d: Data, f: Fin, t: date) -> Decimal | None:
         k: str((v / n).quantize(Decimal("0.0001"))) for k, v in others.items()})
     if not agree:
         raise Held(FULL_HELD)
+    _on_one_basis(d, h, f, n, others["results"])
     _partly_paid(c, d, f, t)
     c.extra["label"] = FULL_LABEL + h.as_of.isoformat()    # the screener's note: the page formats the date
     return n.quantize(Decimal(1))
