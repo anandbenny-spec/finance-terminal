@@ -1,0 +1,62 @@
+# Sends the admin's phone alerts (Brief §8, ideas row 1; web/ops/alerts/README.md): the bell's notices, plus problems with the
+# site. It runs after each daily, watch or weekly run, so a decision reaches the phone minutes after it is stored, and every
+# three hours, which is what notices a site that stopped answering or a run GitHub never started.
+#
+# It reads what any visitor can read, and three ops tables as job_writer; it writes only those tables (migration 0062). It
+# spends nothing: the phones' own push services are free. The logs of a public repo are public, so it prints counts only.
+name: alerts
+on:
+  schedule:
+    - cron: '37 */3 * * *'
+  workflow_run:
+    workflows: [daily, watch, weekly]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Project whose notices are checked
+        type: choice
+        options: [dev, production]
+        default: dev
+concurrency:
+  # Never two at once, so nothing is sent twice.
+  group: alerts
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  send:
+    if: github.event_name != 'schedule' || vars.PRODUCTION_SCHEDULES == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # A run that follows another one obeys the same switch as the schedules: 'none' does nothing.
+      FT_TARGET: ${{ (github.event_name == 'schedule' || inputs.target == 'production' || github.event_name == 'workflow_run' && vars.PRODUCTION_SCHEDULES == 'on') && 'production' || github.event_name == 'workflow_run' && 'none' || 'dev' }}
+    steps:
+      # The default branch, never the finished run's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1, pinned by SHA
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1   # v7.1.0, pinned by SHA
+        with:
+          node-version-file: web/package.json
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        if: env.FT_TARGET != 'none'
+        working-directory: web
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Send
+        if: env.FT_TARGET != 'none'
+        working-directory: web
+        run: node ops/alerts/run.mjs
+        env:
+          JOB_DATABASE_URL: ${{ env.FT_TARGET == 'production' && secrets.JOB_DATABASE_URL || env.FT_TARGET == 'dev' && secrets.DEV_JOB_DATABASE_URL || '' }}
+          ALERTS_SIGNING_KEY: ${{ secrets.ALERTS_SIGNING_KEY }}
+          # Public by design: every visitor's browser holds it.
+          SITE_BROWSER_KEY: ${{ env.FT_TARGET == 'production' && vars.SITE_BROWSER_KEY || env.FT_TARGET == 'dev' && vars.DEV_SITE_BROWSER_KEY || '' }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}

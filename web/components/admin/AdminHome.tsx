@@ -7,6 +7,7 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { Panel, PanelGrid } from "@/components/data/Panel";
+import { PhoneAlerts } from "@/components/admin/PhoneAlerts";
 import { StateNote } from "@/components/data/StateNote";
 import { useAdmin } from "@/components/shell/admin";
 import { publicConfig } from "@/lib/supabase/public";
@@ -121,6 +122,7 @@ export function AdminHome() {
           </li>
           <li className="text-ink-2">Refresh: the refresh button in each RBI and Fed panel&apos;s header.</li>
         </ul>
+        <PhoneAlerts />
         <div>
           <button type="button" onClick={signOut} className="h-8 rounded-md border border-line-input px-3 text-ui text-ink-1 hover:bg-active">
             Log out
