@@ -116,3 +116,96 @@ describe("ProjectionRevisionsPanel where a meeting gave only the half-year", () 
     expect(plain).not.toContain("half-year");
   });
 });
+
+// The summary line tags an AI-extracted figure as the table does (#706's PASS review, finding 2). No stored row is
+// AI-extracted, so the label is put on stored rows by hand: no meeting, each meeting alone, then all of them. These are
+// every form the line takes; [date] stands where the label goes when that meeting's figure is AI-extracted.
+describe("ProjectionRevisionsPanel's summary line and the AI-extracted label", () => {
+  const forms: { form: string; measure: "cpi" | "gdp"; period: string; without?: string[]; line: string }[] = [
+    {
+      form: "one later meeting gave only the half-year",
+      measure: "cpi", period: "Q1 2020-21", without: ["2020-02-06"],
+      line: "Q1 figure: [2019-10-04]3.6% on 4 Oct 2019. A later meeting gave only H1: [2019-12-05]3.8–4.0% on 5 Dec 2019.",
+    },
+    {
+      form: "later meetings gave only the half-year",
+      measure: "cpi", period: "Q1 2020-21",
+      line: "Q1 figure: [2019-10-04]3.6% on 4 Oct 2019. Later meetings gave only H1, latest [2020-02-06]5.0–5.4% on 6 Feb 2020.",
+    },
+    {
+      form: "one meeting",
+      measure: "gdp", period: "Q2 2027-28",
+      line: "One meeting gave a figure: [2026-12-04]7.3% on 4 Dec 2026.",
+    },
+    {
+      form: "one figure after one half-year meeting",
+      measure: "gdp", period: "Q2 2019-20", without: ["2019-02-07", "2019-04-04", "2019-06-06", "2019-08-07"],
+      line: "Q2 figure: [2019-10-04]5.3% on 4 Oct 2019. An earlier meeting gave only H1.",
+    },
+    {
+      form: "one figure after several half-year meetings",
+      measure: "gdp", period: "Q2 2019-20",
+      line: "Q2 figure: [2019-10-04]5.3% on 4 Oct 2019. Earlier meetings gave only H1.",
+    },
+    {
+      form: "first to latest",
+      measure: "cpi", period: "Q2 2026-27",
+      line: "First to latest: [2025-12-05]4.0% to [2026-10-07]4.9%, +0.9 pp 5 Dec 2025 to 7 Oct 2026",
+    },
+    {
+      form: "first to latest with one half-year meeting",
+      measure: "cpi", period: "Q3 2020-21",
+      line: "First to latest: [2020-02-06]3.2% to [2020-12-04]6.8%, +3.6 pp 6 Feb 2020 to 4 Dec 2020. One other meeting gave only H2.",
+    },
+    {
+      form: "first to latest with several half-year meetings",
+      measure: "gdp", period: "Q1 2021-22",
+      line: "First to latest: [2020-10-09]20.6% to [2021-08-06]21.4%, +0.8 pp 9 Oct 2020 to 6 Aug 2021. Other meetings gave only H1.",
+    },
+  ];
+  const HALF_OF: Record<string, string> = { Q1: "H1", Q2: "H1", Q3: "H2", Q4: "H2" };
+  // The line as written: inline tags leave no space behind, the second line (a block) starts with one.
+  const read = (html: string) =>
+    /aria-live="polite">([\s\S]*?<\/p>)/.exec(html)![1]!
+      .replace(/<span class="sr-only">.*?<\/span>/g, "")
+      .replace(/<span class="block[^"]*">/g, " ")
+      .replace(/<[^>]+>/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const panel = (rows: ProjectionHistoryRow[], measure: string, label: string) => {
+    const m = revisionMeasures(rows, PROJECTION_RESOLUTIONS).find((x) => x.key === `rbi.proj_${measure}`)!;
+    const p = m.periods.find((x) => x.label === label)!;
+    return { p, html: renderToStaticMarkup(<ProjectionRevisionsPanel measures={[{ ...m, periods: [p], opening: p.key }]} footer={null} />) };
+  };
+
+  it.each(forms)("tags each AI-extracted figure where $form", ({ measure, period, without = [], line }) => {
+    const [quarter, fy] = period.split(" ");
+    const labels = [period, `${HALF_OF[quarter!]} ${fy}`];
+    const ofPeriod = (r: ProjectionHistoryRow) => r.series_key === `rbi.proj_${measure}` && labels.includes(r.target_label);
+    const rows = PROJECTION_ROWS.filter((r) => !(ofPeriod(r) && without.includes(r.vintage_date)));
+    const meetings = panel(rows, measure, period).p.points.map((x) => x.date);
+    for (const marked of [[], ...meetings.map((d) => [d]), meetings]) {
+      const tagged = rows.map((r) => (ofPeriod(r) && marked.includes(r.vintage_date) ? { ...r, label: "AI-extracted" } : r));
+      const want = line.replace(/\[([\d-]+)\]/g, (_, date: string) => (marked.includes(date) ? "AI-extracted " : ""));
+      expect({ marked, line: read(panel(tagged, measure, period).html) }).toEqual({ marked, line: want });
+    }
+  });
+
+  it("leaves no figure untagged in any period's line when every row is AI-extracted", () => {
+    const tagged = PROJECTION_ROWS.map((r) => ({ ...r, label: "AI-extracted" }));
+    const untagged: string[] = [];
+    let lines = 0;
+    for (const m of revisionMeasures(tagged, PROJECTION_RESOLUTIONS)) {
+      for (const p of m.periods) {
+        const line = read(panel(tagged, m.key.replace("rbi.proj_", ""), p.label).html);
+        const figures = [...line.matchAll(/(AI-extracted )?(?<![\d.–−])−?\d[\d.–−]*%/g)];
+        expect(figures.length).toBeGreaterThan(0);
+        if (figures.some((f) => !f[1])) untagged.push(`${m.name} ${p.label}: ${line}`);
+        lines += 1;
+      }
+    }
+    expect(untagged).toEqual([]);
+    // 66 quarter and 15 financial-year histories, so an empty loop can't pass.
+    expect(lines).toBe(81);
+  });
+});

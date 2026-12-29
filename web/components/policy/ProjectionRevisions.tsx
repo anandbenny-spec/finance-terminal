@@ -73,7 +73,18 @@ const COLUMNS: Column<RevisionPoint>[] = [
   },
 ];
 
-// The summary speaks of the period's own figures, and says which meetings gave only the half-year.
+// One figure in the summary line, tagged as the table tags it.
+function Figure({ point }: { point: RevisionPoint }) {
+  if (!point.label) return point.value;
+  return (
+    <span className="whitespace-nowrap">
+      <Qualifier>{point.label}</Qualifier> {point.value}
+    </span>
+  );
+}
+
+// The summary speaks of the period's own figures, and says which meetings gave only the half-year. Every figure in it
+// goes through Figure, so an AI-extracted one is never shown without its label.
 function Summary({ period }: { period: RevisionPeriod }) {
   const own = period.points.filter((p) => p.halfOnly === null);
   const halves = period.points.filter((p) => p.halfOnly !== null);
@@ -81,28 +92,52 @@ function Summary({ period }: { period: RevisionPeriod }) {
   const latest = own.at(-1)!;
   const last = period.points.at(-1)!;
   const quarter = period.label.split(" ")[0];
-  const figure = `${quarter} figure: ${latest.value} on ${formatDate(latest.date)}.`;
+  const figure = (
+    <>
+      {quarter} figure: <Figure point={latest} /> on {formatDate(latest.date)}.
+    </>
+  );
   if (last.halfOnly) {
     // The newest meeting gave only the half-year: the quarter's last figure isn't the RBI's latest word on it.
-    const lastFigure = `${last.value} on ${formatDate(last.date)}`;
+    const lastFigure = (
+      <>
+        <Figure point={last} /> on {formatDate(last.date)}
+      </>
+    );
     return (
       <p className="text-read text-ink-1">
-        {halves.filter((p) => p.date > latest.date).length === 1
-          ? `${figure} A later meeting gave only ${last.halfOnly}: ${lastFigure}.`
-          : `${figure} Later meetings gave only ${last.halfOnly}, latest ${lastFigure}.`}
+        {figure}{" "}
+        {halves.filter((p) => p.date > latest.date).length === 1 ? (
+          <>
+            A later meeting gave only {last.halfOnly}: {lastFigure}.
+          </>
+        ) : (
+          <>
+            Later meetings gave only {last.halfOnly}, latest {lastFigure}.
+          </>
+        )}
       </p>
     );
   }
   const half = halves[0]?.halfOnly;
   if (period.change === null) {
-    const text = !half
-      ? `One meeting gave a figure: ${first.value} on ${formatDate(first.date)}.`
-      : `${figure} ${halves.length === 1 ? "An earlier meeting" : "Earlier meetings"} gave only ${half}.`;
-    return <p className="text-read text-ink-1">{text}</p>;
+    return (
+      <p className="text-read text-ink-1">
+        {!half ? (
+          <>
+            One meeting gave a figure: <Figure point={first} /> on {formatDate(first.date)}.
+          </>
+        ) : (
+          <>
+            {figure} {halves.length === 1 ? "An earlier meeting" : "Earlier meetings"} gave only {half}.
+          </>
+        )}
+      </p>
+    );
   }
   return (
     <p className="text-read text-ink-1">
-      First to latest: {first.value} to {latest.value}, <Change text={period.change} className="align-bottom" />
+      First to latest: <Figure point={first} /> to <Figure point={latest} />, <Change text={period.change} className="align-bottom" />
       <span className="block text-meta text-ink-3">
         {formatDate(first.date)} to {formatDate(latest.date)}
         {half && `. ${halves.length === 1 ? "One other meeting" : "Other meetings"} gave only ${half}.`}
