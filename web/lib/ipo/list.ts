@@ -10,6 +10,10 @@ import type { FieldPolicyRow, IpoRow } from "@/lib/queries/api";
 export const IPO_FIELD = "site.ipo";
 
 const IST = "Asia/Kolkata" as const;
+
+/** The two comparison indexes' own source lines (core.source and core.series carry the same words). */
+export const NIFTY_IPO_SOURCE = "Source: NSE Indices";
+export const NIFTY_50_SOURCE = "Source: NSE Indices, via Yahoo Finance";
 /** One crore, in rupees. The issue-size boxes are labelled in crore; the row stores full rupees. */
 const RUPEES_PER_CRORE = 10_000_000;
 

@@ -11,7 +11,7 @@ import { PageHeader } from "@/components/data/PageHeader";
 import { IpoList } from "@/components/ipo/IpoList";
 import { IpoTabs } from "@/components/ipo/IpoTabs";
 import { ErrorPanel, Foot } from "@/components/policy/PanelFoot";
-import { listedDataTo, openDataTo, ipoShown } from "@/lib/ipo/list";
+import { NIFTY_50_SOURCE, NIFTY_IPO_SOURCE, listedDataTo, openDataTo, ipoShown } from "@/lib/ipo/list";
 import { PREVIEW_FEEDS } from "@/lib/feeds";
 import { readIpoPage } from "@/lib/queries/ipo";
 import { readFreshness } from "@/lib/queries/shell";
@@ -37,7 +37,7 @@ export default async function Page() {
     <Foot sources={[NSE]} tasks={tasks} dataTo={data.ok ? openDataTo(data.rows) : null} freshness={freshness} now={now} />
   );
   const listedFooter = (
-    <Foot sources={[NSE]} tasks={tasks} dataTo={data.ok ? listedDataTo(data.rows) : null} freshness={freshness} now={now} />
+    <Foot sources={[NSE, NIFTY_IPO_SOURCE, NIFTY_50_SOURCE]} tasks={tasks} dataTo={data.ok ? listedDataTo(data.rows) : null} freshness={freshness} now={now} />
   );
 
   return (
