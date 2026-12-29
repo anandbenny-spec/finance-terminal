@@ -481,6 +481,27 @@ def test_a_company_that_stopped_mid_week_gets_its_last_trading_day_and_loses_it_
 
 
 @pytest.mark.db
+def test_a_company_that_trades_only_mid_week_is_not_recorded_as_stopped(s3, monkeypatch):
+    """PR #722's review: rows on Mondays only leave every week-end session empty, which is not a stop."""
+    import sys
+    listed = ISSUES["ZQALPHA"][3]
+    days = calendars.sessions(CAL, listed, D(2020, 12, 31))
+    start = days[300]
+    end = [d for d in days if d > start][44]                            # 45 sessions of Mondays only
+    src = Source()
+    for d in days:
+        if start < d <= end and d.weekday() != 0:
+            src.skip[d] = ("ZQALPHA",)
+    monkeypatch.setattr(sys.modules[__name__], "NOW", datetime(end.year, end.month, end.day, 16, tzinfo=UTC))
+    assert go(src, FileStore, "test.ipo_price_files", since=listed, until=end)[0] == "success"
+    tr = go(src, lp.IpoListingPrices, PRICES, since=D(2019, 1, 1))
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert q("select last_traded from ipo.issue where symbol = 'ZQALPHA'")[0][0] is None
+    monday = max(d for d in days if d <= end and d.weekday() == 0)
+    assert max(r[1] for r in prices() if r[0] == "ZQALPHA") == monday
+
+
+@pytest.mark.db
 def test_an_issue_listed_before_the_calendar_starts_is_named_and_skipped(s3):
     q("""insert into ipo.issue (slug, company, symbol, status, opened, closed, listed_on, final_price)
          values ('zqold', 'Zq Old Limited', 'ZQOLD', 'listed', '2015-05-01', '2015-05-03', '2015-05-11', 50)""")

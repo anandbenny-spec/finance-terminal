@@ -4,8 +4,9 @@ listing-day row) and its last trading day where it stopped trading, and nothing 
 
 Last trading day (#721). After 273 sessions only each week's last session is read, so a company that stopped trading
 mid-week lost its last days. Once an issue has had no row for more than `returns.ENDED_GAP` sessions, the sessions right
-after its latest row that §5.6 doesn't keep are read from the stored files (once: `LOOK_BACK` at most), the last one with
-its row is stored, and `ipo.issue.last_traded` is that day. It is cleared if the company trades again. Where one of those
+after its latest row that §5.6 doesn't keep are read from the stored files, `LOOK_BACK` at a time until a window has no
+row. The last row found is stored. If that day is still more than `ENDED_GAP` sessions old, `ipo.issue.last_traded` is that
+day; if not, the company trades (only not on the sessions kept) and no day is set. It is cleared if it trades again. Where one of those
 files isn't stored, the day stays unknown and is named. A backfill with `--until` judges nothing.
 
 Sessions kept (§5.6), counted on NSE's calendar from the listing day (session 0): sessions 0 to 273, every one; after
@@ -280,26 +281,38 @@ class IpoListingPrices(Task):
             seen = newest.get(iid)
             if seen is None:
                 continue
-            if len(calendars.sessions(CALENDAR, seen, last)) - 1 <= ENDED_GAP:
+            stopped = len(calendars.sessions(CALENDAR, seen, last)) - 1 > ENDED_GAP
+            if not stopped:
                 if i.last_traded is not None:
                     out.last_traded[iid] = None
                 continue
             if i.last_traded == seen:
                 continue
             kept = kept_sessions(i.listed, last)
-            after = calendars.sessions(CALENDAR, seen + timedelta(days=1), min(last, seen + timedelta(days=60)))
-            days = [d for d in after[:LOOK_BACK] if d not in kept]
-            have = {d: f.stored(bh.url_for("NSE", d)[1], source="nse") for d in days}
-            if None in have.values():
-                out.unknown.append(f"{i.symbol} (latest row {seen})")
+            extra = None                                 # the one unkept row to store: the latest found
+            while True:                                  # until a whole window has no row
+                after = calendars.sessions(CALENDAR, seen + timedelta(days=1), min(last, seen + timedelta(days=60)))
+                days = [d for d in after[:LOOK_BACK] if d not in kept]
+                have = {d: f.stored(bh.url_for("NSE", d)[1], source="nse") for d in days}
+                if None in have.values():
+                    out.unknown.append(f"{i.symbol} (latest row {seen})")
+                    stopped = None
+                    break
+                self._read(f, {d: [iid] for d in days}, have, out)
+                found = [d for d in days if (iid, d) in out.rows]
+                if not found:
+                    break
+                for d in ([extra] if extra else []) + found[:-1]:
+                    del out.rows[(iid, d)]
+                extra = seen = found[-1]
+            if stopped is None:
                 continue
-            self._read(f, {d: [iid] for d in days}, have, out)
-            found = [d for d in days if (iid, d) in out.rows]
-            for d in found[:-1]:                         # only the last one is stored
-                del out.rows[(iid, d)]
-            if found:
-                seen = found[-1]
-                out.wanted[iid][seen] = True             # the last session its week traded
+            if len(calendars.sessions(CALENDAR, seen, last)) - 1 <= ENDED_GAP:     # it trades, just not at week ends
+                if i.last_traded is not None:
+                    out.last_traded[iid] = None
+                continue
+            if extra:
+                out.wanted[iid][extra] = True            # the last session its week traded
             out.last_traded[iid] = seen
 
     @staticmethod
