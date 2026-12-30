@@ -7,13 +7,15 @@ import { setTimeout as delay } from "node:timers/promises";
 // psql exits 2 when it can't keep a connection. job_writer may hold only four at once (0005), and the data jobs take them
 // while they run, so a refused connection is tried again. Every statement here is safe to run twice.
 export const RETRY_WAITS_MS = [15_000, 30_000, 60_000, 90_000];
+// Every connection taken (the role's limit, the database's or the pooler's): not a fault, the next run does the work.
+const BUSY = /too many (connections|clients)|remaining connection slots|max ?clients/i;
 
 async function run(url, step, sql, value, waits = RETRY_WAITS_MS) {
   for (const wait of waits) {
     try {
       return await once(url, step, sql, value);
     } catch (error) {
-      if (!error.message.endsWith("psql exit 2")) throw error;
+      if (!/psql exit 2$|database busy$/.test(error.message)) throw error;
       await delay(wait);
     }
   }
@@ -23,12 +25,15 @@ async function run(url, step, sql, value, waits = RETRY_WAITS_MS) {
 function once(url, step, sql, value) {
   return new Promise((resolve, reject) => {
     const args = [url, "--no-psqlrc", "--quiet", "--tuples-only", "--no-align", "--set", "ON_ERROR_STOP=1"];
-    const child = spawn("psql", args, { stdio: ["pipe", "pipe", "ignore"], timeout: 60_000 });
+    const child = spawn("psql", args, { stdio: ["pipe", "pipe", "pipe"], timeout: 60_000 });
     let out = "";
+    // psql's words are only matched, never passed on: run logs are public and libpq can echo part of a connection string.
+    let said = "";
+    child.stderr.setEncoding("utf8").on("data", (d) => (said = (said + d).slice(-4000)));
     child.stdout.setEncoding("utf8").on("data", (d) => (out += d));
     child.stdin.on("error", () => {});
     child.on("error", () => reject(Error(`${step}: psql did not start`)));
-    child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(Error(`${step}: psql exit ${code}`))));
+    child.on("close", (code) => (code === 0 ? resolve(out.trim()) : reject(Error(`${step}: ${code === 2 && BUSY.test(said) ? "database busy" : `psql exit ${code}`}`))));
     // JSON as one single-quoted literal: standard_conforming_strings is on, so only the quote needs doubling.
     child.stdin.end(value === undefined ? sql : sql.replace(":value", () => `'${JSON.stringify(value).replaceAll("'", "''")}'::jsonb`));
   });

@@ -1,7 +1,7 @@
 // `node ops/alerts/run.mjs` from web/: sends the admin's phone alerts once (.github/workflows/alerts.yml; README.md).
 import "./load.mjs";
 import { setTimeout as delay } from "node:timers/promises";
-import { deliver, sendTest } from "./deliver.mjs";
+import { deliver, retried, sendTest } from "./deliver.mjs";
 import { send, signingKey } from "./push.mjs";
 import { store } from "./store.mjs";
 
@@ -34,7 +34,12 @@ const db = publicClient();
 async function readGroups(now) {
   const read = async (name, load) => {
     try {
-      return { name, notices: await load(db, now) };
+      try {
+        return { name, notices: await load(db, now) };
+      } catch {
+        await delay(20_000);
+        return { name, notices: await load(db, now) };
+      }
     } catch {
       console.log(`::warning title=alerts::the ${name} read failed`);
       return { name, notices: null };
@@ -59,7 +64,7 @@ async function siteAnswers() {
 const { RUN_ID: id, RUN_NAME: name, RUN_EVENT: event, RUN_CONCLUSION: conclusion } = process.env;
 const failedRun = event === "schedule" && ["failure", "timed_out", "startup_failure"].includes(conclusion) ? { id, name } : null;
 
-const push = (message, phone) => send(message, phone, signer, SITE);
+const push = retried((message, phone) => send(message, phone, signer, SITE));
 try {
   if (process.env.SEND_TEST === "true") {
     const count = await sendTest({ store: store(database), send: push, publicKey: signer.publicKey });
@@ -72,5 +77,10 @@ try {
     if (count.failed || count.unreadGroups) fail("some messages or reads failed; the next run tries them again");
   }
 } catch (error) {
+  // Still busy after every wait: the data jobs hold the connections. Nothing is lost, so this is no reason to send mail.
+  if (error instanceof Error && error.message.endsWith("database busy") && process.env.SEND_TEST !== "true") {
+    console.log(`::warning title=alerts::${error.message}; the next run does this work`);
+    process.exit(0);
+  }
   fail(error instanceof Error && /^(read|publish key|record|device): /.test(error.message) ? error.message : "the run failed");
 }

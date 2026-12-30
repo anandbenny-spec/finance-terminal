@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RETRY_WAITS_MS, store } from "./store.mjs";
 
 /** A psql that exits with each code in turn, then succeeds, and writes a line per call. */
-function fakePsql(codes: number[]) {
+function fakePsql(codes: number[], said = "") {
   const dir = mkdtempSync(join(tmpdir(), "psql-"));
   const calls = join(dir, "calls");
   writeFileSync(calls, "");
@@ -15,7 +15,7 @@ cat >/dev/null
 n=$(wc -l < "${calls}")
 echo x >> "${calls}"
 set -- ${codes.join(" ")}
-if [ "$n" -lt "$#" ]; then shift "$n"; exit "$1"; fi
+if [ "$n" -lt "$#" ]; then shift "$n"; echo "${said}" >&2; exit "$1"; fi
 echo '{"handled":[],"devices":[],"alerts":[]}'
 `);
   chmodSync(join(dir, "psql"), 0o755);
@@ -40,5 +40,11 @@ describe("store", () => {
     const broken = fakePsql([3]);
     await expect(store("url", [1]).read()).rejects.toThrow("read: psql exit 3");
     expect(broken()).toBe(1);
+  });
+
+  it("names a full database, and passes on none of psql's words", async () => {
+    fakePsql([2, 2], "FATAL: too many connections for role job_writer at host secret-host");
+    const error = await store("url", [1]).read().catch((e: Error) => e.message);
+    expect(error).toBe("read: database busy");
   });
 });

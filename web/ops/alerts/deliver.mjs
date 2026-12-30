@@ -2,6 +2,7 @@
 // `sendTest` sends one test message to every switched-on phone instead: nothing is read from the site or recorded.
 // Returns counts only (run logs are public). A message is recorded once a phone took it, or once no phone is left to take it;
 // one that failed stays unrecorded, so the next run tries again.
+import { setTimeout as delay } from "node:timers/promises";
 import { plan, problems } from "./plan.mjs";
 
 export const TEST_MESSAGE = { title: "Test alert", body: "Phone alerts from the finance terminal are working.", path: "/", tag: "test" };
@@ -20,6 +21,17 @@ export async function sendTest({ store, send, publicKey }) {
   }
   return count;
 }
+
+/** A push service that fails once is usually fine a moment later; only a send that keeps failing counts. */
+export const retried = (send, waits = [5_000, 15_000], wait = (ms) => delay(ms)) => async (message, phone) => {
+  let state = await send(message, phone);
+  for (const ms of waits) {
+    if (state !== "failed") break;
+    await wait(ms);
+    state = await send(message, phone);
+  }
+  return state;
+};
 
 export async function deliver({ store, readGroups, siteAnswers, send, publicKey, failedRun, now = new Date() }) {
   await store.publishKey(publicKey);
