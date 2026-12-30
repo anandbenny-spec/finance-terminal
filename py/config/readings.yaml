@@ -2,8 +2,10 @@
 # 18:04 IST). equity.calls_ai loads the files in config/readings/ before it asks the API for anything (ft/ai/readings.py).
 #
 # It fails closed. `dev_tasks` load on dev. `production_tasks` load on production, and a task goes on that list only once
-# its trial has passed (guidance_extraction: at least 36 of 40 items fully right and none that isn't management's own
-# target, one session reading and a fresh one judging; call_tone: the tone gate's set, at least 24 of 30, no reversals).
+# its trial has passed. guidance_extraction, as Spec 02B §5.11 and §13.8 write it (#178): at least 36 of 40 targets fully
+# right, at most 1 that isn't management's own target, and at least 18 of 20 stated figures with none that isn't
+# management's own; the judge is a different model from the reader. call_tone (#175): the tone set, at least 24 of 30, no
+# reversals.
 # A production file also names who checked it (`checked_by`): a second session checks every item and drops what it disputes.
 dev_tasks:
   - guidance_extraction

@@ -132,6 +132,7 @@ DROPS: dict[str, str] = {
     "period_after_call": "stated figure's period ends after the call date",
     "over_limit": f"more than {MAX_STATED} stated figures",
     "qualified_stated": "stated figure is a qualified measure (constant currency, adjusted, excluding an item, a contribution)",
+    "change_as_figure": "figure is an amount of change (\"$10 per ton higher\"), recorded as the figure itself",
 }
 
 
@@ -269,6 +270,24 @@ YEAR_ON_YEAR = re.compile(r"\byears?[\s-]+(?:on|over)[\s-]+years?\b", re.IGNOREC
 WHOLE_COMPANY = re.compile(
     r"(?:the\s+)?(?:(?:whole|entire|overall|total)\s+)?(?:company|group|business)(?:\s+as\s+a\s+whole|\s+overall|[\s-]+level|[\s-]+wide)?",
     re.IGNORECASE)
+
+
+# What the trial of 30 Dec 2026 (T31) found wrong, caught in code for the whole kind (both only ever remove or demote):
+# an amount of change recorded as the figure; a comparison the quote never states; a constant-currency growth rate recorded as
+# reported growth because the words are elsewhere in the same turn.
+_MONEY = r"(?:INR|Rs\.?|USD|₹|\$|£|€)"
+CHANGE_BY_AMOUNT = re.compile(
+    r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?:\s*(?:crores?|cr|lakhs?|millions?|billions?|mn|bn))?(?:\s+(?:per|a)\s+\w+)?"
+    r"\s+(?:higher|lower|increase|decrease|better|worse)\b"
+    r"|\b(?:up|down|rise[sn]?|increas(?:e[sd]?|ing)|decreas(?:e[sd]?|ing)|higher|lower)\s+by\s+(?:(?:about|around|anywhere "
+    r"between)\s+)?(?:" + _MONEY + r"\s*)?\d", re.IGNORECASE)
+COMPARED = {
+    "year_ago": re.compile(r"\b(?:years?|yoy|y-o-y|annual\w*|fiscal|FY\s?'?\d{2,4})\b", re.IGNORECASE),
+    "previous_period": re.compile(
+        r"\b(?:quarter\w*|sequential\w*|qoq|q-o-q|previous|last|current|from here|from where|where we are|these levels|"
+        r"this level|than now|today|[1-4]Q|Q[1-4]|H[12]|half)\b", re.IGNORECASE),
+}
+CONSTANT_CURRENCY = re.compile(r"\b(?i:constant[\s-]+currency)\b|\bCC\b")
 
 
 def quote_figures(quote: str) -> set[Decimal]:
@@ -467,7 +486,7 @@ def _unit_problem(quote: str, metric: str, unit: str | None, value, kind: str) -
     return None
 
 
-def _common(raw: dict, where: Where, c: Checked, metrics: Metrics, *, target: bool) -> dict | None:
+def _common(raw: dict, where: Where, c: Checked, metrics: Metrics, *, target: bool, turn_text: str) -> dict | None:
     """The fields both lists share, checked; None (counted) if one fails."""
     metric, metric_text = raw.get("metric"), _text(raw.get("metric_text"))
     allowed = metrics.labels if target else {k: v for k, v in metrics.labels.items() if k != "other"}
@@ -490,7 +509,8 @@ def _common(raw: dict, where: Where, c: Checked, metrics: Metrics, *, target: bo
     if c.v6 and whole_company(scope_text):
         scope_text = None                                    # prompt v6's "whole company": what null always meant
         c.moved["whole_company"] += 1
-    if metric != "other" and is_qualified(where.quote, metric_text):          # every version since #613 (v6 only before)
+    in_cc = metric == "revenue_growth" and CONSTANT_CURRENCY.search(turn_text) is not None     # said elsewhere in the turn
+    if metric != "other" and (in_cc or is_qualified(where.quote, metric_text)):   # every version since #613 (v6 only before)
         if not target:
             c.drops["qualified_stated"] += 1                 # a stated figure can't be `other`
             return None
@@ -512,7 +532,7 @@ def _target(raw, call: CallDoc, c: Checked, metrics: Metrics) -> dict | None:
     where = _place(raw, call, c, metrics, target=True)
     if where is None:
         return None
-    item = _common(raw, where, c, metrics, target=True)
+    item = _common(raw, where, c, metrics, target=True, turn_text=call.text[where.turn.char_start:where.turn.char_end])
     if item is None:
         return None
     kind, direction, comparison = raw.get("kind"), raw.get("direction"), raw.get("comparison")
@@ -536,6 +556,12 @@ def _target(raw, call: CallDoc, c: Checked, metrics: Metrics) -> dict | None:
     if not figures_ok(where.quote, item["metric"], kind, value, low, high, v6=c.v6):
         c.drops["figure_not_in_quote"] += 1
         return None
+    if figures and item["unit"] != "pct" and CHANGE_BY_AMOUNT.search(where.quote):
+        c.drops["change_as_figure"] += 1
+        return None
+    if comparison and not COMPARED[comparison].search(where.quote):
+        comparison = None                                    # never said: the figure or direction stands without it
+        c.moved["comparison_unstated"] += 1
     if (why := _unit_problem(where.quote, item["metric"], item["unit"], value, kind)) is not None:
         c.drops[why] += 1
         return None
@@ -576,7 +602,7 @@ def _stated(raw, call: CallDoc, c: Checked, metrics: Metrics) -> dict | None:
     where = _place(raw, call, c, metrics, target=False)
     if where is None:
         return None
-    item = _common(raw, where, c, metrics, target=False)
+    item = _common(raw, where, c, metrics, target=False, turn_text=call.text[where.turn.char_start:where.turn.char_end])
     if item is None:
         return None
     value, pk, fy, part = _dec(raw.get("value")), raw.get("period_kind"), _int(raw.get("fiscal_year")), _int(raw.get("part"))
@@ -585,6 +611,9 @@ def _stated(raw, call: CallDoc, c: Checked, metrics: Metrics) -> dict | None:
         return None
     if not figures_ok(where.quote, item["metric"], "point", value, None, None, v6=c.v6):
         c.drops["figure_not_in_quote"] += 1
+        return None
+    if item["unit"] != "pct" and CHANGE_BY_AMOUNT.search(where.quote):
+        c.drops["change_as_figure"] += 1
         return None
     if (why := _unit_problem(where.quote, item["metric"], item["unit"], value, "point")) is not None:
         c.drops[why] += 1

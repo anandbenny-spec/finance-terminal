@@ -23,6 +23,18 @@ For the calls the phone alert says are waiting. No money is spent. Nothing here 
    speaks of are `select turn_no, role, speaker, char_start, char_end from equity.call_turn where document_id = :id
    order by turn_no;` (offsets count characters from 0).
 
+   **Also, for every item.** These come from the trial of 30 Dec 2026 and override the prompt where they differ.
+   - Read the analyst's question whole before recording an answer. If the question or the answer is about a segment,
+     region, subsidiary or product line, `scope_text` names it: never record a part as the whole company.
+   - Constant-currency, organic or adjusted growth is `metric` `other`, even when those words are elsewhere in the turn.
+   - A change by an amount ("$10 per ton higher", "cost up by Rs 130") is `kind` `direction` with no figure, never a
+     figure. `value` is only ever the level itself.
+   - `comparison`, `growth_basis` and the period are set only when said. A run rate is not a period's total: `undated`.
+   - A count, a multiple or a physical quantity (stores, megawatts, vehicles, "2.5x") has `unit` `other`. Without a
+     unit the loader drops it.
+   - The quote names the measure and gives a figure or a direction. "Momentum" or "in line with X" alone is no target.
+   - Spending on plant and equipment is `capex`, not `other`.
+
 4. **Tone.** Follow `../prompts/call_tone/v3.md`. The numbered passages, in order (a chunk wholly inside one
    management turn, 40 words or more):
 
