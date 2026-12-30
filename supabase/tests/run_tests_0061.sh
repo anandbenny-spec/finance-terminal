@@ -2,7 +2,7 @@
 # Tests for 0061 (`ipo` schema; IPO-01, night job 13 on #649; Spec 03 §0.4, §4, §9.4). Run after the other scripts on the same
 # fresh database. Every check that loads IPO rows or moves a switch runs inside its own transaction, which psql ends without
 # a commit, so nothing here is left behind for the scripts after it.
-# The flag-off test (Spec 03 §4) is written for IPO-08 too: it reads every `api.ipo*` view that exists (none yet) and
+# The flag-off test (Spec 03 §4) is written for IPO-08 too: it reads every `api.ipo*` view that exists (IPO-08's ten) and
 # compares every other `api` and `semantic` view before and after the IPO rows are loaded.
 H="-h ${PGHOST:-localhost} -p ${PGPORT:-5432} -d ${PGDATABASE:-ft} -X -A -t -q"
 pass=0; fail=0
@@ -57,8 +57,9 @@ check "the ipo schema holds exactly the nine tables of Spec 03 §4" \
   '^benchmark,corporate_action,issue,pipeline_row,price,return_value,statistic,subscription,subscription_book$'
 check "the ipo schema holds no view" \
   "$(Q "select count(*) from pg_views where schemaname = 'ipo'")" '^0$'
-check "no api.ipo* view yet (IPO-08 adds them)" \
-  "$(Q "select count(*) from pg_views where schemaname = 'api' and viewname like 'ipo%'")" '^0$'
+check "the api.ipo* views are IPO-08's ten (0064), and no other" \
+  "$(Q "select string_agg(viewname, ',' order by viewname collate \"C\") from pg_views where schemaname = 'api' and viewname like 'ipo%'")" \
+  '^ipo,ipo_horizon_stats,ipo_lead,ipo_pipeline,ipo_prices,ipo_returns,ipo_stats,ipo_subscription,ipo_years,ipos$'
 check "no semantic view reads the ipo schema" \
   "$(Q "select count(*) from pg_views where schemaname = 'semantic' and definition ~ '\mipo\.'")" '^0$'
 check "RLS is on for every ipo table" \
@@ -290,8 +291,7 @@ check "an issue that hasn't listed can't be marked" \
           values ('exipoe', 'X', 'EXIPOE', 'closed', '2025-12-01', '2025-12-03', true)")" 'violates check constraint "bse_first_needs_listing"'
 
 # ---------------------------------------------------------------- the flag-off test (Spec 03 §4)
-# With the IPO rows loaded and site.ipo hidden: every api.ipo* view returns nothing (none exists yet, so this loop is empty
-# until IPO-08), and every other api view (as anon and as authenticated) and every semantic view (as sql_reader) returns
+# With the IPO rows loaded and site.ipo hidden: every api.ipo* view returns nothing (IPO-08's ten), and every other api view (as anon and as authenticated) and every semantic view (as sql_reader) returns
 # exactly what it did without them.
 digest() {   # digest <role> <view> <sql first>: an md5 of the view's rows as <role>, or the error it gave
   Q "begin; $3; set local role $1; select md5(coalesce(string_agg(t::text, E'\n' order by t::text), '')) || ':' || count(*) from $2 t;" | tail -1

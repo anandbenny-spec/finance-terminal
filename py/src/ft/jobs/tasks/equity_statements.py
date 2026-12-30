@@ -3,8 +3,9 @@ Database only: it reads the stored instances through the storage function (`ctx.
 object's hash) and fetches nothing.
 
 A run parses the filings whose `parse_status` is `pending` (registered by `equity.filings`, 2A-07) or whose
-`parser_version` is older than `ft.equity.statements.PARSER_VERSION` (re-parsing replaces that filing's rows). Each
-gets `parse_status` (`parsed` or `failed`), `parse_note` (what the parse did, or the failed check and why) and
+`parser_version` is older than `ft.equity.statements.PARSER_VERSION` (re-parsing replaces that filing's rows), and any
+whose stored profit is one `st.profit_misfiled` now holds (so that rule reaches the files parsed before it without
+reading every file again). Each gets `parse_status` (`parsed` or `failed`), `parse_note` (what the parse did, or the failed check and why) and
 `parser_version`. A filing that fails a check gets no rows: its figures are never stored (`ft/equity/statements.py`
 lists the checks). Insurers file no face value: the newest stored EQUITY_L (from `equity.universe`) supplies it,
 noted in the row's tags.
@@ -19,6 +20,9 @@ Checks, B blocking, W warning:
   `equity/audit/reference_values.csv`), X1's FY2026 figures for every reference filing that is registered equal the
   stored rows exactly (Spec 02A §5.4: blocking on the first backfill, then a test; the file lives in the private
   fixtures repo, so on the workflows' runners the check says it didn't run, and the test suite runs it);
+- (W) `year_quarters`: each year's profit is its four quarters' sum, for the years this run parsed (or parsed a quarter
+  of). A warning, because a merger or a restated quarter differs rightly; a name in it is a year to check;
+- (W) `scale`: a filing whose every figure is in the wrong unit (`wrong_scale`) was failed and its rows removed;
 - (W) `parsed`: what the run parsed (filings, rows by period kind), always passing.
 """
 from __future__ import annotations
@@ -38,6 +42,8 @@ from ft.jobs.tasks import register
 
 SHOWN = 12
 FAILED_SHARE = Decimal("0.05")
+YEAR_FLOOR = Decimal(10_000_000)          # ₹1 cr, or 2% of the year's profit if larger
+YEAR_SHARE = Decimal("0.02")
 REFERENCE_ENV = "FT_EQUITY_REFERENCE"
 REFERENCE_DEFAULT = Path(__file__).resolve().parents[5] / "data" / "fixtures" / "equity" / "audit" / "reference_values.csv"
 
@@ -68,6 +74,55 @@ def reference_path() -> Path | None:
     return path if path.is_file() else None
 
 
+def misfiled_profits(db) -> list[int]:
+    """The parsed Indian filings with a stored profit the parser's rule holds. The SQL only narrows the rows; the rule
+    itself is Python's, written once."""
+    cols = ("pat", "pat_owners", "pat_nci", "eps_basic", "shares_outstanding")
+    rows = db.execute(f"""select x.document_id, fl.format, {", ".join("x." + c for c in cols)}
+                            from equity.financials x join equity.filing fl on fl.document_id = x.document_id
+                            join core.entity e on e.id = fl.entity_id and e.market = 'IN'
+                           where fl.parse_status = 'parsed' and x.period_kind <> 'instant' and x.pat is not null
+                             and x.pat_owners is not null and x.pat <> x.pat_owners + coalesce(x.pat_nci, 0)""").fetchall()
+    return sorted({r[0] for r in rows if st.profit_misfiled(r[1], dict(zip(cols, r[2:], strict=True)))})
+
+
+SCALE = 20                    # revenue and paid-up capital both this many times off the company's own median
+
+
+def wrong_scale(tx) -> list[tuple[int, str]]:
+    """Parsed Indian filings whose figures are all in the wrong unit: revenue and paid-up capital are both at least 20
+    times below (or above) the company's median for the basis and period kind. Such a file ties with itself, so only the
+    company's other filings show it (29 Dec 2026: Trent's FY2022 consolidated file is 100 times too small, revenue ₹45 cr
+    for ₹4,498 cr). Neither line alone is enough: revenue can jump and paid-up capital is often misfiled by itself."""
+    return tx.execute(
+        """with r as (
+             select x.document_id, e.slug, x.entity_id, x.basis, x.period_kind, x.period_end, x.revenue, x.paid_up_capital
+               from equity.financials x join core.entity e on e.id = x.entity_id and e.market = 'IN'
+              where x.period_kind in ('quarter', 'year') and x.revenue > 0 and x.paid_up_capital > 0),
+           m as (
+             select entity_id, basis, period_kind, percentile_cont(0.5) within group (order by revenue) as revenue,
+                    percentile_cont(0.5) within group (order by paid_up_capital) as capital
+               from r group by entity_id, basis, period_kind having count(*) >= 3)
+           select r.document_id, r.slug || ' ' || max(r.period_end) || ' ' || r.basis
+             from r join m using (entity_id, basis, period_kind)
+            where (r.revenue * %(n)s <= m.revenue and r.paid_up_capital * %(n)s <= m.capital)
+               or (r.revenue >= m.revenue * %(n)s and r.paid_up_capital >= m.capital * %(n)s)
+            group by r.document_id, r.slug, r.basis order by 2""", {"n": SCALE}).fetchall()
+
+
+def year_differences(rows: list[tuple]) -> tuple[list[str], int]:
+    """(slug, basis, year end, the year's profit, the profits of the quarters ending in it) -> the years whose profit
+    isn't its four quarters' sum, and how many could be compared."""
+    out, n = [], 0
+    for slug, basis, end, year, quarters in rows:
+        if year is None or len(quarters) != 4 or None in quarters:
+            continue
+        n += 1
+        if abs(sum(quarters) - year) > max(YEAR_FLOOR, abs(year) * YEAR_SHARE):
+            out.append(f"{slug} {end.isoformat()} {basis}")
+    return out, n
+
+
 @register
 class EquityStatements(Task):
     key = "equity.statements"
@@ -76,6 +131,7 @@ class EquityStatements(Task):
 
     def __init__(self):
         self.result: dict = {}
+        self.wrong_scale: list[tuple[int, str]] = []
 
     def due(self, db, workflow: str, now=None) -> Due:
         return equity_due(db, self.key, workflow, super().due(db, workflow, now), requires=self.requires)
@@ -89,9 +145,10 @@ class EquityStatements(Task):
                  from equity.filing fl join core.document d on d.id = fl.document_id
                  join core.entity e on e.id = fl.entity_id and e.market = 'IN'
                  left join equity.company c on c.entity_id = fl.entity_id
-                where fl.parse_status = 'pending'
+                where fl.parse_status = 'pending' or fl.document_id = any(%s)
                    or (case when fl.parser_version ~ '^[0-9]+$' then fl.parser_version::int else 0 end) < %s
-                order by e.slug, fl.period_end, fl.basis, d.external_key""", (self.version,)).fetchall()
+                order by e.slug, fl.period_end, fl.basis, d.external_key""",
+            (misfiled_profits(f.db), self.version)).fetchall()
         out = Fetched()
         needs_face = any(r[5] in st.INSURERS for r in rows)
         faces, out.face_values = self._face_values(ctx) if needs_face else ({}, "")
@@ -145,7 +202,14 @@ class EquityStatements(Task):
                 status, note = "failed", f"v{self.version}: {it.error}"
             tx.execute("""update equity.filing set parse_status = %s, parse_note = %s, parser_version = %s
                            where document_id = %s""", (status, note, str(self.version), it.document_id))
-        return n
+        self.wrong_scale = wrong_scale(tx)
+        why = (f"v{self.version}: scale: revenue and paid-up capital are both at least {SCALE} times off the company's "
+               "other filings, so every figure is in the wrong unit")
+        for doc, _ in self.wrong_scale:
+            n -= tx.execute("delete from equity.financials where document_id = %s", (doc,)).rowcount
+            tx.execute("update equity.filing set parse_status = 'failed', parse_note = %s where document_id = %s",
+                       (why, doc))
+        return max(n, 0)
 
     # ------------------------------------------------------------------ checks
     def checks(self, tx, f: Fetched, task_run_id) -> list[Check]:
@@ -161,6 +225,10 @@ class EquityStatements(Task):
                          else "no filing to parse"))
         out.append(self._latest_quarters(tx, failed))
         out.append(self._reference(tx))
+        out.append(self._year_quarters(tx, items))
+        out.append(Check("scale", not self.wrong_scale, ("figures in the wrong unit, so no rows: "
+                                                         + _names([x for _, x in self.wrong_scale]))
+                         if self.wrong_scale else "no filing's figures are in the wrong unit", blocking=False))
         kinds: dict[str, int] = {}
         for it in items:
             for r in (it.parsed.rows if it.parsed else []):
@@ -190,6 +258,31 @@ class EquityStatements(Task):
                 bad.append(f"{it.slug} {latest.isoformat()} {it.filing.basis} ({it.error})")
         return Check("latest_quarters", not bad, ("a company's latest quarter failed: " + _names(bad)) if bad
                      else "no company's latest quarter failed")
+
+    @staticmethod
+    def _year_quarters(tx, items: list[Item]) -> Check:
+        ids = [it.document_id for it in items]
+        rows = tx.execute(
+            """with latest as (
+                 select distinct on (x.entity_id, x.basis, x.period_kind, x.period_end)
+                        x.entity_id, e.slug, x.basis, x.period_kind, x.period_end, x.pat, x.document_id
+                   from equity.financials x join core.entity e on e.id = x.entity_id and e.market = 'IN'
+                   join equity.filing fl on fl.document_id = x.document_id
+                  where x.period_kind in ('year', 'quarter')
+                  order by x.entity_id, x.basis, x.period_kind, x.period_end, fl.filed_at desc nulls last,
+                           x.document_id desc)
+               select y.slug, y.basis, y.period_end, y.pat, array_agg(q.pat)
+                 from latest y join latest q on q.entity_id = y.entity_id and q.basis = y.basis
+                  and q.period_kind = 'quarter' and q.period_end <= y.period_end
+                  and q.period_end > y.period_end - interval '11 months'
+                where y.period_kind = 'year'
+                group by y.slug, y.basis, y.period_end, y.pat, y.document_id
+               having y.document_id = any(%s) or bool_or(q.document_id = any(%s))
+                order by y.slug, y.period_end, y.basis""", (ids, ids)).fetchall()
+        bad, n = year_differences(rows)
+        return Check("year_quarters", not bad, (f"{len(bad)} of {n} years' profit isn't its four quarters' sum: "
+                                                + _names(bad)) if bad
+                     else f"{n} years' profit equals its four quarters' sum", blocking=False)
 
     @staticmethod
     def _reference(tx) -> Check:

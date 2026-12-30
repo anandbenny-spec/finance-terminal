@@ -10,10 +10,10 @@ import { DataTable, type Column } from "@/components/data/DataTable";
 import { StateNote } from "@/components/data/StateNote";
 import type { ChartSeries } from "@/components/data/TimeSeriesChart";
 import {
-  NIFTY_IPO_AFTER,
   RELATIVE_NOTE,
   chartSeries,
   niftyIpoMissing,
+  niftyIpoNote,
   type IndexChoice,
 } from "@/lib/ipo/detail";
 import { NOT_AVAILABLE, NOT_AVAILABLE_LABEL, formatAxisNumber, formatPrice, formatTableDate } from "@/lib/format";
@@ -123,7 +123,7 @@ export function IpoPriceChart({
         )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {missingIpo ? (
-            <p className="text-meta text-ink-2">{NIFTY_IPO_AFTER}</p>
+            <p className="text-meta text-ink-2">{niftyIpoNote(prices)}</p>
           ) : (
             <div role="group" aria-label="Index" className="flex overflow-hidden rounded-md border border-line">
               {(

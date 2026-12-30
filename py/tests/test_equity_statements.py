@@ -325,6 +325,84 @@ def test_a_tie_within_its_tolerance_passes():
     assert parse("RELIANCE", RELIANCE_FY26, data).rows
 
 
+def profit(pat, owners, nci, eps, shares, fmt="ind_as") -> bool:
+    """`st.profit_misfiled` on figures in ₹ crore, EPS in rupees and shares in crore."""
+    v = {"pat": pat, "pat_owners": owners, "pat_nci": nci, "eps_basic": eps, "shares_outstanding": shares}
+    return st.profit_misfiled(fmt, {k: Decimal(str(x)) * (1 if k == "eps_basic" else 10**7)
+                                    for k, x in v.items() if x is not None})
+
+
+@pytest.mark.parametrize("name, figures", [
+    ("Asian Paints FY2022: tax and profit both wrong", (9167.37, 3030.57, 54.24, "31.59", "95.92")),
+    ("Asian Paints Jun 2022: an exceptional loss filed as a gain", (1084.45, 1016.93, 19.10, "10.6", "95.92")),
+    ("Adani Enterprises Mar 2025: most of an exceptional gain left out", (1382.17, 3844.91, 169.99, "32.98", "115.42")),
+])
+def test_a_profit_its_own_filing_contradicts_is_misfiled(name, figures):
+    """Regression (29 Dec 2026): PBT − tax = PAT holds in all three, so `_pat_tie` passes them."""
+    assert profit(*figures), name
+
+
+@pytest.mark.parametrize("name, figures", [
+    ("the published Asian Paints FY2022", (3084.81, 3030.57, 54.24, "31.59", "95.92")),
+    ("a minority loss filed with its sign reversed", (393.6, 444.7, 51.1, "12.51", "35.55")),
+    ("the owners' line is the wrong one: EPS sides with the profit", (12782.03, 914.83, 0, "59.17", "216.0")),
+    ("owners filed as 0", (900, 0, 0, "93.34", "9.64")),
+    ("no EPS to decide with", (9167.37, 3030.57, 54.24, None, "95.92")),
+    ("no owners' line", (9167.37, None, None, "31.59", "95.92")),
+])
+def test_a_profit_that_isnt_shown_to_be_wrong_is_kept(name, figures):
+    assert not profit(*figures), name
+
+
+def test_banks_and_insurers_arent_held_by_the_owners_rule():
+    assert not profit(9167.37, 3030.57, 54.24, "31.59", "95.92", fmt="bank")
+
+
+def misfiled_reliance() -> bytes:
+    """RELIANCE's FY2026 file with Asian Paints' FY2022 mistake: ₹60,000 cr less tax and as much more profit, which
+    still tie with each other."""
+    n = 6 * 10**11
+    data = edited(raw("RELIANCE", RELIANCE_FY26), "TaxExpense", "FourD", add=-n)
+    return edited(data, "ProfitLossForPeriod", "FourD", add=n)
+
+
+@needs_fixtures
+def test_a_misfiled_profit_is_held_with_its_reason_and_the_rest_of_the_row_kept():
+    good, bad = parse("RELIANCE", RELIANCE_FY26), parse("RELIANCE", RELIANCE_FY26, misfiled_reliance())
+    g, b = by_kind(good)["year"], by_kind(bad)["year"]
+    assert "held" not in good.note and "tax and profit held on the year row" in bad.note
+    assert set(g.values) - set(b.values) == set(st.PROFIT_LINES) & set(g.values)
+    assert all(b.values[c] == g.values[c] for c in b.values)
+    assert all(b.tags[c] == st.PROFIT_HELD for c in st.PROFIT_LINES)
+    assert by_kind(bad)["quarter"].values == by_kind(good)["quarter"].values
+
+
+@needs_fixtures
+def test_no_saved_filing_loses_a_profit_to_the_rule():
+    """1,375 real filings of 26 companies: none is Asian Paints' case, so none may be held."""
+    held = []
+    for d in sorted(XBRL.iterdir()):
+        for f in sorted(d.iterdir()):
+            try:
+                p = parse(d.name, f.name[:-3])
+            except (st.StatementError, KeyError):
+                continue
+            held += [(d.name, f.name, r.period_kind) for r in p.rows if r.tags.get("pat") == st.PROFIT_HELD]
+    assert held == []
+
+
+def test_a_year_that_isnt_its_quarters_is_named_and_a_gap_isnt_compared():
+    def row(slug, year, *qs):
+        cr = [None if x is None else Decimal(x) * 10**7 for x in (year, *qs)]
+        return slug, "consolidated", D(2022, 3, 31), cr[0], cr[1:]
+
+    bad, n = es.year_differences([
+        row("asianpaint", 9167, 568, 605, 1031, 874), row("fine", 3085, 574, 605, 1031, 874),
+        row("three-quarters", 3085, 574, 605, 1031), row("held-year", None, 574, 605, 1031, 874),
+        row("held-quarter", 3085, 574, None, 1031, 874)])
+    assert (bad, n) == (["asianpaint 2022-03-31 consolidated"], 2)
+
+
 @needs_fixtures
 def test_a_unit_basis_or_period_that_doesnt_match_fails():
     data = edited(raw("RELIANCE", RELIANCE_FY26), "RevenueFromOperations", "OneD", unit="USD")
@@ -723,7 +801,8 @@ def test_a_refresh_parses_every_pending_filing_into_its_rows(s3):
     c = checks(tr)
     assert {n: (v["passed"], v["blocking"]) for n, v in c.items()} == {
         "filings_failed": (True, False), "failed_share": (True, True), "latest_quarters": (True, True),
-        "reference": (True, True), "parsed": (True, False)}
+        "reference": (True, True), "year_quarters": (True, False), "scale": (True, False),
+        "parsed": (True, False)}
     # RELIANCE's FY2026 pair and SBI Life's FY2026 standalone are registered, and equal X1's figures exactly
     assert c["reference"]["detail"].startswith("3 reference filings equal X1's FY2026 figures exactly"), c["reference"]
     assert c["parsed"]["detail"].startswith("67 of 67 filings parsed") and "face value from EQUITY_L" in c["parsed"]["detail"]
@@ -794,6 +873,53 @@ def test_a_filing_with_a_broken_tie_fails_alone(s3):
     assert sum(1 for r in by.values() if r[6] == "parsed") == 60
     assert q("select count(*) from ops.alert where dedupe_key = %s and resolved_at is null",
              f"check:{SKEY}:filings_failed") == [(1,)]
+
+
+@pytest.mark.db
+@needs_fixtures
+def test_a_profit_stored_before_the_rule_is_held_by_the_next_run_and_only_its_filing_is_read_again(s3, monkeypatch):
+    """The three filings already on the site: no parser version bump, so the other files aren't read again."""
+    monkeypatch.setattr(es, "reference_path", lambda: None)               # X1's figures are the file's as filed
+    register(("RELIANCE",), {RELIANCE_FY26: misfiled_reliance()})
+    with monkeypatch.context() as m:                                      # as the parser was before the rule
+        m.setattr(st, "profit_misfiled", lambda fmt, v: False)
+        code, tr = go()
+    assert code == 0 and not checks(tr)["year_quarters"]["passed"], tr     # the warning alone would have named it
+    assert "zs-reliance 2026-03-31 consolidated" in checks(tr)["year_quarters"]["detail"]
+    before = {r[1]: r for r in stored_rows(RELIANCE_FY26)}
+    assert before["year"][5] is not None
+    code, tr = go()
+    assert code == 0 and checks(tr)["parsed"]["detail"].startswith("1 of 1 filings parsed"), tr
+    after = {r[1]: r for r in stored_rows(RELIANCE_FY26)}
+    assert after["year"][5] is None and after["year"][9]["pat"] == st.PROFIT_HELD
+    assert after["quarter"] == before["quarter"] and after["year"][4] == before["year"][4]
+    assert next(r for r in registered() if r[0] == RELIANCE_FY26)[6] == "parsed"
+    code, tr = go()
+    assert tr[1] == 0 and checks(tr)["parsed"]["detail"].startswith("0 of 0")
+
+
+@pytest.mark.db
+@needs_fixtures
+def test_a_filing_in_the_wrong_unit_is_failed_and_its_rows_removed(s3):
+    """Trent's FY2022 consolidated file, every figure 100 times too small: it ties with itself. Here stored rows are
+    scaled, as the site had them; a jump in revenue alone, or in paid-up capital alone, isn't enough."""
+    register(("RELIANCE",))
+    go()
+    n = len(stored_rows())
+    money = [c for c in st.COLUMNS if c not in st.RATIOS and c not in ("eps_basic", "eps_diluted", "face_value")]
+    ten = "INDAS_117298_1348254_16012025082021.xml"
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        for name, cols in ((RELIANCE_FY24, money), (RELIANCE_FY26, ["paid_up_capital"]), (ten, ["revenue"])):
+            c.execute(f"""update equity.financials set {", ".join(f"{x} = {x} / 100" for x in cols)}
+                           where document_id = (select max(id) from core.document where external_key = %s)""", (name,))
+    code, tr = go()
+    assert code == 0 and checks(tr)["scale"]["detail"].endswith("zs-reliance 2024-03-31 consolidated"), tr
+    by = {r[0]: r for r in registered()}
+    assert by[RELIANCE_FY24][6] == "failed" and "scale: revenue and paid-up capital" in by[RELIANCE_FY24][7]
+    assert stored_rows(RELIANCE_FY24) == [] and len(stored_rows()) == n - 3
+    assert by[RELIANCE_FY26][6] == by[ten][6] == "parsed"
+    code, tr = go()
+    assert checks(tr)["scale"]["passed"] and len(stored_rows()) == n - 3
 
 
 @pytest.mark.db

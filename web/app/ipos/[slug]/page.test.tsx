@@ -187,7 +187,9 @@ describe("/ipos/[slug]", () => {
       expect(body).toContain("Issue Structure");
       expect(body).toContain("Data to 18 Dec 2026");
       expect(body).toContain("Source: SEBI");
-      expect(markup.match(/Source: NSE/g)).toHaveLength(7);
+      expect(markup.match(/Source: NSE(?! Indices)/g)).toHaveLength(7);
+      // The performance panel compares with the two indexes, so it names both.
+      expect(markup.match(/Source: NSE Indices/g)).toHaveLength(2);
       expect(bannedWordsIn(body)).toEqual([]);
       expect(markup.toLowerCase()).not.toContain("grey market");
     }

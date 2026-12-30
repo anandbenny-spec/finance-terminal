@@ -210,6 +210,14 @@ export function chartSeries(prices: readonly IpoPriceRow[], index: IndexChoice):
 
 export const NIFTY_IPO_AFTER = "The Nifty IPO index starts in January 2017, after this listing.";
 
+export const NIFTY_IPO_NONE = "No Nifty IPO comparison is available for this issue.";
+
+/** Why the Nifty IPO line is missing. Only an issue listed before 2017 is older than the index. */
+export function niftyIpoNote(prices: readonly IpoPriceRow[]): string {
+  const before = prices.some((row) => row.trade_date < "2017-01-01");
+  return before ? NIFTY_IPO_AFTER : NIFTY_IPO_NONE;
+}
+
 export const RELATIVE_NOTE =
   "100 is the first day's closing price, and each index's close that day. One close a week after the first 13 months. Nifty IPO values before 19 Jul 2024 are back-calculated by NSE Indices.";
 

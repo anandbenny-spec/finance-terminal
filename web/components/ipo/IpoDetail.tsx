@@ -35,7 +35,7 @@ import {
   type ReturnCell,
   type ReturnFigures,
 } from "@/lib/ipo/detail";
-import { bookTime, notedCell, nowSymbolLine, subscriptionCell } from "@/lib/ipo/list";
+import { bookTime, notedCell, nowSymbolLine, subscriptionCell, NIFTY_50_SOURCE, NIFTY_IPO_SOURCE } from "@/lib/ipo/list";
 import {
   NOT_APPLICABLE,
   NOT_AVAILABLE,
@@ -420,7 +420,7 @@ export function IpoDetail({
           titleId="ipo-performance"
           subtitle="How has the share done? The first columns are from the first day's close, then from the issue price. Differences are in points."
           variant="flush"
-          footer={<PanelFoot foot={foot} sources={["Source: NSE"]} />}
+          footer={<PanelFoot foot={foot} sources={["Source: NSE", NIFTY_IPO_SOURCE, NIFTY_50_SOURCE]} />}
         >
           <DataTable
             columns={PERFORMANCE_COLUMNS}

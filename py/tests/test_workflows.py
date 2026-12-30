@@ -19,7 +19,7 @@ import yaml
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 JOBS = ("daily", "watch", "weekly", "refresh", "backfill")
 SCHEDULED = ("daily", "watch", "weekly")
-KEEP_ALIVE = ("keep-alive", "keepalive-db")      # scheduled too, but not job workflows: they run no task (#142; #196 added the database backup)
+KEEP_ALIVE = ("keep-alive", "keepalive-db", "alerts")      # scheduled too, but not job workflows: they run no task (#142; #196 added the database backup, 0062 the phone alerts)
 PER_TARGET = ("JOB_DATABASE_URL", "STORAGE_ENDPOINT", "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY")
 SHARED = ("STORAGE_BUCKET", "STORAGE_REGION", "FRED_API_KEY", "SEC_USER_AGENT", "ANTHROPIC_API_KEY", "VOYAGE_API_KEY")
 # GitHub's limit on workflow_dispatch inputs: 25 since 4 Dec 2025, 10 before (github.blog/changelog, "Actions workflow dispatch
@@ -503,7 +503,7 @@ def test_the_coingecko_demo_key_reaches_the_daily_and_refresh_runs_for_both_targ
 
 # ---------------------------------------------------------------- the keep-alive (#142)
 
-KEPT_ALIVE = ["keep-alive.yml", "daily.yml", "weekly.yml", "watch.yml", "keepalive-db.yml"]   # the order the script visits them
+KEPT_ALIVE = ["keep-alive.yml", "daily.yml", "weekly.yml", "watch.yml", "keepalive-db.yml", "alerts.yml"]   # the order the script visits them
 
 
 def _run_keep_alive(tmp_path, states, put_fails=()):
@@ -560,14 +560,14 @@ def test_the_keep_alive_enables_a_workflow_that_is_active_or_was_switched_off_fo
 def test_the_keep_alive_leaves_a_workflow_disabled_by_hand_alone(tmp_path):
     states = dict.fromkeys(KEPT_ALIVE, "active") | {"watch.yml": "disabled_manually", "daily.yml": "disabled_manually"}
     code, out, enabled = _run_keep_alive(tmp_path, states)
-    assert code == 0 and enabled == ["keep-alive.yml", "weekly.yml", "keepalive-db.yml"]
+    assert code == 0 and enabled == ["keep-alive.yml", "weekly.yml", "keepalive-db.yml", "alerts.yml"]
     assert "daily.yml: disabled_manually, left alone" in out
 
 
 def test_the_keep_alive_fails_when_it_cannot_read_a_workflow_and_still_handles_the_others(tmp_path):
     code, out, enabled = _run_keep_alive(tmp_path, dict.fromkeys(KEPT_ALIVE, "active") | {"weekly.yml": None})
     assert code == 1 and "::error title=keep-alive::could not read weekly.yml" in out
-    assert enabled == ["keep-alive.yml", "daily.yml", "watch.yml", "keepalive-db.yml"]
+    assert enabled == ["keep-alive.yml", "daily.yml", "watch.yml", "keepalive-db.yml", "alerts.yml"]
 
 
 def test_the_keep_alive_fails_when_github_refuses_to_enable_a_workflow(tmp_path):
@@ -974,3 +974,30 @@ def test_ci_secrets_job_keeps_the_scan_as_it_was_and_the_install_fits_the_jobs_t
     assert retry and 'sha256sum --check -' in install["run"]
     worst = 2 * 3 * int(retry[1])                                                            # two files, three curl calls each
     assert worst <= job["timeout-minutes"] * 60 - 120                                       # two minutes left for checkout, the web check and the scan
+
+
+# ---------------------------------------------------------------- phone alerts (0062; web/ops/alerts/)
+
+@pytest.mark.parametrize("event, target, schedules, expected", [
+    ("schedule", None, "on", "production"),
+    ("workflow_run", None, "on", "production"),
+    ("workflow_run", None, "", "none"),            # a manual dev run's end must not message production
+    ("workflow_dispatch", "dev", "on", "dev"),
+    ("workflow_dispatch", "production", "", "production"),
+])
+def test_the_alerts_run_picks_one_project_and_only_its_credentials(event, target, schedules, expected):
+    job = load("alerts")["jobs"]["send"]
+    ctx = {"github": {"event_name": event}, "vars": {"PRODUCTION_SCHEDULES": schedules, "SITE_BROWSER_KEY": "prod-key", "DEV_SITE_BROWSER_KEY": "dev-key"},
+           "inputs": {} if target is None else {"target": target}, "secrets": {"JOB_DATABASE_URL": "prod", "DEV_JOB_DATABASE_URL": "dev"}, "env": {}}
+    ctx["env"]["FT_TARGET"] = interpolate(job["env"]["FT_TARGET"], ctx)
+    assert ctx["env"]["FT_TARGET"] == expected
+    send = job["steps"][-1]
+    assert [interpolate(send["env"][k], ctx) for k in ("JOB_DATABASE_URL", "SITE_BROWSER_KEY")] == \
+        {"production": ["prod", "prod-key"], "dev": ["dev", "dev-key"], "none": ["", ""]}[expected]
+    assert send["if"] == "env.FT_TARGET != 'none'"
+
+
+def test_the_alerts_run_never_checks_out_the_finished_runs_commit():
+    steps = load("alerts")["jobs"]["send"]["steps"]
+    assert "ref" not in steps[0]["with"] and "workflow_run" not in str(steps[0])
+    assert load("alerts")["on"]["workflow_run"] == {"workflows": ["daily", "watch", "weekly"], "types": ["completed"], "branches": ["main"]}

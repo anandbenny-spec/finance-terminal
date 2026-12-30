@@ -12,6 +12,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ActionsPanel } from "@/components/company/ActionsPanel";
+import { CashConversionPanel } from "@/components/company/CashConversionPanel";
 import { CallsTab } from "@/components/company/calls/CallsTab";
 import { CompanyHeader } from "@/components/company/CompanyHeader";
 import { KeyFigures } from "@/components/company/KeyFigures";
@@ -49,6 +50,7 @@ import {
   US_PNL_LINES,
   US_QUARTER_NOTE,
   YAHOO,
+  cashYears,
   chooseBasis,
   companyHref,
   dayChange,
@@ -177,6 +179,7 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
   const now = data.readAt;
   const rows = financials.financials;
   const family = familyKind(company.valuation_family);
+  const us = company.market === "US";
   const { basis, available, fellBack } = chooseBasis(rows, asked);
   const source = sourceLineFor(rows[0]?.source_key);
   const foot = (shown: readonly CompanyFinancialRow[]): ReactNode => {
@@ -251,6 +254,14 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
         footer={foot(cash)}
         emptyText="No cash flow statement is published for this company yet."
       />
+      {!us && (
+        <CashConversionPanel
+          metrics={financials.metrics}
+          financials={rows}
+          currency={company.currency}
+          footer={<Foot sources={[source]} tasks={TASKS} dataTo={cashYears(financials.metrics)[0]?.end ?? null} freshness={freshness} now={now} />}
+        />
+      )}
       {family === "lender" && (
         <StatementTable
           title="Bank ratios"
