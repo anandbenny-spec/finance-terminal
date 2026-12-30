@@ -27,8 +27,15 @@ For the calls the phone alert says are waiting. No money is spent. Nothing here 
    - Read the analyst's question whole before recording an answer. If the question or the answer is about a segment,
      region, subsidiary or product line, `scope_text` names it: never record a part as the whole company.
    - Constant-currency, organic or adjusted growth is `metric` `other`, even when those words are elsewhere in the turn.
-   - A change by an amount ("$10 per ton higher", "cost up by Rs 130") is `kind` `direction` with no figure, never a
-     figure. `value` is only ever the level itself.
+   - A change in the level of a measure ("$10 per ton higher", "cost up by Rs 130", "a $300 million release of working
+     capital") is `kind` `direction` with no figure: `value` is never a difference.
+   - What is to be added, built or opened is **not** such a change: keep its figure ("450 beds by FY30", "3.5 GW more this
+     year", "100 new stores", "a target of 80,000 a month"). Choose `metric_text` and `quote` so they say it is new or added.
+   - A target management raises or cuts keeps the **new figure** ("9.5 GW, now close to 8" is 8). Never `direction` for a
+     revision; `direction` says which way the measure itself moves.
+   - Total income is not revenue: `other`, or no stated figure. Rupees that aren't crore (per ton, per share) are `unit` `other`.
+   - "Next quarter" and "next year" count from the call's date, checked against the rest of the call. "Q3 or Q4" is the
+     second half, not the whole year. If the call gives two dates for one aim, `undated`.
    - `comparison`, `growth_basis` and the period are set only when said. A run rate is not a period's total: `undated`.
    - A count, a multiple or a physical quantity (stores, megawatts, vehicles, "2.5x") has `unit` `other`. Without a
      unit the loader drops it.
@@ -51,7 +58,7 @@ For the calls the phone alert says are waiting. No money is spent. Nothing here 
        uv run --locked python -m ft.ai.readings pack /tmp/clear.json config/readings/2027-01-05-calls.json
 
 6. **Second check** (before production): a fresh session reads the same calls, checks every item, drops what it
-   disputes and adds `checked_by`.
+   disputes and adds `checked_by`. It corrects by the rules of step 3, and never removes a figure except under them.
 
 7. Commit the packed file. `equity.calls_ai` loads it on its next run; the run's `session_readings` check names any
    call it left out and why.

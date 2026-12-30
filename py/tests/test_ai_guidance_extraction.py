@@ -819,6 +819,36 @@ def test_a_session_reading_reads_a_figure_against_its_currency_code_and_drops_wh
     assert session(rng, r | {"high": -12, "low": -13}).targets == []
 
 
+def test_total_income_is_never_stored_as_revenue():
+    s = "Our total income for the quarter was Rs 11,697 crores, and we expect it to cross Rs 12,000 crores in FY27."
+    t = T(s, metric="revenue", metric_text="total income", kind="floor", value=12000, unit="inr", growth_basis="level")
+    c = chk(one(s), [t])
+    assert [(x["metric"], x["unit"]) for x in c.targets] == [("other", "inr")] and c.moved == {"total_income": 1}
+    q_ = "Total income for Q2 FY26 was Rs 11,697 crores."
+    st_ = S(q_, metric="revenue", metric_text="total income", value=11697, unit="inr", period_kind="quarter",
+            fiscal_year=2026, part=2)
+    assert chk(one(q_), [], [st_]).drops == {"total_income": 1}
+    both = "Revenue for Q2 FY26 was Rs 11,497 crores and total income Rs 11,697 crores."
+    ok = st_ | {"quote": both, "metric_text": "Revenue", "value": 11497}
+    assert [x["metric"] for x in chk(one(both), [], [ok]).stated] == ["revenue"]
+
+
+def test_rupees_that_are_not_crore_are_never_shown_as_crore():
+    s = "We expect costs to be about Rs 1,500 per ton next year."
+    t = T(s, metric="other", metric_text="costs", kind="point", value=1500, unit="inr", growth_basis="level")
+    c = chk(one(s), [t])
+    assert [(x["value"], x["unit"]) for x in c.targets] == [("1500", "other")] and c.moved == {"rupees_not_crore": 1}
+
+
+def test_a_target_that_was_scaled_down_is_never_an_increase():
+    s = "We expected 9.5 gigawatts, which we are scaling it down, so it would be now close to 8 gigawatts."
+    t = T(s, metric="other", metric_text="gigawatts", kind="direction", value=None, unit=None, direction="increase",
+          growth_basis=None)
+    assert chk(one(s), [t]).drops == {"cut_as_increase": 1}
+    kept = t | {"kind": "point", "value": 8, "unit": "other", "direction": None}
+    assert [x["value"] for x in chk(one(s), [kept]).targets] == ["8"]
+
+
 def test_a_hyphenated_ranges_second_figure_is_read_under_v6():
     s = "We guide to EBITDA margin of 10%-12% in FY27."
     t = T(s, metric="ebitda_margin", metric_text="EBITDA margin", kind="range", value=None, low=10, high=12, growth_basis="level")
