@@ -1243,6 +1243,38 @@ export type IpoPipelineRow = {
 };
 
 /** The slice of the `api` schema typed so far, for supabase-js: the shell's views (C2), the policy pages' (A1, C3, C4, Pass 1b). */
+/** api.stock_pay (0065, 0067): US companies, one row per fiscal year. A blank figure was not filed or is held with its reason;
+ * the `_3y` totals are set on a row only where it and the two years before are consecutive and hold the figure. */
+export type StockPayRow = {
+  slug: string;
+  market: "IN" | "US";
+  currency: "INR" | "USD";
+  period_start: string | null;
+  period_end: string;
+  operating_income: Num;
+  stock_pay: Num;
+  before_stock_pay: Num;
+  buyback_cash: Num;
+  shares_repurchased: Num;
+  share_change: Num;
+  share_basis: "year_end" | "cover_page" | null;
+  shares_before_later_split: boolean;
+  share_change_held_reason: string | null;
+  buyback_offset: Num;
+  buyback_offset_held_reason: string | null;
+  operating_income_3y: Num;
+  stock_pay_3y: Num;
+  before_stock_pay_3y: Num;
+  buyback_cash_3y: Num;
+  shares_repurchased_3y: Num;
+  share_change_3y: Num;
+  buyback_offset_3y: Num;
+  filed_at: string | null;
+  filing_date?: string | null;
+  source_url: string | null;
+  source_key: string | null;
+};
+
 export type ApiDatabase = {
   api: {
     Tables: { [_ in never]: never };
@@ -1273,6 +1305,7 @@ export type ApiDatabase = {
       company_metrics: View<CompanyMetricRow>;
       peer_comps: View<PeerCompRow>;
       company_financials: View<CompanyFinancialRow>;
+      stock_pay: View<StockPayRow>;
       company_corporate_actions: View<CorporateActionRow>;
       company_promoter_holding: View<PromoterHoldingRow>;
       segment_changes: View<SegmentChangeRow>;

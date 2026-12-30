@@ -548,6 +548,12 @@ export function formatPrintedValue(value: Num, unit: string | null | undefined):
   return `${body} ${printed}`;
 }
 
+/** A count of shares in millions, US grouping, one decimal: `15115823000` → `15,115.8 mn`; with `signed`, a change: `+3.2 mn`, `−45.1 mn`. */
+export function formatSharesMillion(shares: Num, signed = false): string {
+  if (isMissing(shares)) return NOT_AVAILABLE;
+  return `${digits(shares / 1_000_000, { decimals: 1, locale: LOCALE.US, signed })} mn`;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The value chain card (VC-06, #191; Spec 02B §12.4, §12.7). A BRSR share arrives in percent, exact; a change is said in words.
 

@@ -36,7 +36,7 @@ const tabViews = () => [...new Set(asked.filter((v) => !HEADER.includes(v)))].so
 describe("a US company's reads", () => {
   it.each<[TabId, string[]]>([
     ["overview", ["company_financials", "company_metrics", "company_prices", "peer_comps"]],
-    ["financials", ["company_financials", "company_metrics"]],
+    ["financials", ["company_financials", "company_metrics", "stock_pay"]],
     ["valuation", ["company_financials", "company_valuation", "field_policy", "series", "valuation_scenarios"]],
     ["calls", []],
     ["rate-decisions", []],
@@ -50,7 +50,7 @@ describe("a US company's reads", () => {
     const overview = await readCompanyPage("us-aapl", "overview");
     expect(overview.ok && overview.overview).toEqual({ prices: [], metrics: [], peers: [], filed: [] });
     const financials = await readCompanyPage("us-aapl", "financials");
-    expect(financials.ok && financials.financials).toEqual({ financials: [], metrics: [], promoter: null });
+    expect(financials.ok && financials.financials).toEqual({ financials: [], metrics: [], promoter: null, stockPay: [] });
     const valuation = await readCompanyPage("us-aapl", "valuation");
     expect(valuation.ok && valuation.valuation?.imf).toBeNull();
     for (const tab of ["calls", "rate-decisions"] as const) {

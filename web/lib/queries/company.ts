@@ -29,6 +29,7 @@ import type {
   PromoterHoldingRow,
   SegmentChangeRow,
   SeriesRow,
+  StockPayRow,
   ValuationScenarioRow,
 } from "@/lib/queries/api";
 import { indexesOf, readIndexMembers } from "@/lib/queries/equity";
@@ -89,6 +90,13 @@ export async function readFinancials(db: CompanyDb, slug: string): Promise<Compa
       .order("period_kind")
       .order("period_end")
       .range(from, to),
+  );
+}
+
+/** A US company's stock pay and share counts by fiscal year (api.stock_pay, 0065 and 0067). */
+export async function readStockPay(db: CompanyDb, slug: string): Promise<StockPayRow[]> {
+  return readAll<StockPayRow>("api.stock_pay", (from, to) =>
+    db.from("stock_pay").select("*", { count: "exact" }).eq("slug", slug).order("period_end").range(from, to),
   );
 }
 
@@ -219,6 +227,8 @@ export type FinancialsData = {
   kpiChanges?: KpiChangeRow[] | null;
   /** The company's calls, read only when kpiChanges has a flag; null when that read failed. */
   kpiCalls?: EarningsCallRow[] | null;
+  /** api.stock_pay for a US company; null when its read failed (the panel then says so). Absent: not read (India). */
+  stockPay?: StockPayRow[] | null;
 };
 
 export type ValuationData = {
@@ -403,6 +413,7 @@ export function tabReadFailed(data: TabData, market: "IN" | "US"): boolean {
   if (vc && (vc.rows === null || vc.products === null || vc.policies === null)) return true;
   if (financials && ((market === "IN" && financials.promoter === null) || financials.segmentChanges === null || financials.policies === null)) return true;
   if (financials && (financials.kpiChanges === null || financials.kpiCalls === null)) return true;
+  if (financials && financials.stockPay === null) return true;
   if (valuation && (valuation.series === null || (market === "IN" && valuation.imf === null))) return true;
   if (calls && (calls.guidance === null || calls.remarks === null || calls.results.state === "error" || calls.tone.state === "error")) return true;
   return false;
@@ -415,8 +426,15 @@ async function loadUsTab(db: CompanyDb, slug: string, tab: TabId, data: TabData)
     const [prices, metrics, peers, filed] = await Promise.all([readCompanyPrices(db, slug), readCompanyMetrics(db, slug), readPeers(db, slug), readFiledEnds(db, slug)]);
     data.overview = { prices, metrics, peers, filed };
   } else if (tab === "financials") {
-    const [rows, metrics] = await Promise.all([readFinancials(db, slug), readCompanyMetrics(db, slug)]);
-    data.financials = { financials: rows, metrics, promoter: null };
+    const [rows, metrics, stockPay] = await Promise.all([
+      readFinancials(db, slug),
+      readCompanyMetrics(db, slug),
+      readStockPay(db, slug).catch((error: unknown) => {
+        logFailure(`${slug} stock pay`, error);
+        return null;
+      }),
+    ]);
+    data.financials = { financials: rows, metrics, promoter: null, stockPay };
   } else if (tab === "valuation") {
     const [runs, scenarios, policies, series, filed] = await Promise.all([
       readValuationRuns(db, slug),

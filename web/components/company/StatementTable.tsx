@@ -18,7 +18,7 @@ type Line = { id: string; label: ReactNode; cells: Map<string, ReactNode> };
 
 const colId = (r: CompanyFinancialRow) => `${r.period_kind}-${r.period_end}`;
 
-function FilingLink({ row }: { row: CompanyFinancialRow }) {
+export function FilingLink({ row }: { row: Pick<CompanyFinancialRow, "filed_at" | "market" | "filing_date" | "source_url" | "period_end"> }) {
   const day = filingDay(row.filed_at, row.market, row.filing_date);
   const text = day ? `Filed ${formatDate(day)}` : "Filing";
   // A stored URL that isn't https:// renders as text, not a link (the check the other filing links make; #367).
