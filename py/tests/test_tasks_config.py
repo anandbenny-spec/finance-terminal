@@ -15,7 +15,7 @@ JOB, ADMIN = dsn("job_writer"), dsn("postgres")
 def test_repo_config_loads():
     tasks = config.load()
     assert set(tasks) == {"policy.calendar", "policy.fed_documents", "policy.rbi_documents", "policy.market_series",
-                          "policy.reactions", "policy.rate_cycles", "policy.ai_batch", "site.quality_summary", "crypto.coingecko_markets", "equity.universe",
+                          "policy.reactions", "policy.rate_cycles", "policy.ai_batch", "policy.actuals", "site.quality_summary", "crypto.coingecko_markets", "equity.universe",
                           "equity.valuation_inputs", "equity.prices", "equity.filings", "equity.corporate_actions",
                           "equity.statements", "equity.shareholding", "equity.brsr", "equity.related_parties", "equity.segment_changes", "equity.kpi_tables", "equity.metrics", "equity.beta",
                           "equity.call_transcripts", "equity.call_text", "equity.calls_ai", "equity.rate_reactions",
@@ -110,7 +110,7 @@ def test_build_tasks_configures_registered_classes_and_names_the_rest(tmp_path):
                                "equity.shareholding", "equity.snapshot", "equity.statements", "equity.universe",
                                "equity.valuation", "equity.valuation_inputs",
                                "ipo.benchmark", "ipo.corporate_actions", "ipo.issues", "ipo.listing_prices", "ipo.performance", "ipo.pipeline",
-                               "ipo.subscription", "policy.ai_batch", "policy.calendar", "policy.market_series",
+                               "ipo.subscription", "policy.actuals", "policy.ai_batch", "policy.calendar", "policy.market_series",
                                "policy.rate_cycles", "policy.rbi_documents", "site.quality_summary", "us.beta",
                                "us.corporate_actions", "us.filings", "us.metrics", "us.prices", "us.snapshot",
                                "us.universe", "us.valuation", "us.valuation_inputs"]
