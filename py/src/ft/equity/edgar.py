@@ -52,7 +52,8 @@ from pathlib import Path
 import yaml
 
 # Bump it when a change alters what a filing's rows are: the task rebuilds older filings' rows from that run's bytes.
-PARSER_VERSION = 4           # 4 (#558, 14 Nov 2026): revenue is the income statement's total (a `totals` tag filed for
+PARSER_VERSION = 5           # 5 (30 Dec 2026): stock pay, buyback cash and share counts for the stock pay view.
+                             # 4 (#558, 14 Nov 2026): revenue is the income statement's total (a `totals` tag filed for
                              # the period wins over a narrower one: American Express);
                              # 3 (#470, 12 Nov 2026): IBM's filed total, other short-term borrowings beside commercial
                              # paper, pre-tax income in parts, the parts rules off where they don't tie;
@@ -247,11 +248,13 @@ class Column:
 
     @property
     def unit(self) -> str:
-        return PER_SHARE if self.kind == "per_share" else MONEY
+        if self.kind == "per_share":
+            return PER_SHARE
+        return SHARES if self.kind in SHARE_KINDS else MONEY
 
     @property
     def flow(self) -> bool:
-        return self.kind != "instant"
+        return self.kind not in ("instant", "share_instant")
 
 
 @dataclass(frozen=True)
@@ -302,7 +305,9 @@ class TagConfig:
         return [c for c in self.columns.values() if c.kind in kinds]
 
 
-KINDS = ("flow", "cash_flow", "per_share", "instant")
+# share_flow and share_instant are counts of shares (a duration, a balance-sheet date)
+SHARE_KINDS = ("share_flow", "share_instant")
+KINDS = ("flow", "cash_flow", "per_share", "instant") + SHARE_KINDS
 
 
 def _positive(ticker: str, what: str, r) -> Decimal:
@@ -906,7 +911,7 @@ class Statements:
         # from the year to date less the one before it
         q_start = starts.get("Q")
         q = Row("quarter", q_start, end)
-        for col in self.cfg.by_kind("flow", "per_share", "cash_flow"):
+        for col in self.cfg.by_kind("flow", "per_share", "cash_flow", "share_flow"):
             if ytd_kind == "Q":
                 v, tag = self._value(f, col, fy_start, end)
             else:
@@ -921,13 +926,13 @@ class Statements:
         # the year to date (a Q1 10-Q's quarter is its year to date)
         if ytd_kind != "Q":
             y = Row(YTD_KIND[ytd_kind], fy_start, end)
-            for col in self.cfg.by_kind("flow", "per_share", "cash_flow"):
+            for col in self.cfg.by_kind("flow", "per_share", "cash_flow", "share_flow"):
                 y.values[col.name], y.tags[col.name] = self._value(f, col, fy_start, end)
             rows.append(y)
 
         # the balance sheet and the cover page's shares
         b = Row("instant", None, end)
-        for col in self.cfg.by_kind("instant"):
+        for col in self.cfg.by_kind("instant", "share_instant"):
             b.values[col.name], b.tags[col.name] = self._parts(f, col, end) if col.parts else self._value(f, col, None, end)
         if cover is not None:
             b.values["shares_outstanding"], b.tags["shares_outstanding"] = cover
