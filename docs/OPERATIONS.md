@@ -34,6 +34,7 @@ the private fixtures repo, which used a second token (`FIXTURES_READ_TOKEN`), be
 | Name | Used by | Expires | If it fails | Rotate |
 |---|---|---|---|---|
 | `JOB_DATABASE_URL` | `daily`, `weekly`, `watch`, `refresh`, `backfill`, `backfill-check`, `eval-items`, `freshness-drill` (production runs), and `keepalive-db` (always production). Logs in as `job_writer` (shared pooler, session mode) | no | the daily load stops; `/api/health` goes degraded within 36 hours; both monitors email | reset `job_writer`'s password in Supabase, rebuild the URL, update the secret, the Mac `.env` and Bitwarden |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | the same workflows and `r2-copy`; since 30 Dec 2026 raw files go here | no | a run that has to store or read a file fails, and the last good data stays | create a new bucket-scoped R2 token in Cloudflare, update the secrets, then delete the old token |
 | `STORAGE_ENDPOINT`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` | `daily`, `weekly`, `watch`, `refresh`, `backfill`, `backfill-check`; raw files go through `ft/storage.py` | no | a run that has to store a file fails, and the last good data stays | create a new S3 access key pair in Supabase's Storage settings, update the three secrets, then revoke the old pair |
 | `STORAGE_BUCKET`, `STORAGE_REGION` | the same workflows (one value serves dev and production) | no | as above | not credentials; change only if the bucket moves |
 | `FRED_API_KEY` | `policy.market_series` (the daily load every other daily task follows), through `daily`, `weekly`, `watch`, `refresh`, `backfill` | none known; FRED can disable a key | `policy.market_series` raises "FRED_API_KEY is not set" or FRED refuses the key: the daily load fails, so this is the secret whose loss shows first | request a new free key from the St. Louis Fed's API page; update the secret, `.env`, Bitwarden |
@@ -280,10 +281,11 @@ gh workflow run watch.yml --repo anandbenny-spec/finance-terminal -f target=prod
 
 ### 5.9 When the bucket nears 850 MB
 
-**Since 30 Dec 2026 (#164) dev stores its raw files in Cloudflare R2; production still uses Supabase Storage**
-(`py/config/storage.yaml`). A job writing to R2 warns at **3,400 MB** and stops new transcript and BRSR files at
+**Since 30 Dec 2026 (#164) dev and production store their raw files in Cloudflare R2** (`py/config/storage.yaml`); the
+Supabase copies are kept, unused, until the owner says to delete them. A job writing to R2 warns at **3,400 MB** and stops new transcript and BRSR files at
 **3,800 MB** (`r2_raw_storage_stop_mb`, `r2_raw_storage_hold_mb`), so both buckets stay inside R2's free 10 GB. The R2
-client also stops itself at 30,000 writes or 150,000 reads in one run. The levels below are Supabase's.
+client also stops itself at 30,000 writes or 150,000 reads in one run. The levels and the SQL below are Supabase's, and
+apply only if a target is moved back.
 
 The raw bucket holds every stored source file: earnings-call PDFs, NSE replies, filings, and the Fed and RBI documents.
 Supabase's Free plan allows 1 GB of file storage per project. Two levels in `py/config/equity/calls.yaml` watch it, both in MB
@@ -333,7 +335,7 @@ order by 3 desc;
 
 1. **Cloudflare R2** (chosen on 30 Dec 2026). New raw files go to R2. Every stored object is copied by the manual
    `r2-copy` workflow, checked by hash and kept in Supabase as well.
-   - *State:* dev switched; production switches after its own copy verifies with 0 mismatches.
+   - *State:* dev and production switched on 30 Dec 2026.
    - *Needs:* the eight GitHub secrets (`R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and the
      same four with a `DEV_` prefix). Rotate them like the Storage keys, with a new bucket-scoped token in Cloudflare.
    - *Buys:* new files stop counting against the 1 GB. Deleting the Supabase copies afterwards is a separate,

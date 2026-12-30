@@ -218,20 +218,23 @@ SB_ENV = {"STORAGE_ENDPOINT": "http://supabase.invalid", "STORAGE_BUCKET": "raw"
           "STORAGE_SECRET_ACCESS_KEY": "ss", "STORAGE_REGION": "ap-south-1"}
 
 
-def test_the_committed_config_has_dev_on_r2_and_production_on_supabase():
+def test_the_committed_config_has_both_targets_on_r2():
     cfg = yaml.safe_load(CONFIG_PATH.read_text())
     assert set(cfg) == {"dev", "production"} and set(cfg.values()) <= set(BACKENDS)
-    assert cfg == {"dev": "r2", "production": "supabase"}                  # production flips only after its own copy (#164)
+    assert cfg == {"dev": "r2", "production": "r2"}                        # each flipped after its own verified copy (#164)
 
 
 def test_with_no_r2_settings_and_no_target_supabase_storage_is_kept():
     s = Storage.from_env({**SB_ENV})
     assert s.bucket == "raw" and s._s3.meta.endpoint_url == "http://supabase.invalid"
-    s = Storage.from_env({**SB_ENV, "FT_TARGET": "production"})            # a target set, but its line says supabase
-    assert s.bucket == "raw"
+    with pytest.raises(KeyError):                       # a target on R2 with no R2 settings fails, never falls back
+        Storage.from_env({**SB_ENV, "FT_TARGET": "production"})
 
 
-def test_adding_r2_secrets_switches_nothing():
+def test_adding_r2_secrets_switches_nothing(tmp_path, monkeypatch):
+    cfg = tmp_path / "storage.yaml"
+    cfg.write_text("production: supabase\n")
+    monkeypatch.setattr(storage_mod, "backend_for", lambda t: backend_for(t, cfg))
     s = Storage.from_env({**SB_ENV, **R2_ENV, "FT_TARGET": "production"})
     assert s.bucket == "raw"
 
@@ -313,14 +316,16 @@ def test_main_takes_a_limit_and_refuses_a_bucket_over_its_share(pair, monkeypatc
 
 # ---------------------------------------------------------------- the workflow
 
-def test_the_workflow_is_manual_takes_inputs_only_through_env_and_shares_backfills_group():
+def test_the_workflow_is_manual_takes_inputs_only_through_env_and_shares_no_concurrency_group():
     wf = yaml.safe_load((WORKFLOWS / "r2-copy.yml").read_text())
     on = wf.get("on", wf.get(True))
     assert list(on) == ["workflow_dispatch"]
     inputs = on["workflow_dispatch"]["inputs"]
     assert inputs["target"]["default"] == "dev" and inputs["target"]["options"] == ["dev", "production"]
     assert inputs["dry_run"]["default"] is False
-    assert wf["concurrency"]["group"] == yaml.safe_load((WORKFLOWS / "backfill.yml").read_text())["concurrency"]["group"]
+    # GitHub keeps one pending run per group and cancels an older one, so a shared group lets a copy cancel a queued job
+    others = {str(yaml.safe_load(p.read_text()).get("concurrency", "")) for p in WORKFLOWS.glob("*.yml") if p.stem != "r2-copy"}
+    assert wf["concurrency"]["group"] == "r2-copy-${{ inputs.target }}" and not any("r2-copy" in o for o in others)
     step = wf["jobs"]["run"]["steps"][-1]
     assert "inputs." not in step["run"] and "github.event.inputs" not in step["run"]
     assert not [k for k in step["env"] if k.startswith(("ANTHROPIC", "VOYAGE"))]        # no AI key
