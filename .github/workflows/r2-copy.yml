@@ -2,7 +2,8 @@
 # (py/src/ft/jobs/r2_copy.py). Manual only; it reads the database and both stores, writes new objects to R2 only, and
 # never deletes on either side. It does not switch anything: the switch is a line in py/config/storage.yaml, flipped
 # in a pull request once the run shows 0 mismatches. Needs the target's R2 secrets (R2_* for production, DEV_R2_* for
-# dev). It shares backfill.yml's concurrency group, so it never overlaps a backfill.
+# dev). It has its own concurrency group: sharing backfill.yml's made a queued copy cancel a queued backfill
+# (30 Dec 2026). Running beside one is safe, since it only reads there and adds new objects to R2.
 name: r2-copy
 on:
   workflow_dispatch:
@@ -21,7 +22,7 @@ on:
         type: string
         default: "0"
 concurrency:
-  group: jobs-backfill
+  group: r2-copy-${{ inputs.target }}
   cancel-in-progress: false
 permissions:
   contents: read

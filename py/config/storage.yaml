@@ -5,4 +5,4 @@
 # verified every object for that target with 0 mismatches. (Otherwise new writes would reach R2 before the old objects.)
 # The Supabase copies are never deleted by any job; deleting them is Anand's call.
 dev: r2          # flipped 30 Dec 2026, after 10,190 of 10,190 objects copied with 0 mismatches (#164)
-production: supabase
+production: r2   # flipped 30 Dec 2026, after 13,476 of 13,476 objects copied with 0 mismatches (#164)
