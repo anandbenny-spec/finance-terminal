@@ -43,6 +43,10 @@ retried once with a note, then rejected, as every extraction in `ft/ai/batch.py`
   names a year keeps its period. Only a target the period checks keep is moved, so no item they drop is kept;
 - shape: a point, floor or ceiling has one figure, a range a low below its high, a direction none and a direction word; a
   statement that gives no exact figure ("mid-teens") has none and is `vague_figure`;
+- **three more from the second reading trial** (T37, 30 Dec 2026), for every version, each only removing or demoting: total
+  income under `revenue` or `revenue_growth` moves to `other` (a stated figure is dropped, `total_income`); a rupee figure
+  under `other` whose quote says no crore gets unit `other`, since the site writes `inr` as crore (`rupees_not_crore`); a
+  direction of `increase` whose quote says the target was scaled down is dropped (`cut_as_increase`);
 - duplicates: within a call a second item with the same metric, period, basis, kind (targets) and growth basis and scope is
   marked a duplicate of the first in document order; an `unknown` target duplicates a management target of the same call
   whatever the order. A duplicate keeps its row and its citation, and isn't shown.
@@ -136,6 +140,8 @@ DROPS: dict[str, str] = {
     "over_limit": f"more than {MAX_STATED} stated figures",
     "qualified_stated": "stated figure is a qualified measure (constant currency, adjusted, excluding an item, a contribution)",
     "change_as_figure": "figure is an amount of change (\"$10 per ton higher\"), recorded as the figure itself",
+    "total_income": "stated figure is total income, which isn't the filed revenue",
+    "cut_as_increase": "a target management scaled down, recorded as an increase",
 }
 
 
@@ -290,6 +296,13 @@ COMPARED = {
         r"\b(?:quarter\w*|sequential\w*|qoq|q-o-q|previous|last|current|from here|from where|where we are|these levels|"
         r"this level|than now|today|[1-4]Q|Q[1-4]|H[12]|half)\b", re.IGNORECASE),
 }
+# What the second trial (T37, 30 Dec 2026) found, the same way: total income recorded as revenue (the filed revenue leaves
+# other income out), and a target management scaled down recorded as an increase.
+TOTAL_INCOME = re.compile(r"\btotal\s+(?:consolidated\s+|standalone\s+)?income\b", re.IGNORECASE)
+REVENUE = re.compile(r"\brevenues?\b", re.IGNORECASE)
+SCALED_DOWN = re.compile(
+    r"\b(?:scal(?:e|ed|ing)\s+(?:(?:it|this|that)\s+)?down|revis(?:ed|ing)\s+(?:(?:it|this|that)\s+)?(?:down(?:wards?)?|lower)"
+    r"|lower(?:ed|ing)\s+(?:our|the)\s+(?:guidance|target|expectation|estimate))\b", re.IGNORECASE)
 CONSTANT_CURRENCY = re.compile(r"\b(?i:constant[\s-]+currency)\b|\bCC\b")
 
 
@@ -520,6 +533,16 @@ def _common(raw: dict, where: Where, c: Checked, metrics: Metrics, *, target: bo
             return None
         metric = "other"                                     # never scored against the filed figure (§5.10: no_filed_figure)
         c.moved["qualified_metric"] += 1
+    if metric in ("revenue", "revenue_growth") and (TOTAL_INCOME.search(metric_text or "")
+            or (TOTAL_INCOME.search(where.quote) and not REVENUE.search(where.quote))):
+        if not target:
+            c.drops["total_income"] += 1
+            return None
+        metric = "other"
+        c.moved["total_income"] += 1
+    if unit == "inr" and metric == "other" and not CRORE.search(where.quote):
+        unit = "other"                                       # the site writes `inr` as crore: "Rs 1,500 per ton" isn't
+        c.moved["rupees_not_crore"] += 1
     return {"quote": where.quote, "span": [where.start, where.end], "metric": metric, "metric_label": allowed[metric],
             "metric_text": metric_text, "unit": unit, "period_text": period_text, "basis": basis,
             "growth_basis": growth, "scope_text": scope_text}
@@ -562,6 +585,9 @@ def _target(raw, call: CallDoc, c: Checked, metrics: Metrics) -> dict | None:
         return None
     if figures and item["unit"] != "pct" and CHANGE_BY_AMOUNT.search(where.quote):
         c.drops["change_as_figure"] += 1
+        return None
+    if kind == "direction" and direction == "increase" and SCALED_DOWN.search(where.quote):
+        c.drops["cut_as_increase"] += 1
         return None
     if comparison and not COMPARED[comparison].search(where.quote):
         comparison = None                                    # never said: the figure or direction stands without it
