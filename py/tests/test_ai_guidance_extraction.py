@@ -968,3 +968,45 @@ def test_only_a_target_the_period_checks_keep_is_moved_and_one_they_drop_stays_d
 ])
 def test_what_names_a_year_in_a_quote(quote, named):
     assert ge.names_year(quote) is named
+
+
+# ---------------------------------------------------------------- what the trial of 30 Dec 2026 (T31) found wrong
+@pytest.mark.parametrize("sentence", [
+    "We expect coking coal cost to be about 10 per ton higher next quarter.",
+    "We expect costs to go up by INR 130 per ton in the next quarter.",
+    "We expect costs to be 1,500 per ton lower next quarter.",
+])
+def test_an_amount_of_change_recorded_as_the_figure_is_dropped(sentence):
+    value = 1500 if "1,500" in sentence else 130 if "130" in sentence else 10
+    c = chk(one(sentence), targets=[T(sentence, metric="other", metric_text="cost", value=value, unit="other")])
+    assert c.targets == [] and c.drops["change_as_figure"] == 1
+
+
+@pytest.mark.parametrize("sentence", [
+    "We expect EBITDA of 1,000 per ton or higher next year.",
+    "We expect capital expenditure of 800 crore next year.",
+])
+def test_a_level_is_not_taken_for_a_change(sentence):
+    value = 1000 if "1,000" in sentence else 800
+    c = chk(one(sentence), targets=[T(sentence, metric="other", metric_text="EBITDA per ton", value=value, unit="other")])
+    assert len(c.targets) == 1
+
+
+@pytest.mark.parametrize("sentence, comparison, kept", [
+    ("We think load factors in the third quarter will be flat.", "year_ago", None),
+    ("We think load factors will be flat against last year.", "year_ago", "year_ago"),
+    ("We will keep on improving margins.", "previous_period", None),
+    ("We expect margins in 2Q to be better than 1Q.", "previous_period", "previous_period"),
+])
+def test_a_comparison_the_quote_never_states_is_removed(sentence, comparison, kept):
+    c = chk(one(sentence), targets=[T(sentence, metric="other", metric_text="load factors", kind="direction", value=None,
+                                      unit=None, direction="maintain", comparison=comparison)])
+    assert [t["comparison"] for t in c.targets] == [kept]
+
+
+def test_growth_guidance_in_a_constant_currency_turn_is_never_scored_as_reported_growth():
+    sentence = "We are retaining our guidance of 1% to 4% for next year."
+    said = "All growth rates are in constant currency. " + sentence
+    item = {"metric": "revenue_growth", "metric_text": "revenue growth", "kind": "range", "value": None, "low": 1, "high": 4, "unit": "pct"}
+    assert [t["metric"] for t in chk(one(said), targets=[T(sentence, **item)]).targets] == ["other"]
+    assert [t["metric"] for t in chk(one(sentence), targets=[T(sentence, **item)]).targets] == ["revenue_growth"]
