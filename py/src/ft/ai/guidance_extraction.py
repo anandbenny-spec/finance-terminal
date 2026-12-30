@@ -50,6 +50,9 @@ retried once with a note, then rejected, as every extraction in `ft/ai/batch.py`
 - duplicates: within a call a second item with the same metric, period, basis, kind (targets) and growth basis and scope is
   marked a duplicate of the first in document order; an `unknown` target duplicates a management target of the same call
   whatever the order. A duplicate keeps its row and its citation, and isn't shown.
+- **from the third reading trial** (T44, 31 Dec 2026), for every version, applied last so they only take items away
+  (`held_back`): an addition under the level's name; a monthly or run-rate figure with a period; profit before exceptional
+  items under `pat`; dollar growth under revenue or profit growth; a "Network" figure with no scope.
 
 **The checks that came with prompt v6 (#533, 2B-15f; `V6_RULES`; Anand, 14 Nov 2026).** A reply to a version listed in `V6_RULES`
 is checked with three rules more. Replies to v1 to v5 get the second of them too, since #613 (2B-09c; Anand's decision of 17 Nov
@@ -142,6 +145,11 @@ DROPS: dict[str, str] = {
     "change_as_figure": "figure is an amount of change (\"$10 per ton higher\"), recorded as the figure itself",
     "total_income": "stated figure is total income, which isn't the filed revenue",
     "cut_as_increase": "a target management scaled down, recorded as an increase",
+    "addition_as_level": "what is to be added, under a name that reads as the level",
+    "rate_as_total": "a monthly or run-rate figure given as a period's total",
+    "before_exceptionals": "profit before exceptional items, which isn't the filed profit",
+    "dollar_growth": "growth in dollars recorded as revenue or profit growth",
+    "network_not_company": "a \"Network\" figure (partner hospitals included) recorded with no scope",
 }
 
 
@@ -304,6 +312,104 @@ SCALED_DOWN = re.compile(
     r"\b(?:scal(?:e|ed|ing)\s+(?:(?:it|this|that)\s+)?down|revis(?:ed|ing)\s+(?:(?:it|this|that)\s+)?(?:down(?:wards?)?|lower)"
     r"|lower(?:ed|ing)\s+(?:our|the)\s+(?:guidance|target|expectation|estimate))\b", re.IGNORECASE)
 CONSTANT_CURRENCY = re.compile(r"\b(?i:constant[\s-]+currency)\b|\bCC\b")
+
+
+# What the third trial (T44, 31 Dec 2026) found. These run after duplicates and the stated-figure cap (`_hold`), so they can
+# only take an item away: dropping one never shows its duplicate or lets a thirteenth stated figure in.
+# 1. An addition under the level's name ("we will add about 400 branches" shown as "Branches: 400").
+ADDED_BEFORE = re.compile(
+    r"\b(?:add(?:s|ed|ing)?|addition\s+of|additional|another|expand(?:s|ed|ing)?\b[^.;]{0,30}?\bby)\b[^.;\d]{0,25}$",
+    re.IGNORECASE)
+ADDED_AFTER = re.compile(r"^[\d,.]*\s*(?:%|x\b|[A-Za-z]{1,7}\b)?\s*(?:more|additional)\b(?!\s+than)", re.IGNORECASE)
+SAYS_ADDED = re.compile(r"\b(?:add(?:s|ed|ing|ition|itions|itional)?|new|another|incremental|increment\w*|expansion|more)\b",
+                        re.IGNORECASE)
+# 2. A monthly or run-rate figure with a period: the same number, anywhere in the call, said as a rate.
+_SCALES = {"k": 3, "thousand": 3, "lakh": 5, "lakhs": 5, "million": 6, "mn": 6, "crore": 7, "crores": 7, "cr": 7,
+           "billion": 9, "bn": 9}
+_FIGURE_AT = (r"(?<![\w.])(?P<n>\d(?:[\d,]*\d)?(?:\.\d+)?)"
+              r"(?:\s?(?P<s>k|thousand|lakhs?|crores?|cr|millions?|mn|billions?|bn)\b)?")
+# A rate's figure is a count or an amount, never a percentage.
+_AMOUNT = _FIGURE_AT + r"(?![\d%]|\s?(?:%|per\s?cent|basis\s+points?|bps)\b)"
+_PER = r"(?:per\s+month|a\s+month|every\s+month|monthly|run[\s-]?rate)"
+RATE_AFTER = re.compile(_AMOUNT + r"(?:[\s-]+(?:plus|units?|vehicles?|average|sort\s+of|kind\s+of|of))*[\s-]*" + _PER,
+                        re.IGNORECASE)
+RATE_BEFORE = re.compile(r"(?:monthly|run[\s-]?rate)(?:\s+(?:run[\s-]?rate|of|is|at|about|around|nearly|close\s+to))+\s*"
+                         + _AMOUNT, re.IGNORECASE)
+# 3. Profit before exceptional items is not profit after tax. Read from the quote and the rest of its sentence.
+BEFORE_EXCEPTIONALS = re.compile(
+    r"\b(?:before|pre|without|prior\s+to)[\s-]+(?:the\s+)?(?:exception\w*|one[\s-]?offs?\b|one[\s-]?time\b)", re.IGNORECASE)
+# 4. Growth of a dollar amount, when the sentence gives no rupees. A dollar amount or "in dollar terms", not any mention of
+# the dollar ("improved dollar realisations").
+DOLLARS = re.compile(r"(?:\$|\bUSD)\s?\d|\bin\s+(?:USD|US\s+dollars?|dollars?)\b|\b(?:USD|dollar)\s+terms\b"
+                     r"|\d\s*(?:million|billion|mn|bn)\b(?!\s+(?:tons?|tonnes?|units?|customers|users|TEUs?|MT)\b)", re.IGNORECASE)
+RUPEES = re.compile(r"\brupees?\b|\bINR(?![a-z])|₹|\bRs(?![a-z])|\bcrores?\b|\bcr\b|\blakhs?\b", re.IGNORECASE)
+# 5. Max Healthcare's "Network" counts partner hospitals, so it isn't the company's own figure.
+NETWORK = re.compile(r"\bNetwork\s+(?:operating\s+|gross\s+)?(?:EBITDA|[Rr]evenue|PAT\b|[Pp]rofit|[Mm]argin)"
+                     r"|\b(?:[Ff]or|of)\s+the\s+Network\b")
+_SENTENCE_END = re.compile(r"(?<!\bRs)(?<!\bNo)\.(?=\s+[A-Z0-9•\-])|[•?!]")
+# A rate is matched to a figure only from this size up: small numbers recur by chance ("600 KT" and a "run rate of 600 KT").
+MIN_RATE_FIGURE = 1000
+
+
+def _scaled(n: str, scale: str | None) -> Decimal:
+    word = (scale or "").lower()
+    word = word if word in _SCALES else word.rstrip("s")
+    return Decimal(n.replace(",", "")).scaleb(_SCALES.get(word, 0))
+
+
+def rate_figures(text: str) -> set[Decimal]:
+    """The numbers the call gives as a monthly or run rate, with their scale word applied ("2,20,000 units per month")."""
+    flat = " ".join(text.split())
+    found = {_scaled(m["n"], m["s"]) for rx in (RATE_AFTER, RATE_BEFORE) for m in rx.finditer(flat)}
+    return {n for n in found if n >= MIN_RATE_FIGURE}
+
+
+def _sentence(text: str, start: int, end: int) -> str:
+    """The sentence (or sentences) that `text[start:end]` lies in."""
+    ends = [m.end() for m in _SENTENCE_END.finditer(text, max(0, start - 200), end + 200)]
+    a = max((e for e in ends if e <= start), default=max(0, start - 200))
+    b = min((e for e in ends if e >= end), default=end + 200)
+    return " ".join(text[a:b].split())
+
+
+def held_back(item: dict, call: CallDoc, rates: set[Decimal]) -> str | None:
+    """The drop key if a kept item is one of the third trial's kinds, else None."""
+    quote, (start, end) = item["quote"], item["span"]
+    metric = item["metric"]
+    target = "kind" in item
+    figures = {Decimal(item[k]) for k in ("value", "low", "high") if item.get(k) is not None}
+    # Where each of the item's figures stands in its quote.
+    spots = [m for m in re.finditer(_FIGURE_AT, quote, re.IGNORECASE) if Decimal(m["n"].replace(",", "")) in figures]
+    if target and figures:
+        if not SAYS_ADDED.search(item["metric_text"]) and any(
+                ADDED_BEFORE.search(quote[:m.start()]) or ADDED_AFTER.search(quote[m.start():]) for m in spots):
+            return "addition_as_level"
+        if item["period_kind"] != "undated" and item["unit"] != "pct" and any(_scaled(m["n"], m["s"]) in rates for m in spots):
+            return "rate_as_total"
+    # The figure's own sentence, so "24% before exceptionals. 20% after." holds back the 24 and not the 20.
+    said = [_sentence(call.text, start + m.start(), start + m.end()) for m in spots] or [_sentence(call.text, start, end)]
+    if metric in ("pat", "pat_growth") and (any(BEFORE_EXCEPTIONALS.search(t) for t in said)
+                                            or BEFORE_EXCEPTIONALS.search(item["metric_text"])):
+        return "before_exceptionals"
+    if metric in ("revenue_growth", "pat_growth") and any(DOLLARS.search(t) and not RUPEES.search(t) for t in said):
+        return "dollar_growth"
+    if item["scope_text"] is None and NETWORK.search(" ".join(quote.split())):
+        return "network_not_company"
+    return None
+
+
+def _hold(items: list[dict], call: CallDoc, rates: set[Decimal], drops: Counter) -> list[dict]:
+    """`items` without those `held_back` names, and without their duplicates (hidden before, never shown in their place)."""
+    why = {i: w for i, t in enumerate(items) if (w := held_back(t, call, rates)) is not None}
+    for i, t in enumerate(items):
+        if i not in why and t["duplicate_of"] in why:
+            why[i] = why[t["duplicate_of"]]
+    drops.update(why.values())
+    new = {old: n for n, old in enumerate(i for i in range(len(items)) if i not in why)}
+    for old in new:
+        if items[old]["duplicate_of"] is not None:
+            items[old]["duplicate_of"] = new[items[old]["duplicate_of"]]
+    return [items[old] for old in new]
 
 
 def quote_figures(quote: str) -> set[Decimal]:
@@ -722,13 +828,14 @@ def check(answer, call: CallDoc, metrics: Metrics, *, version: str | None = None
             s["duplicate_of"] = first[key]
         else:
             first[key] = i
-    c.targets, c.stated = kept, stated
+    rates = rate_figures(call.text)
+    c.targets, c.stated = _hold(kept, call, rates, c.drops), _hold(stated, call, rates, c.drops)
     n = 0
-    for i, t in enumerate(kept):
+    for i, t in enumerate(c.targets):
         n += 1
         t["citation_no"] = n
         c.citations.append((f"/targets/{i}", Cited(call.document_id, *t["span"], "search")))
-    for i, s in enumerate(stated):
+    for i, s in enumerate(c.stated):
         n += 1
         s["citation_no"] = n
         c.citations.append((f"/stated_figures/{i}", Cited(call.document_id, *s["span"], "search")))
