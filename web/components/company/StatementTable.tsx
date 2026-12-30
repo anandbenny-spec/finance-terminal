@@ -10,7 +10,7 @@ import { Panel } from "@/components/data/Panel";
 import { Qualifier } from "@/components/data/Qualifier";
 import { StateNote } from "@/components/data/StateNote";
 import { EmptyFigure, lineValue } from "@/components/company/cells";
-import { KIND_WORDS, metricByPeriod, type LineSpec } from "@/lib/equity/company";
+import { KIND_WORDS, metricByPeriod, OWNERS_HELD, ownersDisagree, type LineSpec } from "@/lib/equity/company";
 import { filingDay, formatDate, formatFraction, formatTableDate, type Currency } from "@/lib/format";
 import type { CompanyFinancialRow, CompanyMetricRow } from "@/lib/queries/api";
 
@@ -84,6 +84,9 @@ export function StatementTable({
             if (spec.id === "ebit_derived" && value === null) {
               const state = r.ebit_derived_state === "not_applicable" ? "not_applicable" : r.ebit_derived_state === "held" ? "held" : "missing";
               return [colId(r), <EmptyFigure key={colId(r)} state={state} reason={r.ebit_derived_held_reason} />];
+            }
+            if (spec.id === "pat_owners" && ownersDisagree(r)) {
+              return [colId(r), <EmptyFigure key={colId(r)} state="held" reason={OWNERS_HELD} />];
             }
             return [colId(r), value === null ? <EmptyFigure key={colId(r)} state="missing" /> : lineValue(spec, value, currency)];
           }),

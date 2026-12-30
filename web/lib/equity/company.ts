@@ -413,6 +413,16 @@ export function epsNote(actions: readonly CorporateActionRow[], shown: readonly 
   return `Earnings per share is as filed for each period and isn't adjusted for the change in share count on ${dates.map(formatDate).join(" and ")}, so periods before and after it may not compare.`;
 }
 
+export const OWNERS_HELD = "The filing's profit attributable to owners doesn't agree with its profit for the period.";
+
+/** Owners' share plus non-controlling interests isn't the profit, in a format where it must be: one of the filed lines
+ * is wrong (Tech Mahindra's Q4 FY25 XBRL files its other comprehensive income split there; T48). The same rule and
+ * tolerance (₹10 lakh, or 0.5% of the profit) as `owners_disagree` in ft/equity/metrics.py and migration 0070. */
+export function ownersDisagree(r: Pick<CompanyFinancialRow, "format" | "pat" | "pat_owners" | "pat_nci">): boolean {
+  if ((r.format !== "ind_as" && r.format !== "nbfc") || r.pat === null || r.pat_owners === null) return false;
+  return Math.abs(r.pat_owners + (r.pat_nci ?? 0) - r.pat) > Math.max(1_000_000, Math.abs(r.pat) * 0.005);
+}
+
 export type PeriodSpec = { kinds: readonly CompanyFinancialRow["period_kind"][]; count: number };
 
 export const PERIODS = {
