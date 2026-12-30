@@ -17,7 +17,8 @@ everything US-specific is here and in `py/config/equity/valuation.yaml`'s `us` b
 - terminal growth is the risk-free rate (the engine's rule: no higher than it).
 
 **Lines** (Spec 02A.1 §5.2 and §5.4; the rows are `us.filings`'s, US-02):
-- EBIT is operating income as filed (`OperatingIncomeLoss`), never derived; a company that files none has no EBIT;
+- EBIT is operating income as filed (`OperatingIncomeLoss`), never derived; a company whose income statement has no
+  such line has no EBIT, even where it tags its segments' total with that name (`us_tags.yaml`);
 - debt is the borrowings as filed (current and long-term). Lease liabilities aren't counted, and the India lease rule
   (Anand, 30 Oct 2026, #117: EV held where lease payments are material against derived EBIT, because results filings
   carry no lease liabilities) doesn't apply: under US GAAP an operating lease's cost sits inside operating income, so
@@ -72,12 +73,17 @@ HELD = {
     "shares_outstanding": "The cover page lists share classes whose conversion rates aren't curated yet, so the share "
                           "count isn't shown.",
 }
+# The adapter's words for a tag on a company whose statement has no such line, and the visitor's sentence for it (a
+# column held for another reason keeps the plain sentence)
+NO_LINE = "income statement has no such line"
+NO_LINE_HELD = "The company's income statement has no operating income line, so operating income isn't shown."
+
 LINES = {**mx.LINES, "revenue": "revenue", "operating_income": "operating income", "pat_owners": "net income",
          "pat": "net income including non-controlling interests", "finance_cost": "interest expense",
          "pbt": "income before income taxes", "borrowings_current": "current debt",
          "borrowings_noncurrent": "long-term debt", "total_equity": "total equity",
          "equity_owners": "stockholders' equity", "cash": "cash and cash equivalents"}
-NO_OPERATING_INCOME = "N/A: The company doesn't file operating income."
+NO_OPERATING_INCOME = "N/A: The company's income statement has no operating income line."
 
 
 class UsCalc(mx.Calc):
@@ -92,7 +98,7 @@ class UsCalc(mx.Calc):
         tag = str(f.tags.get(col) or "")
         if tag.startswith("held"):
             self.extra.setdefault("held_lines", {})[col] = tag
-            raise mx.Held(HELD.get(col) or f"The filing's {LINES.get(col, col)} is held back.")
+            raise mx.Held((NO_LINE_HELD if NO_LINE in tag else HELD.get(col)) or f"The filing's {LINES.get(col, col)} is held back.")
         if col == "nci":
             self._record(f, col, ZERO, "not filed: taken as none")
             return ZERO

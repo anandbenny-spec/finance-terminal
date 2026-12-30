@@ -52,7 +52,8 @@ from pathlib import Path
 import yaml
 
 # Bump it when a change alters what a filing's rows are: the task rebuilds older filings' rows from that run's bytes.
-PARSER_VERSION = 5           # 5 (30 Dec 2026): stock pay, buyback cash and share counts for the stock pay view.
+PARSER_VERSION = 6           # 6 (30 Dec 2026): operating income read only where the income statement has the line.
+                             # 5 (30 Dec 2026): stock pay, buyback cash and share counts for the stock pay view.
                              # 4 (#558, 14 Nov 2026): revenue is the income statement's total (a `totals` tag filed for
                              # the period wins over a narrower one: American Express);
                              # 3 (#470, 12 Nov 2026): IBM's filed total, other short-term borrowings beside commercial
@@ -245,6 +246,8 @@ class Column:
     all_parts: tuple[str, ...] = ()  # flows: where no chain tag is filed for a period and all of these are, their sum
     all_parts_label: str = ""
     totals: tuple[str, ...] = ()     # chain tags taken before the rest wherever filed: the statement's total (#558)
+    on_statement: tuple[str, ...] = ()       # tickers whose income statement has the line (T21)
+    not_on_statement: dict[str, str] = field(default_factory=dict)      # ticker -> why its tag is never read
 
     @property
     def unit(self) -> str:
@@ -402,8 +405,13 @@ def load_tags(path: Path | None = None) -> TagConfig:
         firsts = tuple(spec.get("totals") or ())
         if firsts and (kind != "flow" or not set(firsts) <= {e.tag for e in chain} or len(set(firsts)) != len(firsts)):
             raise EdgarError(f"us_tags.yaml: {name}: totals is for a flow column and names tags of its chain, each once")
+        on = tuple(spec.get("on_statement") or ())
+        off = {str(k): str(v) for k, v in (spec.get("not_on_statement") or {}).items()}
+        if (on or off) and (kind != "flow" or set(on) & set(off) or not all(v.strip() for v in off.values())):
+            raise EdgarError(f"us_tags.yaml: {name}: on_statement and not_on_statement are for a flow column, a ticker "
+                             "in one of them only, each not_on_statement entry with its reason")
         cols[name] = Column(name, kind, tuple(chain), parts, groups, included, not_summed, added_to, tie, totals,
-                            all_parts, label, firsts)
+                            all_parts, label, firsts, on, off)
     bal = raw.get("balance_check") or {}
     classes = {ticker: _share_classes(ticker, c) for ticker, c in (raw.get("share_classes") or {}).items()}
     need = ("liabilities", "total", "temporary_equity", "temporary_equity_total", "tolerance")
@@ -729,7 +737,17 @@ class Statements:
                 + " (parts_tie), so the rule is off until Anand rules")
 
     # -------------------------------------------------------------- one value
+    def _off_statement(self, f: Filing, col: Column, start, end) -> str | None:
+        """The held tag where the filing tags the column but this company's income statement has no such line (the
+        figure is a note's: a segment total); None otherwise."""
+        if self.ticker not in col.not_on_statement:
+            return None
+        tag = next((e.tag for e in col.chain if f.get(e.tag, col.unit, start, end)), None)
+        return tag and f"held: {tag} is filed, but {self.ticker}'s income statement has no such line"
+
     def _value(self, f: Filing, col: Column, start, end) -> tuple[Decimal | None, str | None]:
+        if held := self._off_statement(f, col, start, end):
+            return None, held
         for e in self.order[col.name]:
             vals = f.get(e.tag, col.unit, start, end)
             if not vals:
@@ -855,6 +873,8 @@ class Statements:
 
     def _derived(self, f: Filing, col: Column, ytd_start, end, ytd_kind: str, q_start) -> tuple[Decimal | None, str | None, dt.date | None]:
         """A quarter as the year to date less the one before it (same tag, as filed by then)."""
+        if held := self._off_statement(f, col, ytd_start, end):
+            return None, held, None
         prior_kind = PRIOR_KIND.get(ytd_kind)
         if prior_kind is None:
             return None, None, None
