@@ -65,8 +65,10 @@ OPEN_BEFORE = 7            # an RHP is filed a few days before the issue opens
 OPEN_AFTER = 45
 SECTIONS = ("under_process", "clarification", "exchange_approval", "other_regulators", "abeyance", "observations")
 
+# SEBI's title attribute on the RHP list holds a second link, with its own ">": the rest of the outer tag is read quote by
+# quote, and the title ends at the line break or second link that precedes "Abridged Prospectus".
 _ROW = re.compile(r"<td[^>]*>\s*([A-Z][a-z]{2} \d{1,2}, \d{4})\s*</td>\s*<td[^>]*>.*?<a[^>]+href=['\"]([^'\"]+)['\"]"
-                  r"[^>]*>(.*?)</a>", re.DOTALL | re.IGNORECASE)
+                  r"(?:\"[^\"]*\"|'[^']*'|[^'\">])*>(.*?)(?=<br\b|<a\b|</a>)", re.DOTALL | re.IGNORECASE)
 _PDF = re.compile(r"(?:https?://www\.sebi\.gov\.in)?/sebi_data/(?:attachdocs|commondocs)/[^'\"\s<>?#]+?\.pdf", re.IGNORECASE)
 _MON = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
                                     "dec"), start=1)}

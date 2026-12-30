@@ -85,6 +85,19 @@ def test_entries_keep_dated_filings_rows_in_page_order_each_once():
     assert entries("<html>nothing listed</html>") == []
 
 
+def test_a_title_holding_a_second_link_is_read_as_the_company_s_rhp():
+    # The shape of SEBI's RHP list: the title attribute repeats the cell, with its own "<" and ">".
+    inner = ("Alpha Investor's Foods Limited \u2013 RHP <br><a href='https://www.sebi.gov.in/sebi_data/commondocs/a.pdf' "
+             "style=color:#000000>Alpha Investor's Foods Limited -  Abridged Prospectus</a>")
+    url = "https://www.sebi.gov.in/filings/public-issues/mar-2026/alpha_1.html"
+    page = (f'<tr><td>Mar 05, 2026</td>\n <td><a href="{url}"  target="_blank" title="{inner}" class="points"> '
+            f"{inner}</a></tr>")
+    got = entries(page)
+    assert got == [Entry(date(2026, 3, 5), url, "Alpha Investor's Foods Limited \u2013 RHP")]
+    links, _, _ = match_links([Issue(1, "Alpha Investor's Foods Limited", date(2026, 3, 9))], got)
+    assert links == {1: url}
+
+
 def test_pdf_links_read_the_viewer_and_ignore_other_files():
     page = (viewer("https://www.sebi.gov.in/sebi_data/attachdocs/dec-2026/1766.pdf")
             + "<a href='/sebi_data/commondocs/dec-2026/1766.pdf'>again</a><a href='/sebi_data/x/notes.pdf'>no</a>"
