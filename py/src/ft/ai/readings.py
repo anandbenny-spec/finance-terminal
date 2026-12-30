@@ -56,7 +56,9 @@ def pack(value, key: str | None = None):
         return {k: pack(v, k) for k, v in value.items()}
     if isinstance(value, list):
         return [pack(v, key) for v in value]
-    return ref(value, key) if key in TEXT_KEYS and isinstance(value, str) and value.strip() else value
+    if key in TEXT_KEYS and isinstance(value, str):
+        return ref(value, key) if value.strip() else None     # "" and null mean the same to the checks
+    return value
 
 
 class Unfound(ValueError):
