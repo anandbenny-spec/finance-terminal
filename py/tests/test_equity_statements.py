@@ -803,8 +803,11 @@ def test_a_refresh_parses_every_pending_filing_into_its_rows(s3):
     c = checks(tr)
     assert {n: (v["passed"], v["blocking"]) for n, v in c.items()} == {
         "filings_failed": (True, False), "failed_share": (True, True), "latest_quarters": (True, True),
-        "reference": (True, True), "year_quarters": (True, False), "scale": (True, False),
+        "reference": (True, True), "year_quarters": (True, False), "year_quarters_lines": (False, False),
+        "scale": (True, False),
         "parsed": (True, False)}
+    # one saved year differs from its quarters as filed: RELIANCE's standalone pre-tax profit for FY2021 (#675)
+    assert c["year_quarters_lines"]["detail"].endswith("zs-reliance 2021-03-31 standalone pre-tax profit")
     # RELIANCE's FY2026 pair and SBI Life's FY2026 standalone are registered, and equal X1's figures exactly
     assert c["reference"]["detail"].startswith("3 reference filings equal X1's FY2026 figures exactly"), c["reference"]
     assert c["parsed"]["detail"].startswith("67 of 67 filings parsed") and "face value from EQUITY_L" in c["parsed"]["detail"]
@@ -1011,3 +1014,20 @@ def test_a_real_filing_whose_owners_line_doesnt_add_up_is_caught():
     crore = {c: int(r.values[c] // 10**7) for c in ("pat", "pat_owners")}
     assert crore == {"pat": 2112, "pat_owners": 212} and not r.values.get("pat_nci")
     assert mx.owners_disagree(SimpleNamespace(format="ind_as", values=r.values))
+
+
+@pytest.mark.db
+@needs_fixtures
+def test_a_year_whose_revenue_isnt_its_quarters_is_named_with_the_line(s3, monkeypatch):
+    """#675: the profit check alone passes a filing whose revenue is wrong."""
+    monkeypatch.setattr(es, "reference_path", lambda: None)
+    data = raw("RELIANCE", RELIANCE_FY26)
+    for element in ("RevenueFromOperations", "Income", "Expenses"):      # the filing's own sums still tie
+        data = edited(data, element, "FourD", add=10**12)
+    register(("RELIANCE",), {RELIANCE_FY26: data})
+    code, tr = go()
+    assert code == 0 and tr[0] == "success", tr
+    c = checks(tr)
+    assert c["year_quarters"]["passed"]
+    assert not c["year_quarters_lines"]["passed"] and not c["year_quarters_lines"]["blocking"]
+    assert "zs-reliance 2026-03-31 consolidated revenue" in c["year_quarters_lines"]["detail"]

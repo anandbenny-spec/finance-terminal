@@ -22,6 +22,7 @@ Checks, B blocking, W warning:
   fixtures repo, so on the workflows' runners the check says it didn't run, and the test suite runs it);
 - (W) `year_quarters`: each year's profit is its four quarters' sum, for the years this run parsed (or parsed a quarter
   of). A warning, because a merger or a restated quarter differs rightly; a name in it is a year to check;
+- (W) `year_quarters_lines`: the same for revenue, pre-tax profit and tax, each named with its line (#675);
 - (W) `scale`: a filing whose every figure is in the wrong unit (`wrong_scale`) was failed and its rows removed;
 - (W) `parsed`: what the run parsed (filings, rows by period kind), always passing.
 """
@@ -44,6 +45,7 @@ SHOWN = 12
 FAILED_SHARE = Decimal("0.05")
 YEAR_FLOOR = Decimal(10_000_000)          # ₹1 cr, or 2% of the year's profit if larger
 YEAR_SHARE = Decimal("0.02")
+YEAR_LINES = (("revenue", "revenue"), ("pbt", "pre-tax profit"), ("tax", "tax"))
 REFERENCE_ENV = "FT_EQUITY_REFERENCE"
 REFERENCE_DEFAULT = Path(__file__).resolve().parents[5] / "data" / "fixtures" / "equity" / "audit" / "reference_values.csv"
 
@@ -111,7 +113,7 @@ def wrong_scale(tx) -> list[tuple[int, str]]:
 
 
 def year_differences(rows: list[tuple]) -> tuple[list[str], int]:
-    """(slug, basis, year end, the year's profit, the profits of the quarters ending in it) -> the years whose profit
+    """(slug, basis, year end, the year's figure, the figures of the quarters ending in it) -> the years whose figure
     isn't its four quarters' sum, and how many could be compared."""
     out, n = [], 0
     for slug, basis, end, year, quarters in rows:
@@ -226,6 +228,7 @@ class EquityStatements(Task):
         out.append(self._latest_quarters(tx, failed))
         out.append(self._reference(tx))
         out.append(self._year_quarters(tx, items))
+        out.append(self._year_quarter_lines(tx, items))
         out.append(Check("scale", not self.wrong_scale, ("figures in the wrong unit, so no rows: "
                                                          + _names([x for _, x in self.wrong_scale]))
                          if self.wrong_scale else "no filing's figures are in the wrong unit", blocking=False))
@@ -260,29 +263,47 @@ class EquityStatements(Task):
                      else "no company's latest quarter failed")
 
     @staticmethod
-    def _year_quarters(tx, items: list[Item]) -> Check:
+    def _year_rows(tx, items: list[Item], col: str) -> list[tuple]:
+        """(slug, basis, year end, the year's `col`, the quarters' `col`) for the years this run parsed (or parsed a
+        quarter of). `col` is a column name from this file, never input."""
         ids = [it.document_id for it in items]
-        rows = tx.execute(
-            """with latest as (
+        return tx.execute(
+            f"""with latest as (
                  select distinct on (x.entity_id, x.basis, x.period_kind, x.period_end)
-                        x.entity_id, e.slug, x.basis, x.period_kind, x.period_end, x.pat, x.document_id
+                        x.entity_id, e.slug, x.basis, x.period_kind, x.period_end, x.{col} as v, x.document_id
                    from equity.financials x join core.entity e on e.id = x.entity_id and e.market = 'IN'
                    join equity.filing fl on fl.document_id = x.document_id
                   where x.period_kind in ('year', 'quarter')
                   order by x.entity_id, x.basis, x.period_kind, x.period_end, fl.filed_at desc nulls last,
                            x.document_id desc)
-               select y.slug, y.basis, y.period_end, y.pat, array_agg(q.pat)
+               select y.slug, y.basis, y.period_end, y.v, array_agg(q.v)
                  from latest y join latest q on q.entity_id = y.entity_id and q.basis = y.basis
                   and q.period_kind = 'quarter' and q.period_end <= y.period_end
                   and q.period_end > y.period_end - interval '11 months'
                 where y.period_kind = 'year'
-                group by y.slug, y.basis, y.period_end, y.pat, y.document_id
+                group by y.slug, y.basis, y.period_end, y.v, y.document_id
                having y.document_id = any(%s) or bool_or(q.document_id = any(%s))
                 order by y.slug, y.period_end, y.basis""", (ids, ids)).fetchall()
-        bad, n = year_differences(rows)
+
+    @classmethod
+    def _year_quarters(cls, tx, items: list[Item]) -> Check:
+        bad, n = year_differences(cls._year_rows(tx, items, "pat"))
         return Check("year_quarters", not bad, (f"{len(bad)} of {n} years' profit isn't its four quarters' sum: "
                                                 + _names(bad)) if bad
                      else f"{n} years' profit equals its four quarters' sum", blocking=False)
+
+    @classmethod
+    def _year_quarter_lines(cls, tx, items: list[Item]) -> Check:
+        """The same comparison for the other headline lines (#675), with the same allowance."""
+        bad, compared = [], 0
+        for col, label in YEAR_LINES:
+            names, n = year_differences(cls._year_rows(tx, items, col))
+            bad += [f"{name} {label}" for name in names]
+            compared += n
+        return Check("year_quarters_lines", not bad,
+                     (f"{len(bad)} of {compared} years' figures aren't their four quarters' sum: " + _names(sorted(bad)))
+                     if bad else f"{compared} years' revenue, pre-tax profit and tax equal their four quarters' sums",
+                     blocking=False)
 
     @staticmethod
     def _reference(tx) -> Check:

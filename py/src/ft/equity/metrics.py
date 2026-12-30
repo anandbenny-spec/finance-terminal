@@ -1247,6 +1247,44 @@ def lease_row(book: Book, upto: date) -> Fin | None:
     return book.get(basis, kind, end)
 
 
+DIVIDEND_CASH_GAP = Decimal("0.25")    # #675: 42 of 47 companies were within 5% on dev, 45 within 25% (31 Dec 2026)
+
+
+def dividends_against_cash(d: Data) -> tuple[date, Decimal] | None:
+    """A second source for the dividends behind the yield (#675), for a warning only: the latest financial year's
+    dividends a share (the exchange's record, by ex-date) times the shares then in issue, over the dividends the cash flow
+    statement says were paid. The standalone statement where it has the line: the consolidated one also counts what
+    subsidiaries paid their other shareholders. A filing whose face value can't be right gives no share count. Returns
+    (year end, ratio), or None where the two can't be compared."""
+    book = Book(d.fins)
+
+    def paid(f: Fin) -> bool:
+        return bool(f.values.get("dividends_paid"))
+
+    ends = book.ends("year", where=paid)
+    if not ends:
+        return None
+    end = ends[-1]
+    year = next(f for b in ("standalone", "consolidated") if (f := book.get(b, "year", end)) is not None and paid(f))
+    counts = sorted((f for f in book.rows.values() if f.values.get("shares_outstanding") and not _misfiled_face(f)),
+                    key=lambda f: (f.end, f.basis == "consolidated", f.order))
+    declared = Decimal(0)
+    for a in d.actions:
+        if a.kind != "dividend" or not (year_before(end) < a.ex_date <= end):
+            continue
+        before = [f for f in counts if f.end < a.ex_date]
+        if a.dps is None or not before:
+            return None
+        try:          # a split or bonus between the count's period end and the ex-date changed the count
+            prod, _ = _factor_span(d, before[-1].end, a.ex_date - timedelta(days=1), "")
+        except Held:
+            return None
+        declared += a.dps * before[-1].values["shares_outstanding"] / prod
+    if not declared:          # no dividend on record for the year: nothing to set against the cash
+        return None
+    return end, declared / abs(year.values["dividends_paid"])
+
+
 def _dividend_yield(c: Calc, d: Data, p: Price) -> Decimal:
     t = p.trade_date
     total, used = ZERO, []

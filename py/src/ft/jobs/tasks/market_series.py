@@ -46,6 +46,7 @@ Checks (Architecture 02 §2; Spec 01 §2), B blocking, W warning:
   overlap, and no more than 1% of the overlap held back (more is a systematic break, not a stray bad print). A stored
   value is never deleted (jobs can't delete source data), so a stored date that comes to disagree (FRED revises, or
   arrives a day late) still blocks: that case is Anand's;
+- (W) `inr_yahoo_vs_fred`: `yf.INR=X` within 2% of `fred.DEXINUS` on the latest 60 dates both have (#675);
 - (W) `gspc_held_back`: each held-back date, with both values;
 - (W) `repeated_dates`: each date a response sent twice with different values, with the values (held back);
 - (W) `lag`: each series' latest value within its lag (daily 5 days, weekly-published 12, monthly 75);
@@ -86,6 +87,8 @@ MAX_DAILY_MOVE = Decimal("0.20")
 MAX_REVISED = Decimal("0.05")
 CROSS_TOLERANCE = Decimal("0.0005")               # 0.05%
 MAX_HELD_BACK = Decimal("0.01")                   # 1% of the overlap (Anand, 24 Oct 2026, #13)
+FX_TOLERANCE = Decimal("0.02")                   # 2%: one day in 2,009 was further apart on dev (31 Dec 2026, #675)
+FX_DAYS = 60                                      # the latest common dates compared, so an old day doesn't warn for ever
 HELD_BACK_LISTED = 50                             # the warning lists each held-back date up to this many
 # Lags (W): daily 5 days, weekly-published 12, monthly 75. DTWEXBGS and DEXINUS (H.10) are daily values published
 # weekly (Data Audit 01 #21, #24).
@@ -154,6 +157,7 @@ class MarketSeries(Task):
     key = "policy.market_series"
     series_like: tuple[str, ...] = ("fred.%", "yf.%")     # tests point this at their own series
     cross_check: tuple[str, str] = ("yf.^GSPC", "fred.SP500")
+    fx_check: tuple[str, str] = ("yf.INR=X", "fred.DEXINUS")
     never_publish: frozenset[str] = frozenset({"fred.SP500"})   # Spec 01 D3: a cross-check and fallback, never shown
 
     def __init__(self):
@@ -362,6 +366,21 @@ class MarketSeries(Task):
             out.append(Check("gspc_held_back", not held,
                              f"{len(held)} held back: " + ", ".join(listed) + more if held else "none held back",
                              blocking=False))
+
+        # (W) The rupee rate from its two stored sources (#675). They are read at different times of day, so only a wide
+        # gap says one of them is wrong. Never blocks and never changes a value.
+        x, y = self.fx_check
+        if keys & {x, y}:
+            rows = tx.execute(
+                """select a.obs_date, a.value, b.value from core.observation a
+                     join core.observation b on b.obs_date = a.obs_date
+                    where a.series_id = (select id from core.series where key = %s)
+                      and b.series_id = (select id from core.series where key = %s)
+                    order by a.obs_date desc limit %s""", (x, y, FX_DAYS)).fetchall()
+            apart = [f"{d} Yahoo {p} vs FRED {q}" for d, p, q in reversed(rows) if q == 0 or abs(p / q - 1) > FX_TOLERANCE]
+            out.append(Check("inr_yahoo_vs_fred", not apart,
+                             f"{len(apart)} of the latest {len(rows)} common dates more than 2% apart: "
+                             + ", ".join(apart[:5]) if apart else f"{len(rows)} common dates within 2%", blocking=False))
 
         # (W) Dates a response sent twice with different values: held back, each listed with its values.
         rep = [f"{k} {d}: {' vs '.join(map(str, vs))}" for k, by_date in sorted(r["repeated"].items())
