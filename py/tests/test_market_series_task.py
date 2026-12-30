@@ -115,6 +115,7 @@ def task_for(prefix: str, base: type[MarketSeries] = MarketSeries) -> MarketSeri
         key = KEY
         series_like = (prefix + ".%",)
         cross_check = (f"{prefix}.^GSPC", f"{prefix}.SP500")
+        fx_check = (f"{prefix}.INR=X", f"{prefix}.DEXINUS")
         never_publish = frozenset({f"{prefix}.SP500"})
     t = T()
     t.workflows = ("daily", "backfill")
@@ -661,3 +662,19 @@ def test_a_backfill_from_before_december_2018_reaches_back_for_the_named_series_
     series_run(prefix, seen, workflow="backfill", since=date(2016, 1, 1), base=Deep)
     assert asked["^GSPC"] < date(2016, 1, 2)
     assert asked["INR=X"] >= date(2018, 11, 29) and asked["SP500"] == date(2018, 12, 1)
+
+
+@pytest.mark.db
+def test_a_rupee_rate_more_than_2_percent_from_fred_is_warned_and_nothing_is_blocked_or_changed(s3):
+    """#675: two stored sources for one rate. FRED holds 88.20; Yahoo 88.3 passes and 91 doesn't."""
+    prefix, data = make_series(), Data()
+    code, tr = series_run(prefix, data)
+    assert check(tr, "inr_yahoo_vs_fred")["passed"]
+    prefix, data = make_series(), Data()
+    d = date(2026, 10, 15)
+    data.yahoo["INR=X"][d] = 91.0
+    code, tr = series_run(prefix, data)
+    assert code == 0 and tr[1] == "success", tr
+    c = check(tr, "inr_yahoo_vs_fred")
+    assert not c["passed"] and not c["blocking"] and f"{d} Yahoo 91" in c["detail"], c
+    assert obs(prefix, "INR=X")[d] == Decimal(91) and published(prefix)["INR=X"]

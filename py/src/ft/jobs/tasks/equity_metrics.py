@@ -22,12 +22,16 @@ Checks, B blocking, W warning:
 - (W) `shares_unchecked`: a share count used with neither a shareholding filing nor EPS to compare it with, named (#674);
 - (W) `cap_on_results_count`: a market cap with no usable shareholding filing, so on the results filing's count, which
   leaves out an employee trust's shares, named (#679);
+- (W) `dividends_paid`: the latest year's dividends a share × shares against the cash flow's dividends paid, 25% or
+  more apart, named (#675);
 - (W) `computed`: values and held reasons by key, always passing.
 """
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
 
 from psycopg.types.json import Jsonb
 
@@ -52,6 +56,7 @@ class Fetched:
     values: dict[int, list[mx.Value]] = field(default_factory=dict)
     catalogue: set[str] = field(default_factory=set)
     lease_reads: int = 0
+    dividends: dict[int, tuple[date, Decimal]] = field(default_factory=dict)
 
 
 def _json(inputs: dict) -> dict:
@@ -134,6 +139,8 @@ class EquityMetrics(Task):
                     except st.StatementError:
                         data.leases[row.document_id] = mx.Lease(None, unreadable=True)
             out.values[eid] = mx.compute(data, rules)
+            if (got := mx.dividends_against_cash(data)) is not None:
+                out.dividends[eid] = got
         return out
 
     # ------------------------------------------------------------------ load (one transaction)
@@ -208,6 +215,12 @@ class EquityMetrics(Task):
         out.append(Check("cap_on_results_count", not short, (f"market caps with no shareholding filing ({len(short)}): "
                                                              + _names(short)) if short
                          else "every market cap uses a shareholding filing's count", blocking=False))
+        apart = sorted(f"{slug[eid]} {end.isoformat()}" for eid, (end, r) in f.dividends.items()
+                       if abs(r - 1) > mx.DIVIDEND_CASH_GAP)
+        out.append(Check("dividends_paid", not apart, (
+            f"declared dividends × shares more than 25% from the cash flow's dividends paid ({len(apart)} of "
+            f"{len(f.dividends)}): " + _names(apart)) if apart
+            else f"{len(f.dividends)} companies' declared dividends are within 25% of the cash paid", blocking=False))
         counts: dict[str, list[int]] = {}
         reasons: dict[str, int] = {}
         for _, v in every:
