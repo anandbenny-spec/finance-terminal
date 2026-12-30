@@ -262,7 +262,8 @@ class Held(Exception):
 class Book:
     """A company's financials rows, the latest filed for each basis, period kind and period end."""
 
-    def __init__(self, fins: list[Fin]):
+    def __init__(self, fins: list[Fin], breaks: list[Break] | tuple = ()):
+        self.breaks = list(breaks)
         self.rows: dict[tuple[str, str, date], Fin] = {}
         for f in fins:
             k = (f.basis, f.kind, f.end)
@@ -315,13 +316,25 @@ def years_apart(year: Decimal, quarters: list[Decimal], share: Decimal = YEAR_SH
     return abs(sum(quarters) - year) > max(YEAR_FLOOR, abs(year) * share)
 
 
-def same_footing(c: Calc, book: Book, basis: str, first: date, last: date, *cols: str,
+def _mixes(book: Book, year_end: date, rows: list[Fin]) -> bool:
+    """Whether `rows` hold both footings of the change that the year to `year_end` reveals. Where the record dates a
+    demerger or merger inside that year, a period filed before it is on the old footing and one filed after it on the
+    new (Tata Motors PV's June 2025 quarter included commercial vehicles; September's, filed after the demerger, didn't).
+    With no dated change (Coal India moved levies into revenue at the year end), the year's own end divides them."""
+    cuts = [b.effective for b in book.breaks if month_end(year_end, -12) < b.effective <= year_end]
+    if cuts and all(r.filed_at is not None for r in rows):
+        return len({r.filed_at.date() < max(cuts) for r in rows}) > 1
+    ends = [r.end for r in rows]
+    return min(ends) < year_end <= max(ends)
+
+
+def same_footing(c: Calc, book: Book, basis: str, rows: list[Fin], *cols: str,
                  share: Decimal = YEAR_SHARE) -> None:
-    """Hold a figure that sets periods ending from `first` to `last` side by side (a sum, a growth rate) when a year
-    ending after `first` and by `last` shows its `cols` were re-presented. The year's own end is the new footing."""
+    """Hold a figure that sets `rows`' periods side by side (a sum, a growth rate) when they straddle a change that
+    made a year's `cols` differ from its four quarters."""
     for col in cols:
         for end in book.represented(basis, col, share):
-            if first < end <= last:
+            if _mixes(book, end, rows):
                 c.extra["represented_year"] = {"period_end": end.isoformat(), "line": col}
                 raise Held(f"The quarters of the year to {end:%B %Y} don't add up to that year's {LINES.get(col, col)}, "
                            "so figures before and after the change aren't comparable.")
@@ -429,7 +442,7 @@ class Out:
 def compute(d: Data, rules: Rules) -> list[Value]:
     """Every metric of one company, sorted by key, period kind, period end and basis."""
     out = Out()
-    book = Book(d.fins)
+    book = Book(d.fins, d.breaks)
     na = NON_OPERATING.get(d.company.family)
     _flows(out, book, na)
     _years(out, book, d, na)
@@ -489,7 +502,7 @@ def _flow_metrics(out: Out, book: Book, kind: str, end: date, basis: str, rows: 
             return
         def value(c):
             if kind == "ttm":
-                same_footing(c, book, basis, rows[0].end, end, *TTM_FOOTING.get(key, ()))
+                same_footing(c, book, basis, rows, *TTM_FOOTING.get(key, ()))
             return fn(c, rows)
         out.put(key, basis, kind, end, value)
 
@@ -539,7 +552,7 @@ def _growth(out: Out, book: Book, key: str, col: str, kind: str, end: date) -> N
         if earlier is None:
             raise Held("The same period a year earlier isn't filed on the same basis.")
         if col == "revenue":
-            same_footing(c, book, basis, earlier.end, end, col, share=GROWTH_SHARE)
+            same_footing(c, book, basis, [earlier, cur], col, share=GROWTH_SHARE)
         now, then = c.take(cur, col), c.take(earlier, col)
         if then <= 0:
             raise Held("The figure a year earlier isn't positive.")
@@ -582,7 +595,7 @@ def _cagr(c: Calc, book: Book, basis: str, fy: Fin, n: int, breaks: list[Break])
     base = book.get(basis, "year", base_end)
     if base is None:
         raise Held("The window lacks filed financial-year figures.")
-    same_footing(c, book, basis, base_end, fy.end, "revenue")
+    same_footing(c, book, basis, [base, fy], "revenue")
     a, b = c.take(fy, "revenue"), c.take(base, "revenue")
     if a <= 0 or b <= 0:
         raise Held("Revenue isn't positive at both ends of the window.")
@@ -1238,7 +1251,7 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
                 if tt_basis != bs_basis:
                     raise Held("The balance sheet and the last four quarters are on different bases.")
                 c.extra["ev"] = str(e)
-                same_footing(c, book, tt_basis, rows[0].end, rows[-1].end, line)
+                same_footing(c, book, tt_basis, rows, line)
                 den = _sum(c, rows, fn, name)
                 if den <= 0:
                     raise Held(nonpos)
@@ -1304,7 +1317,7 @@ def dividends_against_cash(d: Data) -> tuple[date, Decimal] | None:
     statement says were paid. The standalone statement where it has the line: the consolidated one also counts what
     subsidiaries paid their other shareholders. A filing whose face value can't be right gives no share count. Returns
     (year end, ratio), or None where the two can't be compared."""
-    book = Book(d.fins)
+    book = Book(d.fins, d.breaks)
 
     def paid(f: Fin) -> bool:
         return bool(f.values.get("dividends_paid"))

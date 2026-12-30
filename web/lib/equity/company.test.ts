@@ -209,7 +209,7 @@ describe("representedNote (#675)", () => {
   it("names the year whose quarters don't add up to it, above both the quarters and the years", () => {
     const all = rows(460_000_000_000);
     const quarters = all.slice(1).reverse();
-    expect(representedNote(all, quarters)).toContain("for the year to 31 Mar 2026");
+    expect(representedNote(all, quarters)).toContain("In the year to 31 Mar 2026");
     expect(representedNote(all, [all[0]!, { ...financial("year", "2025-03-31") }])).toContain("31 Mar 2026");
   });
 

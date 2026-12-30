@@ -246,7 +246,7 @@ class _Frame:
 
 
 def _frame(s: Stored, as_of: date) -> _Frame:
-    book = mx.Book(s.fins)
+    book = mx.Book(s.fins, s.breaks)
     caps = [k[3] for k in s.metrics if k[0] == "market_cap" and k[2] == "market" and k[3] <= as_of]
     t = max(caps) if caps else None
     upto = t or as_of
@@ -293,7 +293,7 @@ def company_inputs(s: Stored, as_of: date, lines: Lines = INDIA) -> Company:
             if ttm_rows is None:
                 raise mx.Held(ttm_held)
             c.extra["basis"] = basis
-            mx.same_footing(c, book, basis, ttm_rows[0].end, ttm_rows[-1].end, line)
+            mx.same_footing(c, book, basis, ttm_rows, line)
             return mx._sum(c, ttm_rows, fn, name)
         return f
 
@@ -307,7 +307,7 @@ def company_inputs(s: Stored, as_of: date, lines: Lines = INDIA) -> Company:
             c.extra["basis"] = basis
             rows = years.need()
             if line:
-                mx.same_footing(c, book, basis, rows[0].end, rows[-1].end, line)
+                mx.same_footing(c, book, basis, rows, line)
             return mx._sum(c, rows, fn, name)
         return f
 

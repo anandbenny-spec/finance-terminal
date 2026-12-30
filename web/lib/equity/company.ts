@@ -441,7 +441,7 @@ export function representedNote(rows: readonly CompanyFinancialRow[], shown: rea
     .map((year) => year.period_end)
     .sort();
   if (ends.length === 0) return null;
-  return `The four quarters don't add up to the full year for the year${ends.length > 1 ? "s" : ""} to ${ends.map(formatDate).join(" and ")}. Companies restate earlier figures after changes such as a demerger or a merger, so periods before and after may not compare.`;
+  return `In the year${ends.length > 1 ? "s" : ""} to ${ends.map(formatDate).join(" and ")}, the four quarters don't add up to the year's figure, as can happen after a demerger, a merger or a change in presentation. Figures from then and earlier may not compare.`;
 }
 
 export const OWNERS_HELD = "The filing's profit attributable to owners doesn't agree with its profit for the period.";

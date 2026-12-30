@@ -87,7 +87,7 @@ def breaks(actions: list[mx.Action]) -> list[mx.Break]:
 def compute(d: mx.Data) -> list[mx.Value]:
     """Every metric of one US company, sorted as India's."""
     out = UsOut()
-    book = mx.Book(d.fins)
+    book = mx.Book(d.fins, d.breaks)
     na = mx.NON_OPERATING.get(d.company.family)
     ebit_na = None if any(f.values.get("operating_income") is not None for f in d.fins) else ui.NO_OPERATING_INCOME
     _flows(out, book, na, ebit_na)
@@ -119,7 +119,7 @@ def _flow_metrics(out: UsOut, book: mx.Book, kind: str, end: date, basis: str, r
             return
         def value(c):
             if kind == "ttm":
-                mx.same_footing(c, book, basis, rows[0].end, end, *TTM_FOOTING.get(key, ()))
+                mx.same_footing(c, book, basis, rows, *TTM_FOOTING.get(key, ()))
             return fn(c, rows)
         out.put(key, basis, kind, end, value)
 
@@ -327,7 +327,7 @@ def _market(out: UsOut, book: mx.Book, d: mx.Data, na: str | None, ebit_na: str 
                 if tt_basis != bs_basis:
                     raise mx.Held("The balance sheet and the last four quarters are on different bases.")
                 c.extra["ev"] = str(e)
-                mx.same_footing(c, book, tt_basis, rows[0].end, rows[-1].end, line)
+                mx.same_footing(c, book, tt_basis, rows, line)
                 den = mx._sum(c, rows, fn, name)
                 if den <= 0:
                     raise mx.Held(nonpos)
