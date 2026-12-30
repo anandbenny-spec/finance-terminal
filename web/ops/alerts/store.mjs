@@ -48,7 +48,7 @@ export function store(url, waits = RETRY_WAITS_MS) {
           'handled', coalesce((select jsonb_agg(notice_id) from ops.phone_alert_sent), '[]'),
           'devices', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'endpoint', endpoint, 'p256dh', p256dh, 'auth', auth, 'publicKey', public_key))
                                  from ops.phone_alert_device where disabled_at is null), '[]'),
-          'alerts', coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'task', t.description, 'message', a.message) order by a.id)
+          'alerts', coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'key', a.dedupe_key, 'task', t.description, 'message', a.message) order by a.id)
                                 from ops.alert a left join ops.task t on t.key = a.task_key
                                where a.resolved_at is null and a.severity = 'error'), '[]'));`));
     },

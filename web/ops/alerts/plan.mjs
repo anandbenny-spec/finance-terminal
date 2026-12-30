@@ -55,7 +55,8 @@ function withSource(text, source) {
 export function problems({ alerts, siteAnswers, failedRun }, today) {
   const out = alerts.map((a) => ({
     id: `problem:${a.id}`,
-    title: a.task ? `Site problem: ${a.task}` : "Site problem",
+    // Not a fault: calls wait for a reading in a Claude session (py ft/jobs/tasks/equity_calls_ai.py).
+    title: a.key?.startsWith("calls_waiting:") ? "Company calls waiting to be read" : a.task ? `Site problem: ${a.task}` : "Site problem",
     detail: a.message,
     href: "/admin/health",
     date: today,

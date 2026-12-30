@@ -142,6 +142,11 @@ then the run estimate, then the monthly switch, request by request), and no run 
 what stops sending: the `ai_spend` check names which stop left how many targets (`stopped_by`, `waiting_run_limit`,
 `waiting_monthly_switch`, `sent_requests`), and each alert raised (`ai_run_estimate`, `ai_budget:<month>`) gives its own counts.
 
+**Session readings (30 Dec 2026).** Before anything is asked of the API, a run stores the readings a Claude session made
+(`config/readings/`, `ft/ai/readings.py`, `config/readings.yaml`: which tasks load on which project), so a call they answer
+is never paid for. With no paid budget (`ai_monthly_budget_usd` 0) the budget alerts are replaced by one that says how many
+calls wait to be read (`calls_waiting:<newest document>`), which reaches the admin's phone.
+
 **Degrade (S2, #197).** With no key, a refused key, no credit, or `ai=off` (the workflow leaves the key out),
 `AIUnavailable` is caught before anything is sent and between requests: every target without an outcome is skipped ("skipped:
 AI unavailable", the `ai_available` warning and one alert a month), nothing new is published, every stored reply and every
@@ -165,6 +170,8 @@ Checks, B blocking, W warning:
 - (W) `citation_integrity`: no reply finally rejected in this run, and the month's rejected share under 10% (Arch 03 §1.9);
 - (W) `calls_too_long`: transcripts skipped for their length, named;
 - (W) `ai_spend`, `ai_available`, `batches`: as `policy.ai_batch`'s;
+- (W) `session_readings`: readings stored, and those left out (a file refused, a transcript that isn't the one read, a quote
+  not found, a reply of the wrong shape);
 - (W) `call_summaries`, `call_guidance`: what the run found and did (counts; always pass).
 - (W) `guidance_rerun`: on a re-run of the extraction (#511), the outputs it chose by id, and its price or its outcomes.
 - (W) `turns_rerun`: on a re-run of the calls whose turns changed (#554), the outputs it chose (ids and event slugs; those of calls
@@ -183,8 +190,9 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
-from ft.ai import batch, paid, summaries
+from ft.ai import batch, paid, readings, summaries
 from ft.ai import call_summary as cs
 from ft.ai import call_tone as ct
 from ft.ai import guidance_extraction as ge
@@ -198,7 +206,7 @@ from ft.ai.batch import (
     spend_check,
 )
 from ft.ai.call_summary import CallDoc, Turn
-from ft.ai.client import Reply, Request, load_prompt, load_schema
+from ft.ai.client import Reply, Request, Usage, load_prompt, load_schema
 from ft.ai.guidance_extraction import Metrics
 from ft.equity.calls.turns import ROLE_HOLD_SHARE
 from ft.equity.guard import equity_due
@@ -405,6 +413,7 @@ class Fetched(RunState):
     turns_record: dict | None = None                         # what it chose, left and priced (ids, slugs and counts only)
     reask: str | None = None                                 # the re-ask of the summaries rejected by hand (#621): None, 'price' or 'all'
     reask_record: dict | None = None                         # what it chose, left and priced (ids, slugs and counts only)
+    readings_record: dict | None = None                      # the session readings looked at (file names, slugs, counts)
 
 
 @dataclass
@@ -632,10 +641,62 @@ class EquityCallsAi(BatchSteps, Task):
         if f.reask == "price":                              # #621: the same, for the summaries rejected by hand
             f.reask_record.update(self._rerun_price(f, prompts, cs.TASK))
             return f
+        if not (f.rerun or f.turns or f.reask):             # a session's readings first: what they answer costs nothing
+            self._load_readings(ctx, f, prompts)
         # Weekly, refresh and backfill all use the Batch API: submitted, polled for up to 15 minutes, otherwise
         # collected by the next run. The open batches of an earlier run are read first, even with nothing new to ask.
         self._batch_path(ctx, f, prompts, poll=BATCH_POLL_SECONDS)
         return f
+
+    readings_folder: Path | None = None       # tests inject; otherwise config/readings and config/readings.yaml
+    readings_settings: Path | None = None
+
+    def _load_readings(self, ctx: Context, f: Fetched, prompts) -> None:
+        """Store the session readings (`ft/ai/readings.py`) that answer a target of this run, through the checks and the
+        storing a paid reply goes through: the same request, so the same input hash, with the reading model and cost 0.
+        Nothing is stored unless the transcript is the one read (its hash), every quote is found and the reply passes: a
+        reading that doesn't is named and left, and the file can be fixed and loaded again."""
+        files, refused = readings.load(ctx.target, self.readings_folder or readings.FOLDER)
+        if not files and not refused:
+            return
+        allowed = readings.allowed_tasks(ctx.target, self.readings_settings or readings.SETTINGS)
+        db = ctx.fetcher.db
+        record: dict = {"stored": 0, "refused_files": refused, "text_changed": [], "failed": []}
+        f.readings_record = record
+        targets = {(w.slug, w.task): w for w in f.targets}
+        for doc in files:
+            for c in doc["calls"]:
+                for task in (t for t in readings.TASKS if t in c and t in allowed):
+                    w = targets.get((c["slug"], task))
+                    if w is None:                          # answered already, or not asked for in this run
+                        continue
+                    name = f"{c['slug']} {task} ({doc['file']})"
+                    if readings.sha(w.call.text) != c["text_sha256"]:
+                        record["text_changed"].append(name)
+                        continue
+                    plan = self._next_step(db, w, prompts[task])
+                    if plan.step is None:
+                        continue
+                    cid, req, attempt = plan.built[-1]
+                    try:
+                        answer = readings.unpack(c[task], w.call.text)
+                    except readings.Unfound as e:
+                        record["failed"].append(f"{name}: {e}")
+                        continue
+                    reply = Reply(doc["model"], f"session-reading:{doc['file']}", "end_turn", Usage(), Decimal(0),
+                                  [SimpleNamespace(type="text", text=json.dumps(answer, ensure_ascii=False))])
+                    call = Call(cid, req, attempt, reply=reply)
+                    call.checked = w.check(req, reply)
+                    if not call.ok:
+                        record["failed"].append(f"{name}: {len(call.reasons())} problems in the reply's shape")
+                        continue
+                    with db.transaction():
+                        if not self._claim(db, w, req, cid):
+                            continue
+                        db.execute("update ops.ai_request set model = %s where custom_id = %s", (doc["model"], cid))
+                        self._store(db, w, call, ctx.task_run_id, None)
+                    f.outcome(w, "published").calls.append(call)
+                    record["stored"] += 1
 
     def _rerun_documents(self, db, since: date | None, until: date | None) -> tuple[list[int], dict]:
         """The re-run's calls (#511): those whose published extraction was made with a version other than
@@ -1175,6 +1236,24 @@ class EquityCallsAi(BatchSteps, Task):
         return [clean, Check("echo_recheck", not (run.rejected or run.unreadable), json.dumps(detail), blocking=False)]
 
     # ------------------------------------------------------------------ checks (same transaction)
+    @staticmethod
+    def _waiting_alerts(db, f: Fetched) -> list[Alert]:
+        """With no paid budget, the calls that wait to be read in a Claude session (targets and tone): one `error` alert,
+        which `alerts.yml` sends to the admin's phone. Its key names the newest waiting document, so a later call raises a
+        new one (a phone gets each alert once); every other open one is resolved, all of them when nothing waits."""
+        waiting = {w.document_id for o in f.outcomes if o.status in ("budget", "skipped")
+                   for w in (o.work,) if w.task in (ge.TASK, ct.TASK)} if f.budget <= 0 else set()
+        key = f"calls_waiting:{max(waiting)}" if waiting else None
+        out = [Alert(k, False) for (k,) in db.execute(
+            "select dedupe_key from ops.alert where resolved_at is null and dedupe_key like 'calls_waiting:%%'").fetchall()
+            if k != key]
+        if key:
+            n = len(waiting)
+            out.append(Alert(key, True, "error",
+                             f"{n} company call{'s' if n != 1 else ''} waiting to be read for targets and tone. In Claude, "
+                             "open the Finance Terminal project and say: read the new company calls. Nothing is charged."))
+        return out
+
     def checks(self, tx, f: Fetched, task_run_id) -> list[Check]:
         out: list[Check] = []
         published = [(o.work, c.output_id) for o in f.outcomes if o.status == "published" and o.work.task == cs.TASK
@@ -1278,6 +1357,9 @@ class EquityCallsAi(BatchSteps, Task):
             done = {**(f.reask_record or {}), "mode": f.reask,
                     "outcomes": dict(sorted(counts.items())) if f.reask == "all" else {}}
             out.append(Check("reask_rejected", True, json.dumps(done, separators=(",", ":")), blocking=False))
+        if (r := f.readings_record) is not None:
+            out.append(Check("session_readings", not (r["refused_files"] or r["text_changed"] or r["failed"]),
+                             json.dumps(r), blocking=False))
         return out
 
     def _tone_checks(self, tx, f: Fetched) -> list[Check]:
@@ -1418,8 +1500,10 @@ class EquityCallsAi(BatchSteps, Task):
                     out.append(Alert(key, False))
                 elif w.document_id in bad:
                     out.append(Alert(key, True, "warn", f"{w.target} ({w.call.title}): {bad[w.document_id]}"))
-        if f.targets:
+        if f.targets and f.budget > 0:                     # with no paid budget, the waiting-calls alert says it instead
             out += spend_alerts(f, self.run_limit(), partial=self.partial_send)
+        if f.only is None and f.summaries == NEWEST and not (f.rerun or f.turns or f.reask):
+            out += self._waiting_alerts(db, f)
         month = datetime.now(UTC).strftime("%Y-%m")
         out.append(Alert(f"ai_unavailable:calls:{month}", f.unavailable is not None, "warn",
                          f"AI paused ({AI_REASONS.get(f.unavailable, f.unavailable)}): call summaries and extracted figures are skipped; "

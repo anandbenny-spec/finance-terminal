@@ -221,6 +221,10 @@ cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run bui
   never resend an unchanged input (`ops.ai_request`). The monthly switch (`ai_monthly_budget_usd`) stays on. **No AI
   spending (Anand, 28 Dec 2026):** the switch is meant to read 0 on dev and production (production's was not
   confirmed on 30 Dec 2026).
+- **New company calls are read in a Claude session, on the subscription (Anand, 30 Dec 2026, 18:04 IST)**, the one AI
+  output not made through the wrapper: the session commits a reading with no transcript text, and `equity.calls_ai` puts it
+  through the same checks and storing at cost 0 (`py/config/readings/README.md`). A task reaches production only once its
+  trial has passed (`py/config/readings.yaml`). A phone alert says how many calls wait.
 - **Every raw file goes through `ft/storage.py`**, and every fetch through the shared HTTP client (pacing,
   retries honouring `Retry-After`, conditional requests; Arch 02 §1.5).
 - **One module per session.** A module may take several sessions; start each fresh from this file, the
