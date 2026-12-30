@@ -159,6 +159,18 @@ describe("the Financials tab", () => {
     expect(t).toContain("Filed 30 Jun 2026");
     expect(t).toContain("Borrowings exclude lease liabilities (not in results filings).");
   });
+  // Regression (Grok's figures check, 30 Dec 2026): a bank's filed profit for the period (17,312) read as its net profit,
+  // beside the 16,333 attributable to owners that the bank reports.
+  it("shows profit attributable to owners beside the filed profit, and says why lines can differ from the printed statement", () => {
+    const rows = [financial("quarter", "2026-09-30", { pat: 1.73119e11, pat_owners: 1.63332e11 })];
+    for (const valuation_family of ["operating", "lender"] as const) {
+      const t = text(html(base({ company: company({ valuation_family }), financials: { financials: rows, metrics: [], promoter: [] } })));
+      expect(t).toMatch(/Profit for the period ₹17,312 cr Profit attributable to owners ₹16,333 cr/);
+      expect(t).toContain("can leave out the share of associates' profit");
+    }
+    const insurer = text(html(base({ company: company({ valuation_family: "insurer" }), financials: { financials: rows, metrics: [], promoter: [] } })));
+    expect(insurer).not.toContain("Profit attributable to owners");
+  });
   it("renders the basis toggle in the path and falls back, with a note, to the basis that has rows", () => {
     const out = html(base());
     expect(out).toContain('href="/companies/tcs/financials/standalone"');
