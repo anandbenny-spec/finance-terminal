@@ -1,7 +1,8 @@
 -- 0067: api.stock_pay holds a year's share change when the balance sheet and cover page counts move differently.
 -- 0065 only rejected a year-end count over 10% from the cover page's, so smaller tagging faults got through: on dev,
 -- Salesforce FY2023 filed shares issued (1,009m, restated to 981m a year later) and Disney files counts rounded to
--- 100m. The same view and columns; no table, policy or grant change.
+-- 100m. Where only cover counts exist, one out of line with the filings either side is held too (Boeing's 10-K for
+-- 2021 states 583.0m between 587.7m and 591.6m). The same view and columns; no table, policy or grant change.
 
 create or replace view api.stock_pay with (security_invoker = true) as
 with f as (   -- the latest filing per period
@@ -17,12 +18,20 @@ with f as (   -- the latest filing per period
   order by e.slug, x.period_kind, x.period_end, fl.filed_at desc nulls last, x.document_id desc
 ), y as (
   select * from f where period_kind = 'year'
-), i as (
-  select slug, period_end, shares_year_end, shares_outstanding from f where period_kind = 'instant'
+), i as (   -- odd: a cover count over 0.5% above, or below, both the filing before and the one after
+  select slug, period_end, shares_year_end, shares_outstanding,
+         coalesce(sign(shares_outstanding - lag(shares_outstanding) over q)
+                    = sign(shares_outstanding - lead(shares_outstanding) over q)
+                  and least(abs(shares_outstanding / nullif(lag(shares_outstanding) over q, 0) - 1),
+                            abs(shares_outstanding / nullif(lead(shares_outstanding) over q, 0) - 1)) > 0.005,
+                  false) as odd
+  from f where period_kind = 'instant'
+  window q as (partition by slug order by period_end)
 ), p as (   -- this year end's share counts beside the previous one's (52 and 53 week years: 355 to 375 days apart)
   select y.*, prev.period_end as prev_end,
          now.shares_year_end as ye_now, prev.shares_year_end as ye_prev,
-         now.shares_outstanding as cover_now, prev.shares_outstanding as cover_prev
+         now.shares_outstanding as cover_now, prev.shares_outstanding as cover_prev,
+         coalesce(now.odd, false) or coalesce(prev.odd, false) as stray
   from y
   left join i now on now.slug = y.slug and now.period_end = y.period_end
   left join lateral (select * from i where i.slug = y.slug and i.period_end between y.period_end - 375 and y.period_end - 355
@@ -50,9 +59,10 @@ with f as (   -- the latest filing per period
   from p
 ), c as (
   select b.*, operating_income + stock_pay as before_stock_pay,
-         case when not split and not (basis_found = 'year_end' and differ) then basis_found end as share_basis,
+         case when not split and not (basis_found = 'year_end' and differ)
+                   and not (basis_found = 'cover_page' and stray) then basis_found end as share_basis,
          case when not split and basis_found = 'year_end' and not differ then ye_now - ye_prev
-              when not split and basis_found = 'cover_page' then cover_now - cover_prev end as share_change
+              when not split and basis_found = 'cover_page' and not stray then cover_now - cover_prev end as share_change
   from b
 ), w as (   -- three-year totals: only where all three years are consecutive and hold the figure
   select c.*,
@@ -80,6 +90,8 @@ select slug, name, market, currency, period_start, period_end,
             when split then 'A share split, or a jump in the count too large to be anything else safely, falls in this year.'
             when basis_found = 'year_end' and differ
               then 'The year-end and cover page share counts move too differently to rely on either.'
+            when basis_found = 'cover_page' and stray
+              then 'A cover page share count is out of line with the filings either side of it.'
             else 'The filings don''t give a share count for both year ends.' end as share_change_held_reason,
        case when share_basis = 'year_end' and shares_repurchased > 0 and -share_change <= shares_repurchased
             then 1 + share_change / shares_repurchased end as buyback_offset,
