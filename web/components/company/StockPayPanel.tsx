@@ -205,6 +205,7 @@ export function StockPayPanel({
             {beforeSplit.length > 0 && <p>Share counts for the year to {dates(beforeSplit)} are as filed, before a later share split.</p>}
             <p>Operating profit is the statement&apos;s own line, with stock pay counted as a cost. Before stock pay adds it back.</p>
             <p>New shares vs bought back is the shares issued as a percentage of the shares bought back.</p>
+            <p>The percentage is approximate where a company files share counts rounded to millions, and can be far off when the numbers are small.</p>
             <p>
               Each year&apos;s figures come from that year&apos;s own filings; later reports sometimes restate them. New shares include
               those issued for any reason: stock pay, acquisitions or conversions.

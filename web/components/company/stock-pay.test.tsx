@@ -49,6 +49,7 @@ describe("stock pay and dilution", () => {
     expect(t).toContain("derived");
     expect(t).toContain("source line");
     expect(t).toContain("that year's own filings");
+    expect(t).toContain("The percentage is approximate where a company files share counts rounded to millions, and can be far off when the numbers are small.");
     expect(html(rows)).toContain('href="https://www.sec.gov/2025-12-31"');
     expect(bannedWordsIn(t)).toEqual([]);
   });
