@@ -72,8 +72,12 @@ HELD = {
     "borrowings_current": "The filing splits its current debt into parts and files no total, so its debt isn't shown.",
     "shares_outstanding": "The cover page lists share classes whose conversion rates aren't curated yet, so the share "
                           "count isn't shown.",
-    "operating_income": "The company's income statement has no operating income line, so operating income isn't shown.",
 }
+# The adapter's words for a tag on a company whose statement has no such line, and the visitor's sentence for it (a
+# column held for another reason keeps the plain sentence)
+NO_LINE = "income statement has no such line"
+NO_LINE_HELD = "The company's income statement has no operating income line, so operating income isn't shown."
+
 LINES = {**mx.LINES, "revenue": "revenue", "operating_income": "operating income", "pat_owners": "net income",
          "pat": "net income including non-controlling interests", "finance_cost": "interest expense",
          "pbt": "income before income taxes", "borrowings_current": "current debt",
@@ -94,7 +98,7 @@ class UsCalc(mx.Calc):
         tag = str(f.tags.get(col) or "")
         if tag.startswith("held"):
             self.extra.setdefault("held_lines", {})[col] = tag
-            raise mx.Held(HELD.get(col) or f"The filing's {LINES.get(col, col)} is held back.")
+            raise mx.Held((NO_LINE_HELD if NO_LINE in tag else HELD.get(col)) or f"The filing's {LINES.get(col, col)} is held back.")
         if col == "nci":
             self._record(f, col, ZERO, "not filed: taken as none")
             return ZERO
