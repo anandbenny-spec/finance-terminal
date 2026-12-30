@@ -1237,3 +1237,44 @@ def test_stock_pay_and_buyback_columns_are_read_as_filed():
     assert year.values["shares_repurchased"] == filed(
         year.tags["shares_repurchased"], "shares", year.period_start)
     assert rows["instant"].values["shares_year_end"] == filed("CommonStockSharesOutstanding", "shares", None)
+
+
+# ---------------------------------------------------------------------------------------------- a segment total (T21)
+def segment_total(ticker: str) -> E.Statements:
+    """A company that tags its segments' total as OperatingIncomeLoss (Disney, Honeywell, Sherwin-Williams): the year's
+    10-K and the nine months' 10-Q before it, so the fourth quarter would be derived from the two."""
+    k, q = "0000000007-26-000001", "0000000007-25-000001"
+    yr = lambda v: fact(v, "2025-12-31", "2025-01-01", accn=k, form="10-K", filed="2026-02-01")
+    nine = lambda v: fact(v, "2025-09-30", "2025-01-01", accn=q, filed="2025-10-30")
+    return E.Statements([(1, facts({
+        "OperatingIncomeLoss": {"USD": [nine(60), yr(90)]},
+        "NetIncomeLoss": {"USD": [nine(30), yr(45)]},
+    }))], E.load_tags(), ticker)
+
+
+@pytest.mark.parametrize("ticker", ["DIS", "HON", "SHW"])
+def test_a_segment_total_is_never_read_as_operating_income(ticker):
+    s = segment_total(ticker)
+    for accn in s.filings:
+        for r in s.build(s.filings[accn]).rows:
+            if r.period_kind == "instant":
+                continue
+            assert "operating_income" not in r.values, (accn, r.period_kind)
+            assert r.tags["operating_income"].startswith("held: "), (accn, r.period_kind)
+            assert r.values["pat_owners"]                        # the rest of the statement is read as before
+
+
+def test_a_company_with_the_line_on_its_income_statement_still_reads_it():
+    s = segment_total("MSFT")
+    got = rows(s, "0000000007-26-000001")
+    assert (got["year"].values["operating_income"], got["quarter"].values["operating_income"]) == (90, 30)
+
+
+def test_every_us_companys_income_statement_has_been_checked_for_an_operating_income_line():
+    """A new Dow member fails here until its income statement has been read and it is put in one of the two lists:
+    SEC's company facts can't tell a statement line from a segment note's total."""
+    col = E.load_tags().columns["operating_income"]
+    has, lacks = set(col.on_statement), set(col.not_on_statement)
+    assert not has & lacks
+    assert has | lacks == {c.ticker for c in task_module.us.load_us_config().companies}
+    assert {"DIS", "HON", "SHW"} <= lacks

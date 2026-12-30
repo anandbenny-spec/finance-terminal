@@ -53,7 +53,28 @@ columns:
     # note: 41,304 against 72,229 for 2025, $ millions), and the narrower tag had been stored. The task's
     # revenue_alternatives warning names any period where another tag of the chain is still more than 0.5% above.
     totals: [Revenues, RevenuesNetOfInterestExpense]
-  operating_income: {kind: flow, chain: [OperatingIncomeLoss]}
+  # operating income is read only where the income statement itself has the line (T21, 30 Dec 2026): Disney, Honeywell
+  # and Sherwin-Williams tag their segments' total as OperatingIncomeLoss, and company facts can't tell the two apart.
+  # Every company of us_companies.yaml is in one list, by reading its latest 10-K's income statement (SEC's R pages,
+  # 30 Dec 2026); a test refuses a company in neither, so a new Dow member is read before it is added.
+  operating_income:
+    kind: flow
+    chain: [OperatingIncomeLoss]
+    on_statement: [AAPL, AMGN, AMZN, BA, CAT, CRM, CSCO, GOOGL, HD, KO, MCD, MMM, MSFT, NVDA, PG, UNH, V, WMT]
+    not_on_statement:
+      DIS: "Consolidated Statements of Income, 10-K 0001744489-25-000155: no operating income line"
+      HON: "Consolidated Statement of Operations, 10-K 0000773840-26-000013: no operating income line"
+      SHW: "Statements of Consolidated Income, 10-K 0000089800-24-000033: no operating income line"
+      # these file no OperatingIncomeLoss today; listed so that one they start to file isn't read unchecked
+      AXP: "files no OperatingIncomeLoss"
+      CVX: "files no OperatingIncomeLoss"
+      GS: "files no OperatingIncomeLoss"
+      IBM: "files no OperatingIncomeLoss"
+      JNJ: "files no OperatingIncomeLoss"
+      JPM: "files no OperatingIncomeLoss"
+      MRK: "files no OperatingIncomeLoss"
+      NKE: "files no OperatingIncomeLoss"
+      TRV: "files no OperatingIncomeLoss"
   finance_cost: {kind: flow, chain: [InterestExpense, InterestExpenseNonoperating, InterestExpenseDebt]}
   pbt:
     kind: flow

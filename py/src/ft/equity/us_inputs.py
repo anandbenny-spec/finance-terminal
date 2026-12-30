@@ -17,7 +17,8 @@ everything US-specific is here and in `py/config/equity/valuation.yaml`'s `us` b
 - terminal growth is the risk-free rate (the engine's rule: no higher than it).
 
 **Lines** (Spec 02A.1 §5.2 and §5.4; the rows are `us.filings`'s, US-02):
-- EBIT is operating income as filed (`OperatingIncomeLoss`), never derived; a company that files none has no EBIT;
+- EBIT is operating income as filed (`OperatingIncomeLoss`), never derived; a company whose income statement has no
+  such line has no EBIT, even where it tags its segments' total with that name (`us_tags.yaml`);
 - debt is the borrowings as filed (current and long-term). Lease liabilities aren't counted, and the India lease rule
   (Anand, 30 Oct 2026, #117: EV held where lease payments are material against derived EBIT, because results filings
   carry no lease liabilities) doesn't apply: under US GAAP an operating lease's cost sits inside operating income, so
@@ -71,13 +72,14 @@ HELD = {
     "borrowings_current": "The filing splits its current debt into parts and files no total, so its debt isn't shown.",
     "shares_outstanding": "The cover page lists share classes whose conversion rates aren't curated yet, so the share "
                           "count isn't shown.",
+    "operating_income": "The company's income statement has no operating income line, so operating income isn't shown.",
 }
 LINES = {**mx.LINES, "revenue": "revenue", "operating_income": "operating income", "pat_owners": "net income",
          "pat": "net income including non-controlling interests", "finance_cost": "interest expense",
          "pbt": "income before income taxes", "borrowings_current": "current debt",
          "borrowings_noncurrent": "long-term debt", "total_equity": "total equity",
          "equity_owners": "stockholders' equity", "cash": "cash and cash equivalents"}
-NO_OPERATING_INCOME = "N/A: The company doesn't file operating income."
+NO_OPERATING_INCOME = "N/A: The company's income statement has no operating income line."
 
 
 class UsCalc(mx.Calc):

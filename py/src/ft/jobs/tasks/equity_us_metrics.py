@@ -6,7 +6,8 @@ the raw bucket (Plan 05 §0.5 N10: India's lease check reads stored filings, the
 
 It reads only `market = 'US'` companies, and India's task reads only India's (US-01's filter), so neither writes the
 other's rows. The rules are `ft/equity/us_metrics.py`'s; the load is India's (`equity.metrics`: a new key inserted, a
-changed value updated, a statement-period value no longer produced deleted, market values kept as history).
+changed value updated, a statement-period value no longer produced deleted, market values kept as history, except an
+EV/EBIT of a company with no operating income at all, which is deleted).
 
 Checks, B blocking, W warning:
 - (B) `ttm_sums`: every TTM sum equals the sum of its four quarters exactly;
@@ -69,6 +70,17 @@ class UsMetrics(EquityMetrics):
             data = mx.Data(comp, fins[eid], prices[eid], actions[eid], um.breaks(actions[eid]))
             out.values[eid] = um.compute(data)
         return out
+
+    def load(self, tx, f: Fetched, task_run_id) -> int:
+        """India's load, then one removal more: market values are kept as history, but an EV/EBIT of a company with no
+        operating income in any filing was built on a segment total and was never right (T21)."""
+        rows = super().load(tx, f, task_run_id)
+        none = [eid for eid, vs in f.values.items()
+                if any(v.key == "ev_ebit_ttm" and v.held == ui.NO_OPERATING_INCOME for v in vs)]
+        gone = tx.execute("""delete from equity.metric_value where entity_id = any(%s) and metric_key = 'ev_ebit_ttm'
+                                  and period_kind = 'market' and value is not null""", (none,)).rowcount
+        self.result["deleted"] += gone
+        return rows + gone
 
     def checks(self, tx, f: Fetched, task_run_id) -> list[Check]:
         out = [c for c in super().checks(tx, f, task_run_id)

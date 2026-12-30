@@ -269,6 +269,28 @@ def test_the_us_tasks_value_a_us_company_end_to_end(keys):
 
 
 @pytest.mark.db
+def test_an_old_ev_ebit_of_a_company_with_no_operating_income_line_is_removed(keys):
+    """T21: market values are kept as history, but one built on a segment total was never right."""
+    wipe()
+    us, _ = seed()
+    try:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("update equity.financials set operating_income = null where entity_id = %s", (us,))
+            c.execute("""insert into equity.metric_value (entity_id, metric_key, basis, period_kind, period_end, value)
+                         values (%s, 'ev_ebit_ttm', 'consolidated', 'market', %s, 14.1),
+                                (%s, 'market_cap', 'none', 'market', %s, 1000000)""",
+                      (us, DAY - timedelta(days=30), us, DAY - timedelta(days=30)))
+        status, _, _ = go(*keys["us.metrics"])
+        assert status == "success"
+        got = q("""select metric_key, period_end, value from equity.metric_value where entity_id = %s
+                     and period_kind = 'market' and metric_key in ('ev_ebit_ttm', 'market_cap')""", us)
+        assert [(k, e) for k, e, v in got if k == "ev_ebit_ttm" and v is not None] == []
+        assert ("market_cap", DAY - timedelta(days=30), 1000000) in got          # other history is kept
+    finally:
+        wipe()
+
+
+@pytest.mark.db
 def test_the_inputs_load_creates_the_imf_series_unpublished_and_stores_each_edition_once(keys):
     wipe()
     rows = [inp.IndustryRow(INDUSTRY, 10, Decimal("1.0"), Decimal("0.1"), Decimal("0.2"), Decimal("0.9"),

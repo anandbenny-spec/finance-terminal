@@ -291,7 +291,7 @@ def test_a_company_that_files_no_operating_income_is_na():
     co = compute(s, PRICE_DAY, ui.market_inputs(rates(), PRICE_DAY), SETTINGS, RULE)
     rev = next(r for r in co.runs if r.kind == "reverse_dcf")
     assert rev.status == "not_applicable" and rev.reason in (
-        "The company doesn't file operating income.", "The filing doesn't report operating income.")
+        "The company's income statement has no operating income line.", "The filing doesn't report operating income.")
 
 
 def test_a_lender_is_valued_on_its_implied_roe_with_us_sources():
