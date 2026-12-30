@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 
 CONFIG = Path(__file__).resolve().parents[3] / "config" / "india_actuals.yaml"
+INDIA = ZoneInfo("Asia/Kolkata")
 URL = re.compile(r"^https://([a-z0-9-]+\.)?(pib|mospi)\.gov\.in/")
 MONTHS = {"cpi": 1, "gdp": 3}                      # months in a period
 KEY = {"cpi": "month", "gdp": "quarter"}
@@ -102,4 +104,4 @@ def parse(data: dict, today: date) -> list[Actual]:
 
 
 def load(path: Path = CONFIG, today: date | None = None) -> list[Actual]:
-    return parse(yaml.safe_load(path.read_text()), today or date.today())
+    return parse(yaml.safe_load(path.read_text()), today or datetime.now(UTC).astimezone(INDIA).date())
