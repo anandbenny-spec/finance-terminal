@@ -144,6 +144,15 @@ describe("the Financials tab", () => {
       financials: { financials: [...quarters, financial("year", "2026-03-31"), financial("instant", "2026-03-31", { total_assets: 1.5e12, borrowings_current: 1e9 }), financial("half_year", "2025-09-30", { cfo: 8e10 })], metrics: [], promoter: [] },
       ...over,
     });
+  it("holds profit to owners where the filed lines don't add up to the profit (Tech Mahindra, Q4 FY25)", () => {
+    // as filed: other comprehensive income's split on the two profit-attribution lines; published owners' profit ₹1,167 cr
+    const bad = financial("quarter", "2025-03-31", { format: "ind_as", pat: 1.1419e10, pat_owners: 2.026e9, pat_nci: 3e7 });
+    const good = financial("quarter", "2026-09-30", { format: "ind_as", pat: 1.61e10, pat_owners: 1.586e10, pat_nci: 2.4e8 });
+    const t = text(html(base({ financials: { financials: [bad, good], metrics: [], promoter: [] } })));
+    expect(t).not.toContain("₹203 cr");
+    expect(t).toContain("₹1,586 cr");
+    expect(t).toContain("Held: The filing");
+  });
   it("shows the statements in crore with dated columns linked to their filings, EBIT labelled derived", () => {
     const out = html(base());
     const t = text(out);
@@ -162,7 +171,7 @@ describe("the Financials tab", () => {
   // Regression (Grok's figures check, 30 Dec 2026): a bank's filed profit for the period (17,312) read as its net profit,
   // beside the 16,333 attributable to owners that the bank reports.
   it("shows profit attributable to owners beside the filed profit, and says why lines can differ from the printed statement", () => {
-    const rows = [financial("quarter", "2026-09-30", { pat: 1.73119e11, pat_owners: 1.63332e11 })];
+    const rows = [financial("quarter", "2026-09-30", { pat: 1.73119e11, pat_owners: 1.63332e11, pat_nci: 9.787e9 })];
     for (const valuation_family of ["operating", "lender"] as const) {
       const t = text(html(base({ company: company({ valuation_family }), financials: { financials: rows, metrics: [], promoter: [] } })));
       expect(t).toMatch(/Profit for the period ₹17,312 cr Profit attributable to owners ₹16,333 cr/);

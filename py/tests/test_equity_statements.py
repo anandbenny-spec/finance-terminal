@@ -10,6 +10,7 @@ import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import boto3
 import httpx
@@ -20,6 +21,7 @@ from lxml import etree
 from moto.server import ThreadedMotoServer
 
 from ft.equity import filings as fl
+from ft.equity import metrics as mx
 from ft.equity import statements as st
 from ft.equity import universe as u
 from ft.equity import xbrl
@@ -996,3 +998,16 @@ def test_the_production_guard_holds_a_scheduled_first_run_and_a_missing_table_bu
     assert weekly.due is False and "waiting for its first recorded run" in weekly.reason
     assert refresh.due is True
     assert missing.due is False and missing.reason.startswith("not set up")
+
+
+# ---------------------------------------------------------------------------- profit to owners that doesn't add up
+MARUTI_SEP22 = "INDAS_808713_5208_29102022105436_WEB.xml"      # Q2 FY23: owners ₹212 cr filed, profit ₹2,112 cr
+
+
+@needs_fixtures
+def test_a_real_filing_whose_owners_line_doesnt_add_up_is_caught():
+    """T48: the filed line is kept as filed; the metrics, the page and the views (0070) hold it."""
+    r = by_kind(parse("MARUTI", MARUTI_SEP22))["quarter"]
+    crore = {c: int(r.values[c] // 10**7) for c in ("pat", "pat_owners")}
+    assert crore == {"pat": 2112, "pat_owners": 212} and not r.values.get("pat_nci")
+    assert mx.owners_disagree(SimpleNamespace(format="ind_as", values=r.values))
