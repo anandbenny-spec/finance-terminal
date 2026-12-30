@@ -40,6 +40,11 @@ describe("plan", () => {
 });
 
 describe("problems", () => {
+  it("names waiting company calls as that, not as a fault", () => {
+    const [n] = problems({ alerts: [{ id: 3, key: "calls_waiting:42", task: "The cited summary", message: "2 company calls waiting" }], siteAnswers: true, failedRun: null }, "2027-01-03");
+    expect(n).toMatchObject({ id: "problem:3", title: "Company calls waiting to be read", detail: "2 company calls waiting" });
+  });
+
   const today = "2026-12-30";
   it("is empty when nothing is wrong", () => {
     expect(problems({ alerts: [], siteAnswers: true, failedRun: null }, today)).toEqual([]);
