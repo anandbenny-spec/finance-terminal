@@ -20,4 +20,7 @@ every three hours. Nothing is paid for: the phones' own push services carry the 
 5. On the phone open the site's `/admin`, log in and press "Switch on for this device". On an iPhone first add the site to
    the Home Screen (iOS 16.4 or later) and open it from there.
 
+To check a phone: Actions, `alerts`, Run workflow, target `production`, tick "test". It sends one test message to every
+switched-on phone and shows how many took it.
+
 A new signing key makes every device show as off; switch it on again.

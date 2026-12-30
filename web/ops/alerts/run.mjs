@@ -1,7 +1,7 @@
 // `node ops/alerts/run.mjs` from web/: sends the admin's phone alerts once (.github/workflows/alerts.yml; README.md).
 import "./load.mjs";
 import { setTimeout as delay } from "node:timers/promises";
-import { deliver } from "./deliver.mjs";
+import { deliver, sendTest } from "./deliver.mjs";
 import { send, signingKey } from "./push.mjs";
 import { store } from "./store.mjs";
 
@@ -59,13 +59,18 @@ async function siteAnswers() {
 const { RUN_ID: id, RUN_NAME: name, RUN_EVENT: event, RUN_CONCLUSION: conclusion } = process.env;
 const failedRun = event === "schedule" && ["failure", "timed_out", "startup_failure"].includes(conclusion) ? { id, name } : null;
 
+const push = (message, phone) => send(message, phone, signer, SITE);
 try {
-  const count = await deliver({
-    store: store(database), readGroups, siteAnswers, failedRun, publicKey: signer.publicKey,
-    send: (message, phone) => send(message, phone, signer, SITE),
-  });
-  console.log(JSON.stringify(count));
-  if (count.failed || count.unreadGroups) fail("some messages or reads failed; the next run tries them again");
+  if (process.env.SEND_TEST === "true") {
+    const count = await sendTest({ store: store(database), send: push, publicKey: signer.publicKey });
+    // A public log: counts and push services only, as a notice so the run's page shows them.
+    console.log(`::notice title=test alert::${JSON.stringify(count)}`);
+    if (count.sent === 0) fail("no phone took the test alert");
+  } else {
+    const count = await deliver({ store: store(database), readGroups, siteAnswers, failedRun, publicKey: signer.publicKey, send: push });
+    console.log(JSON.stringify(count));
+    if (count.failed || count.unreadGroups) fail("some messages or reads failed; the next run tries them again");
+  }
 } catch (error) {
   fail(error instanceof Error && /^(read|publish key|record|device): /.test(error.message) ? error.message : "the run failed");
 }
