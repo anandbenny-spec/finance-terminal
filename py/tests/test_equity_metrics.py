@@ -1071,13 +1071,13 @@ def test_3m_s_quarter_filed_after_its_spin_off_is_still_old():
     revenue = {D(2023, 3, 31): 8031, D(2023, 6, 30): 8325, D(2023, 9, 30): 8312, D(2023, 12, 31): 8013,
                D(2024, 3, 31): 8003, D(2024, 6, 30): 6255, D(2024, 9, 30): 6294, D(2024, 12, 31): 6010,
                D(2025, 3, 31): 5954}
-    rows = [mx.Fin(100 + i, "consolidated", "quarter", mx.month_end(end, -3), end, {"revenue": Decimal(v)}, {}, "us",
+    rows = [mx.Fin(100 + i, "consolidated", "quarter", mx.month_end(end, -3), end, {"revenue": Decimal(v) * 1_000_000}, {}, "us",
                    datetime.combine(end, datetime.min.time(), UTC) + timedelta(days=30))
             for i, (end, v) in enumerate(revenue.items())]
-    rows += [mx.Fin(y, "consolidated", "year", D(y, 1, 1), D(y, 12, 31), {"revenue": Decimal(v)}, {}, "us")
+    rows += [mx.Fin(y, "consolidated", "year", D(y, 1, 1), D(y, 12, 31), {"revenue": Decimal(v) * 1_000_000}, {}, "us")
              for y, v in ((2023, 32681), (2024, 24575))]
     book = mx.Book(rows, mx.load_new_footing()["us-mmm"])
-    q = lambda end: book.get("consolidated", "quarter", end)          # noqa: E731
+    q = functools.partial(book.get, "consolidated", "quarter")
     for pair in ([q(D(2024, 3, 31)), q(D(2025, 3, 31))], [q(D(2024, 3, 31)), q(D(2024, 12, 31))]):
         with pytest.raises(mx.Held):
             mx.same_footing(mx.Calc(), book, "consolidated", pair, "revenue", share=mx.GROWTH_SHARE)
