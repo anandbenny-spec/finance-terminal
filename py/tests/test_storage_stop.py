@@ -130,6 +130,8 @@ def test_only_the_growth_tasks_consult_the_stop_and_module_1_never_does():
 def test_the_hold_sits_above_the_850_mb_warning_which_is_unchanged(tmp_path):
     cfg = dc.load_calls_config()
     assert (cfg.raw_storage_stop_mb, cfg.raw_storage_hold_mb) == (850, 900)
+    assert (cfg.r2_raw_storage_stop_mb, cfg.r2_raw_storage_hold_mb) == (3400, 3800)
+    assert 2 * cfg.r2_raw_storage_hold_mb * MB < 10 * 1000**3      # the dev and production buckets share R2's free 10 GB
     bad = tmp_path / "calls.yaml"
     text = dc.CALLS_CONFIG.read_text(encoding="utf-8")
     bad.write_text(text.replace("raw_storage_hold_mb: 900", "raw_storage_hold_mb: 850"), encoding="utf-8")
@@ -177,3 +179,17 @@ def test_a_weekly_run_names_only_the_seasons_newer_than_the_newest_call_and_at_m
 
 def test_a_company_with_no_transcript_filing_has_nothing_held():
     assert pl.held_by_storage(CO, [ann("i1", "Q2 FY27", kind="intimation")], weekly=True, newest_call=None) == []
+
+
+def test_the_higher_stop_applies_only_to_a_store_that_is_r2():
+    """#164 (30 Dec 2026): the raised stop follows the store a run writes to, never the config alone: a job still on
+    Supabase Storage, or one whose store can't be opened, keeps 900 MB."""
+    class R2(Sized):
+        backend = "r2"
+
+    assert not StorageStop(Sized(950 * MB), 900, 3800).allows()
+    on_r2 = StorageStop(R2(950 * MB), 900, 3800)
+    assert on_r2.allows() and on_r2.stop_mb == 3800
+    assert not StorageStop(R2(3800 * MB), 900, 3800).allows()
+    broken = StorageStop(lambda: (_ for _ in ()).throw(KeyError("R2_ENDPOINT")), 900, 3800)
+    assert not broken.allows() and broken.stop_mb == 900

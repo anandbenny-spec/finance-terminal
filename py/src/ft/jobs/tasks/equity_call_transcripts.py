@@ -290,7 +290,8 @@ class EquityCallTranscripts(DocumentJob):
         except Exception:                                      # noqa: BLE001 - only the storage checks and the stop use it
             self.storage, self.storage_host = None, ""
         # F3-02 (#387): the bucket is listed once, before the first fetch; each PDF kept is added as it is stored.
-        self.stop = StorageStop(self.storage, dc.load_calls_config().raw_storage_hold_mb)
+        levels = dc.load_calls_config()
+        self.stop = StorageStop(self.storage, levels.raw_storage_hold_mb, levels.r2_raw_storage_hold_mb)
         self.stop_reached, self.held_companies, self.checked_companies = False, 0, 0
         h = super().fetch(ctx)                                # part 1: discovery (recorded whatever the stop says)
         self.report, self.plans, self.conflicts, self.demoted, self.differs = pl.Report(), [], [], [], []
@@ -650,7 +651,8 @@ class EquityCallTranscripts(DocumentJob):
                   else "held by the storage stop: no company had a transcript filing to build", blocking=False)]
 
     def _raw_storage_check(self, tx, task_run_id: int) -> Check:
-        """Plan 04b P5: the bytes this run stored, and the raw bucket's stored size against the stop (850 MB)."""
+        """Plan 04b P5: the bytes this run stored, and the raw bucket's stored size against the warning level (850 MB on
+        Supabase Storage, 3,400 MB on R2)."""
         files, nbytes = tx.execute("select count(*), coalesce(sum(bytes), 0) from core.raw_file where task_run_id = %s",
                                    (task_run_id,)).fetchone()
         total = None
@@ -659,7 +661,9 @@ class EquityCallTranscripts(DocumentJob):
                 total = self.storage.stored_bytes()[1]
             except Exception:                                  # noqa: BLE001 - reported by the check, never raw
                 total = None
-        ok, detail = pl.storage_summary(files, int(nbytes), total, self.cfg.raw_storage_stop_mb)
+        on_r2 = getattr(self.storage, "backend", "supabase") == "r2"
+        level = self.cfg.r2_raw_storage_stop_mb if on_r2 else self.cfg.raw_storage_stop_mb
+        ok, detail = pl.storage_summary(files, int(nbytes), total, level)
         return Check("raw_storage", ok, detail, blocking=False)
 
     def alerts(self, db) -> list[Alert]:

@@ -23,6 +23,12 @@ raw_storage_stop_mb: 850
 # Lowering it only tightens; raising it is the owner's decision (docs/OPERATIONS.md section 5.9).
 raw_storage_hold_mb: 900
 
+# The same two levels for a job whose files go to Cloudflare R2 (py/config/storage.yaml), where Supabase's 1 GB doesn't
+# apply. Raised on the owner's yes (30 Dec 2026, #164): R2's free 10 GB is shared by the dev and production buckets, so
+# each stops under 4 x 10^9 bytes (3,800 MB here is 3.98 x 10^9).
+r2_raw_storage_stop_mb: 3400
+r2_raw_storage_hold_mb: 3800
+
 # 2B-09b (#341, 9 Nov 2026): equity.call_text no longer re-reads every stored transcript PDF on every run (Supabase counts the
 # bytes read out of Storage as egress). A call whose transcript was analysed under the rules it still runs under is skipped,
 # except for one rotating slice: each run re-reads the calls whose stable hash (of the call's id) modulo this number equals the

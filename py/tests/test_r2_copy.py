@@ -218,10 +218,10 @@ SB_ENV = {"STORAGE_ENDPOINT": "http://supabase.invalid", "STORAGE_BUCKET": "raw"
           "STORAGE_SECRET_ACCESS_KEY": "ss", "STORAGE_REGION": "ap-south-1"}
 
 
-def test_the_committed_config_keeps_both_targets_on_supabase_until_a_pull_request_flips_one():
+def test_the_committed_config_has_dev_on_r2_and_production_on_supabase():
     cfg = yaml.safe_load(CONFIG_PATH.read_text())
     assert set(cfg) == {"dev", "production"} and set(cfg.values()) <= set(BACKENDS)
-    assert cfg == {"dev": "supabase", "production": "supabase"}            # flipped by the follow-up pull request (#164 step 3)
+    assert cfg == {"dev": "r2", "production": "supabase"}                  # production flips only after its own copy (#164)
 
 
 def test_with_no_r2_settings_and_no_target_supabase_storage_is_kept():
@@ -232,14 +232,14 @@ def test_with_no_r2_settings_and_no_target_supabase_storage_is_kept():
 
 
 def test_adding_r2_secrets_switches_nothing():
-    s = Storage.from_env({**SB_ENV, **R2_ENV, "FT_TARGET": "dev"})
+    s = Storage.from_env({**SB_ENV, **R2_ENV, "FT_TARGET": "production"})
     assert s.bucket == "raw"
 
 
 @pytest.mark.parametrize("target", ["dev", "production"])
 def test_a_target_whose_line_says_r2_reads_the_r2_settings(tmp_path, monkeypatch, target):
     cfg = tmp_path / "storage.yaml"
-    cfg.write_text(f"dev: supabase\nproduction: supabase\n{target}: r2\n")
+    cfg.write_text("".join(f"{t}: {'r2' if t == target else 'supabase'}\n" for t in ("dev", "production")))
     monkeypatch.setattr(storage_mod, "CONFIG_PATH", cfg)
     monkeypatch.setattr(storage_mod, "backend_for", lambda t, p=cfg: backend_for(t, p))
     s = Storage.from_env({**SB_ENV, **R2_ENV, "FT_TARGET": target})
