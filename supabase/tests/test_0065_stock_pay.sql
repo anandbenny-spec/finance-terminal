@@ -5,7 +5,8 @@ insert into core.source (key, name, attribution) values ('sec', 'SEC EDGAR', 'So
 insert into core.entity (kind, market, currency, slug, name, is_published) values
   ('company', 'US', 'USD', 'us-t65a', 'Test A', true),     -- year-end counts, a buyback count
   ('company', 'US', 'USD', 'us-t65b', 'Test B', true),     -- cover-page counts only, then a split
-  ('company', 'US', 'USD', 'us-t65c', 'Test C', true);     -- a fourfold jump with no split on record
+  ('company', 'US', 'USD', 'us-t65c', 'Test C', true),     -- a fourfold jump with no split on record
+  ('company', 'US', 'USD', 'us-t65d', 'Test D', true);     -- year-end and cover counts that move differently (0067)
 insert into core.document (doc_type, entity_id, title, source_id, external_key, source_url, version_no, language)
 select 'results_xbrl', e.id, e.slug || ' ' || y, s.id, e.slug || '-' || y, 'https://example.test', 1, 'en'
   from core.entity e, core.source s, generate_series(2022, 2025) y
@@ -24,9 +25,10 @@ select f.document_id, f.entity_id, 'consolidated', make_date(extract(year from f
 insert into equity.financials (document_id, entity_id, basis, period_end, period_kind, currency, shares_year_end,
                                shares_outstanding)
 select f.document_id, f.entity_id, 'consolidated', f.period_end, 'instant', 'USD',
-       case when e.slug = 'us-t65a' then 1000 - 10 * (extract(year from f.period_end)::int - 2022)
+       case when e.slug in ('us-t65a', 'us-t65d') then 1000 - 10 * (extract(year from f.period_end)::int - 2022)
             when e.slug = 'us-t65c' then case when f.period_end < '2025-01-01' then 1000 else 4000 end end,
-       case when e.slug <> 'us-t65c' then 1000 - 20 * (extract(year from f.period_end)::int - 2022) end
+       case when e.slug = 'us-t65a' then 1000 - 14 * (extract(year from f.period_end)::int - 2022)   -- 0.4% apart
+            when e.slug <> 'us-t65c' then 1000 - 20 * (extract(year from f.period_end)::int - 2022) end  -- D: 1% apart
   from equity.filing f join core.entity e on e.id = f.entity_id where e.slug like 'us-t65%';
 with ev as (
   insert into core.event (event_type, entity_id, starts_on, title, status, slug, is_published)
@@ -62,4 +64,10 @@ select case when share_change is null and shares_repurchased is null and buyback
   from api.stock_pay where slug = 'us-t65c' and period_end = '2025-12-31';
 select case when bool_and(shares_before_later_split) then 'PASS ' else 'FAIL ' end || 'a year before a later split says so'
   from api.stock_pay where slug = 'us-t65b' and period_end = '2023-12-31';
+select case when share_change is null and share_basis is null and buyback_offset is null and share_change_3y is null
+             and buyback_offset_3y is null and shares_repurchased = 50 and buyback_cash_3y = 1500
+             and share_change_held_reason like 'The year-end and cover page%'
+             and buyback_offset_held_reason like 'The year-end and cover page%'
+            then 'PASS ' else 'FAIL ' end || 'counts that move differently hold the change and offset'
+  from api.stock_pay where slug = 'us-t65d' and period_end = '2025-12-31';
 rollback;
