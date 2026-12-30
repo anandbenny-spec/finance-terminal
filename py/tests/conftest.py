@@ -5,6 +5,14 @@ import pytest
 PG = os.environ.get("TEST_PG_CONNINFO", "host=localhost port=5432 dbname=ft")
 
 
+@pytest.fixture(autouse=True)
+def every_ai_task_paid(monkeypatch):
+    """The tests of each AI task run it as if it may spend; test_ai_paid.py uses the real list (config/ai_paid.yaml)."""
+    from ft.ai import paid
+    from ft.ai.client import TASKS
+    monkeypatch.setattr(paid, "paid_tasks", lambda: frozenset(TASKS))
+
+
 def dsn(user: str) -> str:
     return f"{PG} user={user}"
 

@@ -42,6 +42,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Protocol
 
+from ft.ai import paid
 from ft.ai.client import AIUnavailable, CallError, Embedder, Failed
 from ft.cmdbar import cache, limits
 from ft.cmdbar import documents as documents_mod
@@ -246,7 +247,8 @@ def _ask(question, ip, user_agent, deps, store, emit, t0) -> dict:
     except Exception as e:                               # noqa: BLE001 - unreadable switch: paused
         _note("state", e)
         return final("paused", summary=PAUSED_TEXT, ms=int((deps.clock() - t0) * 1000))
-    if st.ai_enabled is not True or st.month_spend_usd >= st.monthly_budget_usd:
+    if (st.ai_enabled is not True or st.month_spend_usd >= st.monthly_budget_usd
+            or "cmdbar_router" not in paid.paid_tasks()):     # config/ai_paid.yaml: every question starts with the router
         return final("paused", summary=PAUSED_TEXT, ms=int((deps.clock() - t0) * 1000))
 
     now = deps.now()

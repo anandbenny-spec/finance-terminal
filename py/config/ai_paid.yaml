@@ -1,0 +1,7 @@
+# The AI tasks that may spend money (Anand, 30 Dec 2026: one $5 top-up, only for reading new company calls).
+# Every other task is refused before anything is sent (ft/ai/client.py), whatever `ai_monthly_budget_usd` says, the
+# command bar included. A task missing here costs nothing; adding one is Anand's decision (CLAUDE.md §7).
+# Call summaries are left out until he decides: add `- call_summary` to allow them again.
+paid_tasks:
+  - guidance_extraction
+  - call_tone
