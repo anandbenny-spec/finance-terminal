@@ -40,6 +40,8 @@ NO_TRADED_VALUE = "N/A: The US price source gives volume, not traded value."
 SPIN_OFF = "spin-off"
 SAME_DAY_SPLIT_HELD = ("A split went ex on a dividend's own ex-date, and it isn't known whether the source's amount is per "
                        "share before or after it.")
+SPIN_OFF_DIVIDEND_HELD = ("A spin-off or a similar change came after a dividend paid in the past year, so that dividend's "
+                          "amount per share today isn't known.")
 COVER_DATE = re.compile(r"as of (\d{4}-\d{2}-\d{2})")
 
 
@@ -58,14 +60,22 @@ class UsOut(mx.Out):
 
 
 def _dividend_yield(c: UsCalc, d: mx.Data, p: mx.Price) -> Decimal:
-    """India's yield, held when a split or reverse split shares an ex-date with one of its dividends: Yahoo's scaling is
-    undone only for splits after a dividend's date (`us_prices.parse_chart`), so nothing shows which share a same-day
-    amount is per, and India's rule (declared on the old shares) could be out by the split ratio (review of #667,
-    finding 3). No such case is stored (26 Dec 2026)."""
+    """India's yield, held in two US cases.
+
+    - A split or reverse split shares an ex-date with one of the dividends: Yahoo's scaling is undone only for splits
+      after a dividend's date (`us_prices.parse_chart`), so nothing shows which share a same-day amount is per, and
+      India's rule (declared on the old shares) could be out by the split ratio (review of #667, finding 3).
+    - A Yahoo non-ratio "split" (kind `other`) on or after one of the dividends' ex-dates. It can fold a reverse split
+      into a spin-off (Honeywell, 29 Jun 2026: 1907:2000 for a spin-off and a 1-for-2 reverse split), and no factor
+      scales dividends by it, so earlier amounts aren't per today's share. Held even once its price factor is reviewed
+      (Grok's figures check, 30 Dec 2026: Honeywell showed 1.6%)."""
     t = p.trade_date
+    paid = [a.ex_date for a in d.actions if a.kind == "dividend" and t - timedelta(days=365) < a.ex_date <= t]
     splits = {a.ex_date for a in d.actions if a.kind in ("split", "consolidation")}
-    if any(a.kind == "dividend" and t - timedelta(days=365) < a.ex_date <= t and a.ex_date in splits for a in d.actions):
+    if any(x in splits for x in paid):
         raise mx.Held(SAME_DAY_SPLIT_HELD)
+    if paid and any(a.kind == "other" and min(paid) <= a.ex_date <= t for a in d.actions):
+        raise mx.Held(SPIN_OFF_DIVIDEND_HELD)
     return mx._dividend_yield(c, d, p)
 
 
