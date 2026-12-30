@@ -13,6 +13,7 @@ describe("POLICY_SECTIONS", () => {
       ["votes-over-time", "How members voted over time"],
       ["language-timeline", "How the wording moved"],
       ["projection-revisions", "How the RBI's projections moved"],
+      ["forecast-accuracy", "How close the RBI's projections came"],
       ["history", "History"],
     ]);
     const ids = POLICY_SECTION_LIST.map((s) => s.id);
@@ -28,7 +29,7 @@ describe("POLICY_SECTIONS", () => {
 
   it("is the order /policy draws its sections in, each by its id from this list (#575)", () => {
     const src = readFileSync(join(__dirname, "../../app/policy/page.tsx"), "utf8");
-    const keys = ["whereRatesStand", "latestDecisions", "statementChanges", "votesOverTime", "languageTimeline", "projectionRevisions", "history"];
+    const keys = ["whereRatesStand", "latestDecisions", "statementChanges", "votesOverTime", "languageTimeline", "projectionRevisions", "forecastAccuracy", "history"];
     const at = keys.map((k) => src.search(new RegExp(`<Section (\\{\\.\\.\\.POLICY_SECTIONS\\.${k}\\}|id=\\{POLICY_SECTIONS\\.${k}\\.id\\})`)));
     expect(at.every((i) => i > 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -43,6 +44,7 @@ describe("POLICY_SECTIONS", () => {
       "Votes over time",
       "Wording over time",
       "Projection revisions",
+      "Forecast accuracy",
       "History",
     ]);
   });

@@ -23,6 +23,7 @@ import type {
   DocumentDiffRow,
   DocumentRow,
   ForecastRow,
+  IndiaActualRow,
   FieldPolicyRow,
   MarketReactionRow,
   ObservationRow,
@@ -464,6 +465,18 @@ export async function readProjectionHistory(db: PolicyDb): Promise<ProjectionHis
       .order("vintage_date")
       .order("target_start")
       .order("target_end")
+      .range(from, to),
+  );
+}
+
+/** CPI (monthly) and GDP (quarterly) growth as MoSPI first published them (the forecast accuracy panel, 0069). */
+export async function readIndiaActuals(db: PolicyDb): Promise<IndiaActualRow[]> {
+  return readAll<IndiaActualRow>("api.india_actuals", (from, to) =>
+    db
+      .from("india_actuals")
+      .select("variable, period_start, period_end, value, released_on, release_url, base_year, attribution", { count: "exact" })
+      .order("variable")
+      .order("period_start")
       .range(from, to),
   );
 }

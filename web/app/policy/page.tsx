@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/data/PageHeader";
 import { Panel, PanelGrid } from "@/components/data/Panel";
 import { Section } from "@/components/data/SectionHeading";
 import { ChangeStrip } from "@/components/ai/ChangeStrip";
+import { ForecastAccuracyPanel } from "@/components/policy/ForecastAccuracy";
 import { HistoryPanel } from "@/components/policy/HistoryPanel";
 import { ErrorPanel, Foot, latestOf } from "@/components/policy/PanelFoot";
 import { PolicyCard } from "@/components/policy/PolicyCard";
@@ -19,7 +20,7 @@ import { LanguageTimelinePanel } from "@/components/policy/LanguageTimeline";
 import { LongRatesPanel } from "@/components/policy/LongRatesPanel";
 import { RatesPanel } from "@/components/policy/RatesPanel";
 import { VotesOverTimePanel } from "@/components/policy/VotesOverTime";
-import { DAILY_TASKS, FEEDS, type TaskKey } from "@/lib/feeds";
+import { DAILY_TASKS, FEEDS, PREVIEW_FEEDS, type TaskKey } from "@/lib/feeds";
 import { formatDate } from "@/lib/format";
 import { buildChangeStrips, stripScale } from "@/lib/policy/changestrip";
 import { historyRows } from "@/lib/policy/decisions";
@@ -28,6 +29,7 @@ import { reactionRows, reactionSources } from "@/lib/policy/reactions";
 import { POLICY_SECTIONS } from "@/lib/policy/sections";
 import { languageTimelineShown } from "@/lib/policy/timeline";
 import { votesOverTime, votesOverTimeShown } from "@/lib/policy/votes-over-time";
+import { readForecastAccuracy } from "@/lib/queries/forecast-accuracy";
 import { readPolicyOverview } from "@/lib/queries/overview";
 import { POLICY_START } from "@/lib/queries/policy";
 import { readProjectionRevisions } from "@/lib/queries/revisions";
@@ -45,7 +47,13 @@ export const metadata: Metadata = {
 const RBI_SOURCE = "Source: Reserve Bank of India";
 
 export default async function PolicyPage() {
-  const [o, fresh, next, revisions] = await Promise.all([readPolicyOverview(), readFreshness(), readNextMeetings(), readProjectionRevisions()]);
+  const [o, fresh, next, revisions, accuracy] = await Promise.all([
+    readPolicyOverview(),
+    readFreshness(),
+    readNextMeetings(),
+    readProjectionRevisions(),
+    readForecastAccuracy(),
+  ]);
   const now = o.readAt;
   const freshness = fresh.ok ? fresh.tasks : null;
   const policies = o.fieldPolicy.ok ? o.fieldPolicy.rows : null;
@@ -239,6 +247,30 @@ export default async function PolicyPage() {
               id="panel-projection-revisions"
               market="IN"
               refresh={FEEDS.policyProjections}
+            />
+          )}
+        </PanelGrid>
+      </Section>
+
+      <Section id={POLICY_SECTIONS.forecastAccuracy.id} title={POLICY_SECTIONS.forecastAccuracy.title}>
+        <PanelGrid>
+          {accuracy.ok ? (
+            <ForecastAccuracyPanel
+              measures={accuracy.measures}
+              refresh={PREVIEW_FEEDS.policyAccuracy}
+              // With nothing loaded there's nothing to date, and no run yet to call late.
+              footer={
+                accuracy.measures.length > 0
+                  ? foot([accuracy.attribution, `${rbiSource} · MPC resolutions`], [...FEEDS.policyProjections, ...PREVIEW_FEEDS.policyAccuracy], accuracy.latest)
+                  : foot([`${rbiSource} · MPC resolutions`], [], null)
+              }
+            />
+          ) : (
+            <ErrorPanel
+              title="RBI projections against first figures"
+              id="panel-forecast-accuracy"
+              market="IN"
+              refresh={PREVIEW_FEEDS.policyAccuracy}
             />
           )}
         </PanelGrid>

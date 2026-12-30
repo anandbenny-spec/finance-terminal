@@ -157,7 +157,7 @@ describe("Sidebar (#147)", () => {
     expect(text(out)).toContain("About and Privacy");
   });
 
-  it("nests RBI and Fed's nine section links in a list inside its item, 28 px rows with no icon", () => {
+  it("nests RBI and Fed's ten section links in a list inside its item, 28 px rows with no icon", () => {
     const nested = /RBI and Fed<\/span><\/a><ul[^>]*>([\s\S]*?)<\/ul><\/li>/.exec(out);
     expect(nested).not.toBeNull();
     const links = [...nested![1].matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/g)].map((m) => [m[1], m[2]]);
@@ -168,13 +168,14 @@ describe("Sidebar (#147)", () => {
       ["/policy#votes-over-time", "Votes Over Time"],
       ["/policy#language-timeline", "Wording Over Time"],
       ["/policy#projection-revisions", "Projection Revisions"],
+      ["/policy#forecast-accuracy", "Forecast Accuracy"],
       ["/policy#history", "History"],
       ["/policy/fed/latest?tab=changes", "FOMC: What Changed"],
       ["/policy/rbi/latest?tab=changes", "MPC: What Changed"],
     ]);
     expect(nested![1]).not.toContain("<svg");
-    expect(nested![1].match(/ h-7 /g)).toHaveLength(9);
-    expect(nested![1].match(/ pl-9\.5 /g)).toHaveLength(9); // the item's border, padding, icon and gap: labels line up
+    expect(nested![1].match(/ h-7 /g)).toHaveLength(10);
+    expect(nested![1].match(/ pl-9\.5 /g)).toHaveLength(10); // the item's border, padding, icon and gap: labels line up
     expect(nested![1]).not.toContain("aria-current");
   });
 

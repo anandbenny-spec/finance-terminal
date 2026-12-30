@@ -11,6 +11,7 @@ export type TaskKey =
   | "policy.fed_documents"
   | "policy.rbi_documents"
   | "policy.ai_batch"
+  | "policy.actuals"
   | "policy.reactions"
   | "equity.universe"
   | "equity.valuation_inputs"
@@ -123,6 +124,9 @@ export function liveTasks(feeds: Record<string, readonly TaskKey[]> = FEEDS): Ta
  * (#185), once production's runs have left a freshness row for each of its tasks.
  */
 export const PREVIEW_FEEDS = {
+  // /policy's "RBI forecast accuracy" panel: MoSPI's first figures beside the RBI's projections. It moves into FEEDS once
+  // production's weekly run of policy.actuals has left a freshness row (the first is due 3 Jan 2027).
+  policyAccuracy: ["policy.actuals"],
   // The company page's Earnings calls tab (2B-19): transcripts found, their text and turns, and the AI summary and figures.
   calls: ["equity.call_transcripts", "equity.call_text", "equity.calls_ai"],
   // The Financials tab's "Segment changes" panel (DD-02, #410), hidden behind equity.segment_changes until DD-03's judge passes it
