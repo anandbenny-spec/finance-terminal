@@ -146,14 +146,20 @@ export function figureText(
   return growth ? `${body}, ${growth}` : body;
 }
 
+/** A figure's name: the metric's label, or, for a metric outside the map (label "Other"), the speaker's own words for it. */
+function figureName(r: Pick<CallFigureRow, "metric" | "metric_label" | "metric_text">): string {
+  if (r.metric === "other" && r.metric_text) return r.metric_text.charAt(0).toUpperCase() + r.metric_text.slice(1);
+  return r.metric_label ?? r.metric_text ?? r.metric;
+}
+
 /** One figure as the table shows it; its quote comes from its output's verified citations. */
 export function figureRow(r: CallFigureRow, i: number, citations: readonly AiCitationRow[], pages: Map<string, CitationPageRow>): FigureRow {
   const cite = citations.find((c) => c.ai_output_id === r.ai_output_id && c.citation_no === r.citation_no);
-  const name = r.metric_label ?? r.metric_text ?? r.metric;
+  const name = figureName(r);
   const page = r.page_first !== null && r.page_url ? pageLink({ page_first: r.page_first, page_last: r.page_last ?? r.page_first, page_url: r.page_url }) : null;
   return {
     key: `${r.kind}-${r.speaker_role}-${i}`,
-    metric: r.scope_text ? `${name} (${r.scope_text})` : name,
+    metric: r.scope_text && r.scope_text.toLowerCase() !== name.toLowerCase() ? `${name} (${r.scope_text})` : name,
     figure: figureText(r),
     period: r.period_text ?? "Period not stated",
     basis: r.basis ? (BASIS[r.basis as keyof typeof BASIS] ?? r.basis) : "Not stated",
