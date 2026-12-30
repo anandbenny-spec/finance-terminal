@@ -292,20 +292,24 @@ const PROFIT: LineSpec[] = [
   { id: "eps_basic", label: "Earnings per share, basic", kind: "price" },
 ];
 
+// Insurers file no profit attributable to owners (xbrl_tags.json), so only the other two families carry the row.
+const OWNERS: LineSpec = { id: "pat_owners", label: "Profit attributable to owners", kind: "money" };
+const PROFIT_AND_OWNERS: LineSpec[] = [...PROFIT.slice(0, 3), OWNERS, ...PROFIT.slice(3)];
+
 export const PNL_LINES: Record<FamilyKind, LineSpec[]> = {
   operating: [
     { id: "revenue", label: "Revenue from operations", kind: "money" },
     { id: "other_income", label: "Other income", kind: "money" },
     { id: "finance_cost", label: "Finance costs", kind: "money" },
     { id: "ebit_derived", label: "EBIT", kind: "money" },
-    ...PROFIT,
+    ...PROFIT_AND_OWNERS,
   ],
   lender: [
     { id: "interest_earned", label: "Interest earned", kind: "money" },
     { id: "interest_expended", label: "Interest expended", kind: "money" },
     { id: "operating_profit", label: "Operating profit", kind: "money" },
     { id: "provisions", label: "Provisions", kind: "money" },
-    ...PROFIT,
+    ...PROFIT_AND_OWNERS,
   ],
   insurer: [
     { id: "gross_premium", label: "Gross premium", kind: "money" },
@@ -385,6 +389,9 @@ export const CASH_FLOW_LINES: LineSpec[] = [
 
 /** What the borrowings lines mean (Anand, 30 Oct 2026, on #117). */
 export const DEBT_NOTE = "Borrowings exclude lease liabilities (not in results filings).";
+/** Why a line here can differ from the company's printed statement: the figures are the XBRL filing's own tagged lines. */
+export const PROFIT_NOTE =
+  "Each line is as the results filing tags it. Profit before tax, and a bank's profit for the period, can leave out the share of associates' profit that the printed statement adds in.";
 
 export type PeriodSpec = { kinds: readonly CompanyFinancialRow["period_kind"][]; count: number };
 

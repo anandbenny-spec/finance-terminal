@@ -39,6 +39,7 @@ import {
   CASH_FLOW_LINES,
   DAMODARAN,
   DEBT_NOTE,
+  PROFIT_NOTE,
   NOT_COVERED_US,
   PERIODS,
   PNL_LINES,
@@ -221,6 +222,7 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
         lines={PNL_LINES[family]}
         currency={company.currency}
         footer={foot(quarterly)}
+        note={family === "insurer" ? undefined : PROFIT_NOTE}
         emptyText={none}
       />
       <StatementTable
@@ -231,6 +233,7 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
         lines={PNL_LINES[family]}
         currency={company.currency}
         footer={foot(annual)}
+        note={family === "insurer" ? undefined : PROFIT_NOTE}
         emptyText={none}
       />
       <StatementTable
