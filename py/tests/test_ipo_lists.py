@@ -471,6 +471,16 @@ def test_a_disagreed_status_keeps_closed_and_order_does_not_matter():
     assert forthcoming.status == "Forthcoming" and forthcoming.series == "EQ" and forthcoming.closed is None
 
 
+def test_the_current_lists_leave_out_an_fpo_and_name_a_withdrawn_issue():
+    fpo = current_row(symbol="EXFPO", companyName="Example Power Limited - FPO")
+    gone = current_row(symbol="EXGONE", companyName="Example Works Limited - Issue Withdrawn")
+    plain_copy = current_row(symbol="EXGONE", companyName="Example Works Limited", status="Active")
+    kept = current_row(symbol="EXKEPT", companyName="Example Kept Limited - Special Withdrawal Option")
+    parsed = parse_current([[fpo, gone, kept], [plain_copy]])
+    assert [(i.symbol, i.name) for i in parsed.issues] == [("EXKEPT", "Example Kept Limited")]
+    assert parsed.withdrawn == (("EXGONE", date(2026, 10, 15), "EQ"),)
+
+
 def test_current_rows_out_of_order_and_one_bad_row():
     rows = [
         current_row(symbol="ZZZ", issueStartDate="02-Nov-2026", issueEndDate="04-Nov-2026"),

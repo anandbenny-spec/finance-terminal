@@ -656,6 +656,11 @@ class IpoIssues(Task):
                 if row.price_low is None and row.price_high is None:
                     row.price_low, row.price_high = i.price_low, i.price_high
                 rows[key] = row
+            for symbol, opened, series in current.withdrawn:
+                key = (symbol, opened)
+                if series in ("EQ", "BE") and not (key in rows and rows[key].status == "listed"):
+                    rows.pop(key, None)
+                    withdrawn.add(key)
 
         for key, row in rows.items():
             self._finish(row, key, fx, details, files, by_symbol, by_name, changes, bse_by_name, entity_by_isin, held)

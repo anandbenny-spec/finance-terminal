@@ -349,6 +349,23 @@ def test_a_stored_issue_withdrawn_later_is_marked_and_a_postponed_one_moves(s3):
 
 
 @pytest.mark.db
+def test_an_fpo_or_withdrawn_issue_on_the_current_list_is_not_kept_as_an_ipo(s3):
+    src = Source()
+    row = {"series": "EQ", "status": "Forthcoming", "issueStartDate": "28-Dec-2026", "issueEndDate": "30-Dec-2026",
+           "issuePrice": "Rs.50 to Rs.55", "issueSize": "1000000"}
+    src.current = [{**row, "companyName": "Zq Later Limited", "symbol": "ZQLATER"},
+                   {**row, "companyName": "Zq Follow Limited - FPO", "symbol": "ZQFPO"}]
+    src.bse_listings, src.bse_count = [], 0
+    _, tr = go(src, since=D(2026, 1, 1))
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert set(issues()) == {"ZQLATER"}
+    src.current = [{**row, "companyName": "Zq Later Limited - Issue Withdrawn", "symbol": "ZQLATER"}]
+    _, tr = go(src, since=D(2026, 1, 1))
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert issues()["ZQLATER"]["status"] == "withdrawn"
+
+
+@pytest.mark.db
 def test_the_daily_run_is_due_only_while_an_issue_is_live_and_never_blanks_what_it_did_not_read(s3):
     src = Source()
     src.past.append(past("Zq Open Limited", "ZQOPEN", "22-DEC-2026", "24-DEC-2026", "-", "Rs.10 to Rs.12", "-"))

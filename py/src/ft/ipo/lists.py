@@ -48,7 +48,9 @@ are trusts. Their band can look like a share's, and the bond and other rules do 
 is ipo.
 
 parse_current unions the current and upcoming lists. One issue per symbol and start date. Closed issues also sit in
-the upcoming list. Where the status disagrees, Closed wins over Active and Active wins over Forthcoming.
+the upcoming list. Where the status disagrees, Closed wins over Active and Active wins over Forthcoming. An issue
+whose name ends as FPO or withdrawn on any copy is not an issue: it is left out, and a withdrawn one is returned on
+CurrentList.withdrawn as (symbol, opened, series) so a stored row can be marked.
 
 parse_bse_listings reads {"Table": [...]}. A year with none is {"Table": []}. parse_bse_count reads
 {"Table": [{"NoOfIpo", "NoOfSMEIpo"}]}. The first readable count row is kept and a later readable row is an extra
@@ -183,6 +185,7 @@ class CurrentIssue:
 class CurrentList:
     issues: tuple[CurrentIssue, ...]
     skipped: tuple[Skipped, ...]
+    withdrawn: tuple[tuple[str, date, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -255,6 +258,7 @@ class _Current:
     price_low: Decimal | None
     price_high: Decimal | None
     size: Decimal | None
+    name_kind: str | None = None
 
 
 def name_key(name: str) -> str:
@@ -317,9 +321,15 @@ def parse_current(replies) -> CurrentList:
     grouped: dict[tuple, list[_Current]] = {}
     for row in raws:
         grouped.setdefault((row.symbol, row.opened), []).append(row)
-    issues = [_merge_current(grouped[key]) for key in grouped]
+    issues, withdrawn = [], []
+    for (symbol, opened), copies in grouped.items():
+        kinds = {c.name_kind for c in copies}
+        if "withdrawn" in kinds:
+            withdrawn.append((symbol, opened, _merge_current(copies).series))
+        elif "fpo" not in kinds:
+            issues.append(_merge_current(copies))
     issues.sort(key=lambda issue: (issue.opened, issue.symbol))
-    return CurrentList(tuple(issues), tuple(skipped))
+    return CurrentList(tuple(issues), tuple(skipped), tuple(sorted(withdrawn)))
 
 
 def parse_bse_listings(reply) -> BseListings:
@@ -609,7 +619,7 @@ def _past_row(row) -> _Past:
 def _current_row(row) -> _Current:
     if not isinstance(row, dict):
         raise _Bad("row is not an object")
-    name, _ending = _strip_ending(_text_name(row, ("companyName",)))
+    name, name_kind = _strip_ending(_text_name(row, ("companyName",)))
     if not name:
         raise _Bad("name is missing")
     low, high = _band(row.get("issuePrice"))
@@ -619,7 +629,7 @@ def _current_row(row) -> _Current:
         _read_date(row.get("issueStartDate"), required=True, missing="opened is missing",
                    bad="opened is not a date"),
         _read_date(row.get("issueEndDate"), required=False, missing="", bad="closed is not a date"),
-        low, high, _optional_number(row.get("issueSize"), "issue size is not a number"),
+        low, high, _optional_number(row.get("issueSize"), "issue size is not a number"), name_kind,
     )
 
 
