@@ -43,9 +43,16 @@ with f as (   -- the latest filing per period
                    and coalesce(abs(ye_now / nullif(cover_now, 0) - 1), 0) <= 0.1
                    and coalesce(abs(ye_prev / nullif(cover_prev, 0) - 1), 0) <= 0.1 then 'year_end'
               when cover_now > 0 and cover_prev > 0 then 'cover_page' end as basis_found,
+         -- a recorded split, or counts that moved by over 20% in a year (a split the record lacks or can't show,
+         -- say while its source is suppressed): either way the two counts aren't on one basis
          exists (select 1 from api.company_corporate_actions a
                   where a.slug = p.slug and a.kind in ('split', 'bonus', 'consolidation')
-                    and a.ex_date > p.prev_end and a.ex_date <= p.period_end + 120) as split
+                    and a.ex_date > coalesce(p.prev_end, p.period_start) and a.ex_date <= p.period_end + 120)
+           or coalesce(abs(ye_now / nullif(ye_prev, 0) - 1) > 0.2, false)
+           or coalesce(abs(cover_now / nullif(cover_prev, 0) - 1) > 0.2, false) as split,
+         exists (select 1 from api.company_corporate_actions a
+                  where a.slug = p.slug and a.kind in ('split', 'bonus', 'consolidation')
+                    and a.ex_date > p.period_end + 120) as later_split
   from p
 ), c as (
   select b.*, operating_income + stock_pay as before_stock_pay,
@@ -61,7 +68,10 @@ with f as (   -- the latest filing per period
          case when count(stock_pay) over three = 3 then sum(stock_pay) over three end as sp3,
          case when count(before_stock_pay) over three = 3 then sum(before_stock_pay) over three end as before3,
          case when count(buyback_cash) over three = 3 then sum(buyback_cash) over three end as cash3,
-         case when count(shares_repurchased) over three = 3 then sum(shares_repurchased) over three end as bought3,
+         -- counts add up only across years with no split between them, each with its two share counts to check by
+         case when count(shares_repurchased) over three = 3 and count(share_change) over three = 3
+                   and not bool_or(split or later_split) over three
+              then sum(shares_repurchased) over three end as bought3,
          case when count(share_change) over three = 3 and min(share_basis) over three = max(share_basis) over three
               then sum(share_change) over three end as change3,
          min(share_basis) over three as basis3
@@ -69,16 +79,18 @@ with f as (   -- the latest filing per period
   window three as (partition by c.slug order by c.period_end rows between 2 preceding and current row)
 )
 select slug, name, market, currency, period_start, period_end,
-       operating_income, stock_pay, before_stock_pay, buyback_cash, shares_repurchased, share_change, share_basis,
+       operating_income, stock_pay, before_stock_pay, buyback_cash,
+       case when not split then shares_repurchased end as shares_repurchased, share_change, share_basis,
+       later_split as shares_before_later_split,
        case when share_change is not null then null
-            when split then 'A share split falls between the two share counts, so they don''t compare.'
+            when split then 'A share split, or a jump in the count too large to be anything else safely, falls in this year.'
             else 'The filings don''t give a share count for both year ends.' end as share_change_held_reason,
        case when share_basis = 'year_end' and shares_repurchased > 0 and -share_change <= shares_repurchased
             then 1 + share_change / shares_repurchased end as buyback_offset,
        case when share_basis = 'year_end' and shares_repurchased > 0 and -share_change <= shares_repurchased then null
+            when split then 'A share split, or a very large change in the count, falls in this year.'
             when shares_repurchased is null or shares_repurchased <= 0
               then 'The filing data gives no count of shares bought back.'
-            when split then 'A share split falls in this period.'
             when share_basis is distinct from 'year_end'
               then 'Year-end share counts aren''t filed, so the change can''t be matched to the buyback.'
             else 'The share count fell by more than the shares bought back, so this measure doesn''t apply.'
@@ -95,5 +107,5 @@ select slug, name, market, currency, period_start, period_end,
 from w;
 
 comment on view api.stock_pay is
-  'US companies, one row per fiscal year: operating profit with and without stock pay, buyback cash and the share count. Derived from filings; a blank figure was not filed or is held back with its reason.';
+  'US companies, one row per fiscal year: operating profit with and without stock pay, buyback cash and the share count. Derived from filings; a blank figure was not filed or is held back with its reason. buyback_offset counts new shares issued for any reason (stock pay, acquisitions, conversions). Where shares_before_later_split is true, the year''s share counts are as filed, before a later split.';
 grant select on api.stock_pay to anon, authenticated;
