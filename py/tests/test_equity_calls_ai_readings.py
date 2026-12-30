@@ -73,7 +73,9 @@ def with_readings(c, tmp_path, fake):
 
 
 @pytest.mark.db
-def test_a_reading_is_stored_like_a_paid_reply_at_cost_0_and_clears_the_waiting_alert(tmp_path, no_budget):
+def test_a_reading_is_stored_like_a_paid_reply_at_cost_0_and_clears_the_waiting_alert(tmp_path, no_budget, monkeypatch):
+    real, flags = ge.check, []
+    monkeypatch.setattr(ge, "check", lambda *a, **k: flags.append(k.get("session_reading")) or real(*a, **k))
     c = make_call(fy_end=3)
     fake = FakeClaude(["ok"])
     assert go(task([c["slug"]], fake), workflow="weekly") == 0, last_run()["error"]
@@ -94,6 +96,7 @@ def test_a_reading_is_stored_like_a_paid_reply_at_cost_0_and_clears_the_waiting_
         ("succeeded", "claude-sonnet-5-6")]
     assert r["checks"]["session_readings"]["passed"] and r["checks"]["guidance_stored"]["passed"]
     assert waiting() == []                                              # nothing waits (too little text for a tone)
+    assert flags and all(flags)                                         # checked with the session reading's figure reader
 
     assert go(with_readings(c, tmp_path, fake), workflow="weekly") == 0                 # loaded once, never twice
     assert len(gx(c["doc"])) == 1

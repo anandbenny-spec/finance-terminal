@@ -385,9 +385,10 @@ class Work:
             note = self.reask if not note else f"{self.reask}\nThen this answer couldn't be published either: {note}"
         return cs.call_summary_request(self.call, prompt, note=note, schema=self.schema)
 
-    def check(self, req: Request, reply: Reply):
+    def check(self, req: Request, reply: Reply, *, session_reading: bool = False):
         if self.task == ge.TASK:
-            return ge.check(ge.answer_of(reply), self.call, self.metrics, version=req.prompt.version)
+            return ge.check(ge.answer_of(reply), self.call, self.metrics, version=req.prompt.version,
+                            session_reading=session_reading)
         if self.task == ct.TASK:
             return ct.check(ct.answer_of(reply), self.passages)
         if req.spec.route == "json":                      # the summary's structured route (prompts from v6)
@@ -686,7 +687,7 @@ class EquityCallsAi(BatchSteps, Task):
                     reply = Reply(doc["model"], f"session-reading:{doc['file']}", "end_turn", Usage(), Decimal(0),
                                   [SimpleNamespace(type="text", text=json.dumps(answer, ensure_ascii=False))])
                     call = Call(cid, req, attempt, reply=reply)
-                    call.checked = w.check(req, reply)
+                    call.checked = w.check(req, reply, session_reading=True)
                     if not call.ok:
                         record["failed"].append(f"{name}: {len(call.reasons())} problems in the reply's shape")
                         continue
@@ -1442,7 +1443,7 @@ class EquityCallsAi(BatchSteps, Task):
                     problem = f"its quote isn't inside one turn whose role is {role}"
                 elif role == "unknown" and not ge.passes_content_test(quote):
                     problem = "its quote fails the content test of the separate list"
-                elif not ge.figures_ok(quote, metric, kind, value, low, high, v6=chk.v6):      # the version's own reader (#533)
+                elif not ge.figures_ok(quote, metric, kind, value, low, high, written=chk.written_figures):  # the same reader
                     problem = "a figure isn't in its quote"
                 else:
                     continue
