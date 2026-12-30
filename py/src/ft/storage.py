@@ -15,18 +15,73 @@ from __future__ import annotations
 import gzip
 import hashlib
 import os
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 import boto3
+import yaml
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
 TEXT_TYPES = ("text/", "application/json", "application/xml", "application/rss+xml", "application/xhtml+xml")
 
 
+BACKENDS = ("supabase", "r2")
+TARGETS = ("dev", "production")
+CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "storage.yaml"
+
+
 class IntegrityError(Exception):
     pass
+
+
+# Cloudflare R2 bills beyond 10 GB, 1 million Class A (writes, lists) and 10 million Class B (reads) operations a month,
+# and offers no hard cap; Anand's rule is zero spending. So one process stops long before a runaway loop could use a
+# month's allowance. A full copy of 10,000 files is about 10,000 Class A and 20,000 Class B.
+R2_CLASS_A = ("PutObject", "CopyObject", "ListObjects", "ListObjectsV2", "CreateMultipartUpload", "UploadPart",
+              "CompleteMultipartUpload")
+R2_CLASS_B = ("GetObject", "HeadObject", "HeadBucket")
+R2_PROCESS_CAPS = {"A": 30_000, "B": 150_000}
+
+
+class UsageStop(Exception):
+    pass
+
+
+class OperationBudget:
+    """Counts an R2 client's requests by class (retries of one request count once) and refuses the one past a cap."""
+
+    def __init__(self, caps: Mapping[str, int] = R2_PROCESS_CAPS):
+        self.caps, self.used = dict(caps), {"A": 0, "B": 0}
+        self._lock = threading.Lock()
+
+    def __call__(self, model, **_) -> None:
+        kind = "A" if model.name in R2_CLASS_A else "B" if model.name in R2_CLASS_B else None
+        if kind is None:
+            return
+        with self._lock:
+            if self.used[kind] >= self.caps[kind]:
+                raise UsageStop(f"R2: this run reached its cap of {self.caps[kind]} Class {kind} operations; stopped "
+                                "to stay inside the free tier")
+            self.used[kind] += 1
+
+
+def backend_for(target: str | None, config_path: Path = CONFIG_PATH) -> str:
+    """The backend a target uses, from the committed config (py/config/storage.yaml). No target, an unknown target or a
+    missing config line means Supabase Storage, so R2 is used only where a line says so. A line with any other
+    value is an error, never a quiet fallback."""
+    if target not in TARGETS:
+        return "supabase"
+    try:
+        cfg = yaml.safe_load(config_path.read_text()) or {}
+    except FileNotFoundError:
+        return "supabase"
+    backend = cfg.get(target, "supabase")
+    if backend not in BACKENDS:
+        raise ValueError(f"{config_path.name}: {target} must be one of {', '.join(BACKENDS)}, not {backend!r}")
+    return backend
 
 
 def _norm_ext(ext: str) -> str:
@@ -59,10 +114,29 @@ class Storage:
                           retries={"max_attempts": 5, "mode": "standard"}))
 
     @classmethod
-    def from_env(cls) -> Storage:
-        e = os.environ
+    def from_env(cls, env: Mapping[str, str] | None = None, *, target: str | None = None,
+                 backend: str | None = None) -> Storage:
+        """The target's backend (FT_TARGET unless given; the job workflows set it), as the committed config says:
+        the STORAGE_* settings for Supabase Storage, the R2_* settings for R2. With no FT_TARGET it is Supabase."""
+        e = os.environ if env is None else env
+        backend = backend or backend_for(target or e.get("FT_TARGET"))
+        if backend == "r2":
+            return cls.r2_from_env(e)
+        return cls.supabase_from_env(e)
+
+    @classmethod
+    def supabase_from_env(cls, e: Mapping[str, str] | None = None) -> Storage:
+        e = os.environ if e is None else e
         return cls(e["STORAGE_ENDPOINT"], e["STORAGE_BUCKET"], e["STORAGE_ACCESS_KEY_ID"],
                    e["STORAGE_SECRET_ACCESS_KEY"], e.get("STORAGE_REGION", "auto"))
+
+    @classmethod
+    def r2_from_env(cls, e: Mapping[str, str] | None = None) -> Storage:
+        e = os.environ if e is None else e
+        st = cls(e["R2_ENDPOINT"], e["R2_BUCKET"], e["R2_ACCESS_KEY_ID"], e["R2_SECRET_ACCESS_KEY"], "auto")
+        st.budget = OperationBudget()
+        st._s3.meta.events.register("before-call.s3", st.budget)
+        return st
 
     # ------------------------------------------------------------------ write
     def put(self, data: bytes, *, source: str, media_type: str, ext: str) -> StoredObject:

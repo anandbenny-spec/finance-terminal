@@ -493,7 +493,8 @@ def test_the_seven_labels_are_core_doc_types():
 def test_a_published_embedded_transcript_chunk_is_never_retrieved_or_cited():
     """Spec 07 N3 and CLAUDE.md §1: the transcript is published, chunked and embedded with the question's own vector (so it would
     rank first), and holds the question's words; search_chunks without the filters returns it. The route's search never does,
-    and an answer never cites it."""
+    and an answer never cites it. Since 0066 a transcript has no word index, so the meaning-only search (no query words) is
+    where it ranks first, and the filters are checked against that too."""
     import uuid
 
     import psycopg
@@ -535,8 +536,10 @@ def test_a_published_embedded_transcript_chunk_is_never_retrieved_or_cited():
     try:
         reader = s.Reader.connect(dsn("sql_reader"))
         try:
-            raw = reader.select("select document_id from semantic.search_chunks(%s::extensions.halfvec(512), %s)", (vec, question))
+            raw = reader.select("select document_id from semantic.search_chunks(%s::extensions.halfvec(512), %s)", (vec, ""))
             assert docs["call"] in {x[0] for x in raw.rows}                     # the setup is real: unfiltered, it comes back
+            near, _ = d.search(reader, Embedder(client=FakeVoyage()).embed_query(question), "")
+            assert docs["call"] not in {c.document_id for c in near}            # and the route's filters are what keep it out
             got, foreign = d.search(reader, Embedder(client=FakeVoyage()).embed_query(question), question)
             assert docs["fed"] in {c.document_id for c in got} and foreign == 0
             assert docs["call"] not in {c.document_id for c in got} and {c.doc_type for c in got} <= set(d.DOC_TYPES)

@@ -20,7 +20,8 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 JOBS = ("daily", "watch", "weekly", "refresh", "backfill")
 SCHEDULED = ("daily", "watch", "weekly")
 KEEP_ALIVE = ("keep-alive", "keepalive-db", "alerts")      # scheduled too, but not job workflows: they run no task (#142; #196 added the database backup, 0062 the phone alerts)
-PER_TARGET = ("JOB_DATABASE_URL", "STORAGE_ENDPOINT", "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY")
+PER_TARGET = ("JOB_DATABASE_URL", "STORAGE_ENDPOINT", "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY",
+              "R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
 SHARED = ("STORAGE_BUCKET", "STORAGE_REGION", "FRED_API_KEY", "SEC_USER_AGENT", "ANTHROPIC_API_KEY", "VOYAGE_API_KEY")
 # GitHub's limit on workflow_dispatch inputs: 25 since 4 Dec 2025, 10 before (github.blog/changelog, "Actions workflow dispatch
 # workflows now support 25 inputs"). Raised from 10 for #621's `reask_rejected` on Anand's yes, 25 Dec 2026.
