@@ -133,5 +133,5 @@ def test_the_senders_sql_runs_as_job_writer():
         db.execute("truncate ops.phone_alert_key, ops.phone_alert_device, ops.phone_alert_sent")
 
     broken = _node(f"const {{ store }} = await import({json.dumps(STORE.as_uri())});"
-                   " await store('postgresql://job_writer:shh@localhost:1/x').read();", url)
+                   " await store('postgresql://job_writer:shh@localhost:1/x', []).read();", url)
     assert broken.returncode != 0 and "read: psql exit" in broken.stderr and ":shh@" not in broken.stderr

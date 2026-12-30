@@ -1001,3 +1001,11 @@ def test_the_alerts_run_never_checks_out_the_finished_runs_commit():
     steps = load("alerts")["jobs"]["send"]["steps"]
     assert "ref" not in steps[0]["with"] and "workflow_run" not in str(steps[0])
     assert load("alerts")["on"]["workflow_run"] == {"workflows": ["daily", "watch", "weekly"], "types": ["completed"], "branches": ["main"]}
+
+
+@pytest.mark.parametrize("event, chosen, expected", [("workflow_dispatch", True, "true"), ("workflow_dispatch", False, "false"), ("schedule", None, "")])
+def test_only_a_manual_run_can_send_a_test_alert(event, chosen, expected):
+    job = load("alerts")["jobs"]["send"]
+    ctx = {"github": {"event_name": event}, "vars": {}, "secrets": {}, "env": {}, "inputs": {} if chosen is None else {"test": chosen}}
+    got = interpolate(job["steps"][-1]["env"]["SEND_TEST"], ctx)
+    assert str(got).lower() == expected

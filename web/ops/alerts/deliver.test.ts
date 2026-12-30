@@ -1,6 +1,6 @@
 // The whole pass, with a stand-in database and push service: what is recorded decides what the next run sends.
 import { describe, expect, it, vi } from "vitest";
-import { deliver } from "./deliver.mjs";
+import { deliver, retried, sendTest, TEST_MESSAGE } from "./deliver.mjs";
 import { firstRead } from "./plan.mjs";
 
 const NOW = new Date("2026-12-30T06:00:00Z");
@@ -57,5 +57,27 @@ describe("deliver", () => {
 
   it("reports a group it couldn't read", async () => {
     expect((await setup({ notices: null }).run()).unreadGroups).toBe(1);
+  });
+});
+
+describe("sendTest", () => {
+  it("sends the test message to each phone switched on for this key, records no notice and counts by push service", async () => {
+    const t = setup({ devices: [phone(1), { ...phone(2), endpoint: "https://web.push.apple.com/x" }, phone(3, "OLD")] });
+    expect(await sendTest({ store: t.store, send: t.send, publicKey: "KEY" })).toEqual({ phones: 2, sent: 2, failed: 0, gone: 0, services: { google: 1, apple: 1 } });
+    expect(t.send.mock.calls.map(([message]) => message)).toEqual([TEST_MESSAGE, TEST_MESSAGE]);
+    expect(t.recorded).toEqual([]);
+  });
+});
+
+describe("retried", () => {
+  const run = async (states: string[]) => {
+    const send = vi.fn(async () => states.shift()!);
+    const state = await retried(send, [1, 1], async () => {})("m", "p");
+    return [state, send.mock.calls.length];
+  };
+  it("tries a failed send again, and no other answer", async () => {
+    expect(await run(["failed", "sent"])).toEqual(["sent", 2]);
+    expect(await run(["failed", "failed", "failed"])).toEqual(["failed", 3]);
+    expect(await run(["gone"])).toEqual(["gone", 1]);
   });
 });

@@ -20,4 +20,10 @@ every three hours. Nothing is paid for: the phones' own push services carry the 
 5. On the phone open the site's `/admin`, log in and press "Switch on for this device". On an iPhone first add the site to
    the Home Screen (iOS 16.4 or later) and open it from there.
 
+To check a phone: Actions, `alerts`, Run workflow, target `production`, tick "test". It sends one test message to every
+switched-on phone and shows how many took it.
+
+A run fails, and GitHub sends mail, only for something that needs attention: a missing or wrong setting, a read or send that
+keeps failing after retries. A database with every connection taken is a warning; the next run does the work.
+
 A new signing key makes every device show as off; switch it on again.

@@ -19,6 +19,10 @@ on:
         type: choice
         options: [dev, production]
         default: dev
+      test:
+        description: Only send a test alert to every switched-on phone
+        type: boolean
+        default: false
 concurrency:
   # Never two at once, so nothing is sent twice.
   group: alerts
@@ -56,6 +60,7 @@ jobs:
           ALERTS_SIGNING_KEY: ${{ secrets.ALERTS_SIGNING_KEY }}
           # Public by design: every visitor's browser holds it.
           SITE_BROWSER_KEY: ${{ env.FT_TARGET == 'production' && vars.SITE_BROWSER_KEY || env.FT_TARGET == 'dev' && vars.DEV_SITE_BROWSER_KEY || '' }}
+          SEND_TEST: ${{ inputs.test }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_NAME: ${{ github.event.workflow_run.name }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
