@@ -1214,3 +1214,26 @@ def test_the_gaps_warning_reads_the_first_years_opening_balance_sheet_too():
     x.stmts, x.built = s, [s.build(s.filings[acc(y)]) for y in years]
     got = UsFilings._gaps([x]).detail
     assert f"{x.c.ticker} cash empty in 1 of its periods (instant 2022-12-31); filed for them: CashAndDueFromBanks" in got
+
+
+@needs_fixtures
+def test_stock_pay_and_buyback_columns_are_read_as_filed():
+    """The stock pay view's four columns (0065): each is the filing's own fact, and counts of shares are read in shares."""
+    cols = E.load_tags().columns
+    assert [cols[c].unit for c in ("stock_pay", "buyback_cash", "shares_repurchased", "shares_year_end")] == \
+        ["USD", "USD", "shares", "shares"]
+    s = statements("MSFT")
+    annual = max((f for f in window(s) if f.annual and not f.amendment), key=lambda f: f.period_end)
+    rows = {r.period_kind: r for r in s.build(annual).rows}
+    year, end = rows["year"], annual.period_end
+
+    def filed(tag, unit, start):
+        got = annual.get(tag, unit, start, end)
+        assert len(got) == 1, tag
+        return next(iter(got))
+
+    assert year.values["stock_pay"] == filed("ShareBasedCompensation", "USD", year.period_start)
+    assert year.values["buyback_cash"] == filed("PaymentsForRepurchaseOfCommonStock", "USD", year.period_start)
+    assert year.values["shares_repurchased"] == filed(
+        year.tags["shares_repurchased"], "shares", year.period_start)
+    assert rows["instant"].values["shares_year_end"] == filed("CommonStockSharesOutstanding", "shares", None)

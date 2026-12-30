@@ -74,6 +74,15 @@ columns:
   cfi: {kind: cash_flow, chain: [NetCashProvidedByUsedInInvestingActivities]}
   cff: {kind: cash_flow, chain: [NetCashProvidedByUsedInFinancingActivities]}
   capex: {kind: cash_flow, chain: [PaymentsToAcquirePropertyPlantAndEquipment, PaymentsToAcquireProductiveAssets]}
+  # ------------------------------------------------------------------ stock pay and buybacks (api.stock_pay; 30 Dec 2026)
+  # stock pay: the cash flow statement's add-back first (the whole expense, restructuring's included)
+  stock_pay: {kind: cash_flow, chain: [ShareBasedCompensation, AllocatedShareBasedCompensationExpense]}
+  buyback_cash: {kind: cash_flow, chain: [PaymentsForRepurchaseOfCommonStock, PaymentsForRepurchaseOfEquity]}
+  shares_repurchased:
+    kind: share_flow
+    chain: [StockRepurchasedDuringPeriodShares, StockRepurchasedAndRetiredDuringPeriodShares,
+            TreasuryStockSharesAcquired, TreasuryStockCommonSharesAcquired]
+  shares_year_end: {kind: share_instant, chain: [CommonStockSharesOutstanding]}
   # ------------------------------------------------------------------ balance sheet (the period end)
   total_assets: {kind: instant, chain: [Assets]}
   cash:
