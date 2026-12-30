@@ -37,12 +37,23 @@ function Projection({ projection }: { projection: AccuracyProjection | null }) {
     <span className="block py-1">
       <span className="block">
         {projection.label && <Qualifier className="mr-1">{projection.label}</Qualifier>}
+        {/* On a phone "H1 only:" sits above its figure, so the miss stays on screen. */}
+        {projection.halfOnly && <span className="max-md:block">{`${projection.halfOnly} only: `}</span>}
         {projection.value}
       </span>
       <Link prefetch={false} href={meetingHref("RBI", projection.date)} className="block text-meta whitespace-nowrap text-ink-3 underline">
         <span className="sr-only">Meeting of </span>
         <ShortDate date={projection.date} />
       </Link>
+      {projection.pressRelease && (
+        <span className="block text-meta text-ink-3">
+          {/* Four short lines' worth on a phone, so the column stays as narrow as its dates. */}
+          <span className="max-md:block">Press </span>
+          <span className="max-md:block">Release: </span>
+          <span className="max-md:block">{`${projection.pressRelease.split("/")[0]}/`}</span>
+          {projection.pressRelease.split("/")[1]}
+        </span>
+      )}
     </span>
   );
 }
@@ -169,8 +180,15 @@ export function ForecastAccuracyPanel({
               </p>
             ))}
             {measure.rows.some((r) => r.before === null) && (
-              <p>{NOT_AVAILABLE} under Before quarter: the RBI had given no figure for that quarter alone by its first day.</p>
+              <p>{NOT_AVAILABLE} under Before quarter: no meeting had given a figure for the quarter or its half-year by its first day.</p>
             )}
+            {measure.rows.some((r) => r.first?.halfOnly || r.before?.halfOnly || r.final?.halfOnly) && (
+              <p>
+                H1 or H2 only: the meeting gave no figure for the quarter alone, so this is the half-year&apos;s. No miss is worked out
+                against it.
+              </p>
+            )}
+            <p>Quarters for which no meeting ever gave a figure of their own aren&apos;t listed.</p>
           </div>
         </>
       )}

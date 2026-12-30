@@ -4,27 +4,35 @@
 //
 // - Actual: the first estimate, never a later revision. A CPI quarter is the mean of its three monthly rates to one
 //   decimal (derived); a month missing leaves the quarter without an actual.
-// - Projections: the quarter's own figures only (no half-years). "Before quarter" is the last one made on or before the
-//   quarter's first day; "Final" the last one made before the actual came out.
-// - Miss: actual minus the before-quarter projection, in percentage points. A range, or no projection, gives none.
+// - Projections: each meeting's figure for the quarter, or, where it gave the quarter only inside a half-year, the
+//   half-year's, marked H1 or H2 (as revisions.ts does, #706: leaving it out made a stale figure look like the latest).
+//   A financial year's figure never counts. "First" is the earliest such meeting, "Before quarter" the last on or before
+//   the quarter's first day, "Final" the last before the actual came out. A quarter no meeting ever gave on its own
+//   isn't listed.
+// - Miss: actual minus the before-quarter projection, in percentage points. A half-year figure, a range, or no
+//   projection gives none.
 // - A new base year: labelled where the actual's base differs from the one in use when the projection was made (the base
 //   of the latest release by then). Figures are never converted.
 // - Only quarters that have ended are listed, newest first.
 import { NOT_AVAILABLE, formatAxisChange, formatProjection } from "@/lib/format";
-import { MEASURES, type ProjectionHistoryRow } from "@/lib/policy/revisions";
+import { pressReleaseNo } from "@/lib/policy/document";
+import { MEASURES, type ProjectionHistoryRow, type ResolutionTitle } from "@/lib/policy/revisions";
 import type { IndiaActualRow } from "@/lib/queries/api";
 
 const VARIABLES = { "rbi.proj_cpi": "cpi", "rbi.proj_gdp": "gdp" } as const;
 
 /** Why a CPI quarter has no first figure at all, by the quarter's first day (MoSPI's release of 13 July 2020). */
 export const NO_ACTUAL_REASONS: Record<string, string> = {
-  "cpi:2020-04-01": "MoSPI published no all-India CPI figure for April or May 2020, during the lockdown.",
+  "cpi:2020-04-01": "MoSPI released no all-India CPI inflation rate for April or May 2020, during the lockdown.",
 };
 
 export type AccuracyProjection = {
   /** The meeting's decision date, YYYY-MM-DD. */
   date: string;
   value: string;
+  /** "H1" or "H2" where the meeting gave the quarter only inside that half-year, and `value` is the half-year's. */
+  halfOnly: string | null;
+  pressRelease: string | null;
   /** "AI-extracted", or null for a parsed figure. */
   label: string | null;
 };
@@ -60,11 +68,13 @@ function actualOf(releases: readonly IndiaActualRow[], start: string, end: strin
   return { value, releasedOn: last.released_on, url: last.release_url, base: last.base_year };
 }
 
-const shown = (row: ProjectionHistoryRow | undefined): AccuracyProjection | null =>
+const shown = (row: ProjectionHistoryRow | undefined, releases: ReadonlyMap<number, string | null>): AccuracyProjection | null =>
   row
     ? {
         date: row.vintage_date,
         value: row.value !== null ? formatProjection(row.value) : formatProjection(row.value_low, row.value_high),
+        halfOnly: isHalf(row) ? row.target_label.split(" ")[0]! : null,
+        pressRelease: row.document_id === null ? null : (releases.get(row.document_id) ?? null),
         label: row.label,
       }
     : null;
@@ -74,11 +84,14 @@ function monthsIn(start: string, end: string): number {
   return month(end) - month(start) + 1;
 }
 
+const isHalf = (p: ProjectionHistoryRow) => monthsIn(p.target_start!, p.target_end!) === 6;
+
 function rowsOf(
   projections: readonly ProjectionHistoryRow[],
   releases: readonly IndiaActualRow[],
   variable: "cpi" | "gdp",
   today: string,
+  numbers: ReadonlyMap<number, string | null>,
 ): AccuracyRow[] {
   const byQuarter = new Map<string, ProjectionHistoryRow[]>();
   for (const p of projections) {
@@ -88,26 +101,30 @@ function rowsOf(
     if (list) list.push(p);
     else byQuarter.set(p.target_start, [p]);
   }
+  const halves = projections.filter((p) => p.target_start !== null && p.target_end !== null && isHalf(p));
   const released = [...releases].sort((a, b) => a.released_on.localeCompare(b.released_on));
   return [...byQuarter]
     .sort(([a], [b]) => b.localeCompare(a))
     .map(([start, list]) => {
-      const own = [...list].sort((a, b) => a.vintage_date.localeCompare(b.vintage_date));
-      const end = own[0]!.target_end!;
+      const end = list[0]!.target_end!;
+      // A meeting that gave both the quarter and its half-year counts by the quarter's figure.
+      const given = new Set(list.map((p) => p.vintage_date));
+      const within = halves.filter((h) => h.target_start! <= start && h.target_end! >= end && !given.has(h.vintage_date));
+      const own = [...list, ...within].sort((a, b) => a.vintage_date.localeCompare(b.vintage_date));
       const actual = actualOf(releases, start, end, variable);
       const before = own.findLast((p) => p.vintage_date <= start);
       const final = own.findLast((p) => !actual || p.vintage_date < actual.releasedOn);
       const baseThen = before && released.findLast((r) => r.released_on <= before.vintage_date)?.base_year;
       return {
         key: start,
-        quarter: own.at(-1)!.target_label,
-        first: shown(own[0]),
-        before: shown(before),
-        final: shown(final),
+        quarter: list[0]!.target_label,
+        first: shown(own[0], numbers),
+        before: shown(before, numbers),
+        final: shown(final, numbers),
         actual: actual ? { value: formatProjection(actual.value), releasedOn: actual.releasedOn, url: actual.url } : null,
         missing: actual ? null : (NO_ACTUAL_REASONS[`${variable}:${start}`] ?? "No first figure is on the site for this quarter yet."),
         miss:
-          actual && before && before.value !== null
+          actual && before && !isHalf(before) && before.value !== null
             ? `${formatAxisChange(round1(actual.value - before.value), 1)} pp`
             : actual
               ? NOT_AVAILABLE
@@ -124,15 +141,17 @@ function rowsOf(
 export function accuracyMeasures(
   projections: readonly ProjectionHistoryRow[],
   actuals: readonly IndiaActualRow[],
+  resolutions: readonly ResolutionTitle[],
   today: string,
 ): AccuracyMeasure[] {
+  const numbers = new Map(resolutions.map((d) => [d.id, pressReleaseNo(d)]));
   return MEASURES.flatMap(({ key, name }) => {
     const variable = VARIABLES[key];
     const releases = actuals.filter((a) => a.variable === variable);
     if (releases.length === 0) return [];
     // Quarters older than the first release on file aren't "missing a figure": they're outside what was collected.
     const from = releases.reduce((min, r) => (r.period_start < min ? r.period_start : min), releases[0]!.period_start);
-    const rows = rowsOf(projections.filter((p) => p.series_key === key), releases, variable, today).filter((r) => r.key >= from);
+    const rows = rowsOf(projections.filter((p) => p.series_key === key), releases, variable, today, numbers).filter((r) => r.key >= from);
     return rows.length === 0 ? [] : [{ key, name, rows, derived: variable === "cpi" }];
   });
 }
