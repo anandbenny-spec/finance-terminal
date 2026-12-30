@@ -16,6 +16,7 @@ export const POLICY_SECTIONS = {
   votesOverTime: { id: "votes-over-time", title: "How members voted over time", menu: "Votes over time" },
   languageTimeline: { id: "language-timeline", title: "How the wording moved", menu: "Wording over time" },
   projectionRevisions: { id: "projection-revisions", title: "How the RBI's projections moved", menu: "Projection revisions" },
+  forecastAccuracy: { id: "forecast-accuracy", title: "How close the RBI's projections came", menu: "Forecast accuracy" },
   history: { id: "history", title: "History" },
 } as const satisfies Record<string, PolicySection>;
 
@@ -27,6 +28,7 @@ export const POLICY_SECTION_LIST: readonly PolicySection[] = [
   POLICY_SECTIONS.votesOverTime,
   POLICY_SECTIONS.languageTimeline,
   POLICY_SECTIONS.projectionRevisions,
+  POLICY_SECTIONS.forecastAccuracy,
   POLICY_SECTIONS.history,
 ];
 

@@ -13,6 +13,7 @@ const FED_VS_RBI_SECTIONS = [
   { href: "/policy#votes-over-time", label: "Votes over time" },
   { href: "/policy#language-timeline", label: "Wording over time" },
   { href: "/policy#projection-revisions", label: "Projection revisions" },
+  { href: "/policy#forecast-accuracy", label: "Forecast accuracy" },
   { href: "/policy#history", label: "History" },
   { href: "/policy/fed/latest?tab=changes", label: "FOMC: what changed" },
   { href: "/policy/rbi/latest?tab=changes", label: "MPC: what changed" },

@@ -1275,6 +1275,18 @@ export type StockPayRow = {
   source_key: string | null;
 };
 
+/** api.india_actuals (0069): a CPI month or GDP quarter, year on year in percent, as MoSPI first published it. */
+export type IndiaActualRow = {
+  variable: "cpi" | "gdp";
+  period_start: string;
+  period_end: string;
+  value: number;
+  released_on: string;
+  release_url: string;
+  base_year: string;
+  attribution: string;
+};
+
 export type ApiDatabase = {
   api: {
     Tables: { [_ in never]: never };
@@ -1290,6 +1302,7 @@ export type ApiDatabase = {
       document_chunks: View<DocumentChunkRow>;
       document_diffs: View<DocumentDiffRow>;
       forecasts: View<ForecastRow>;
+      india_actuals: View<IndiaActualRow>;
       policy_votes: View<PolicyVoteRow>;
       documents: View<DocumentRow>;
       ai_outputs: View<AiOutputRow>;

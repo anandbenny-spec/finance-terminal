@@ -15,6 +15,7 @@ vi.spyOn(console, "error").mockImplementation(() => undefined);
 vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
 const shell = await import("@/lib/queries/shell");
+const forecast = await import("@/lib/queries/forecast-accuracy");
 const accuracy = await import("@/lib/queries/accuracy");
 const feed = await import("@/lib/queries/feed");
 const doc = await import("@/lib/queries/document");
@@ -69,6 +70,7 @@ const READS: [string, () => Promise<unknown>][] = [
   ["readIpoStats", () => ipo.readIpoStats()],
   ["readIpoPipeline", () => ipo.readIpoPipeline()],
   ["readIpoYears", () => ipo.readIpoYears()],
+  ["readForecastAccuracy", () => forecast.readForecastAccuracy()],
   ["readPolicyOverview", () => overview.readPolicyOverview()],
   ["readLanguageTimeline", () => timeline.readLanguageTimeline()],
 ];
