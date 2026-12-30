@@ -3,6 +3,10 @@
 (`CLAUDE.md` §6's AI-run rules apply to its `refresh` and `backfill`); the embeddings and the rolling window (§5.4) are after
 18 Nov.
 
+**What may spend (30 Dec 2026).** Only the tasks in `config/ai_paid.yaml` are planned and sent: today the extraction and
+the tone scores, not the summaries (Anand's one $5 top-up is for reading new calls). A run with no window and no one task
+named scores tone for each company's newest call too.
+
 **What it asks for.** Two requests for every published, stored transcript (a call whose event is `stored` and published, not held,
 with its document published and chunked, and neither source suppressed): the document the call row points at, never a revised
 version registered later (§13.3).
@@ -180,7 +184,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from ft.ai import batch, summaries
+from ft.ai import batch, paid, summaries
 from ft.ai import call_summary as cs
 from ft.ai import call_tone as ct
 from ft.ai import guidance_extraction as ge
@@ -388,6 +392,7 @@ class Fetched(RunState):
     """The batch steps' run state (`ft.ai.batch.RunState`) and what is this task's own."""
     wanted: int = 0                                          # calls that lacked a published summary at the start
     wanted_guidance: int = 0                                 # calls that lacked their extraction at the start
+    not_paid: list[str] = field(default_factory=list)        # tasks asked of this run that may not spend (ai_paid.yaml)
     no_guidance: list[str] = field(default_factory=list)     # calls that can't be extracted (no month, date or turns): slugs
     too_big: list[tuple[Work, int]] = field(default_factory=list)   # skipped for their length: (work, estimated tokens)
     since: date | None = None                                # the run's range (a backfill), for the re-check of stored summaries
@@ -469,14 +474,15 @@ class EquityCallsAi(BatchSteps, Task):
 
     def _calls(self, db, *, doc_ids: list[int] | None = None, lacking: bool = True,
                since: date | None = None, until: date | None = None, skipped: list[str] | None = None,
-               tone: bool = True, newest_only: bool = False) -> list[Work]:
+               tone: bool = True, newest_only: bool = False, tone_newest_only: bool = False) -> list[Work]:
         """The stored calls as targets, a summary and an extraction each. `lacking`: only those without a published summary, or
         without an extraction (published, or a draft that found nothing) from the current prompt version (what to ask for);
         otherwise every call that could be asked for (a late result looks its target up so). `skipped` collects the slugs of
         the calls that can't be extracted. `tone`: also the tone targets (`call_tone`, a published output of the current
         prompt version lacking); `fetch` passes it only for a run limited to that task, so no other run reads the chunks.
         `newest_only` (#370, `summary_scope`): with `lacking`, a summary only for each company's newest stored call; the
-        extraction and tone targets are unchanged. Without `lacking` it changes nothing, so a late result for an older call
+        extraction and tone targets are unchanged. `tone_newest_only`: the same limit for tone (a scheduled run, so tone's
+        older, never-scored calls aren't paid for unasked). Without `lacking` it changes nothing, so a late result for an older call
         (a backfill's batch collected by the next `weekly`) still finds its target."""
         where = ["ev.status = 'stored'", "ev.is_published", "ec.status_reason is null", "d.is_published",
                  "d.chunked_at is not null", "(es.id is null or not es.is_suppressed)", "not ds.is_suppressed", "n.market = 'IN'"]
@@ -565,7 +571,7 @@ class EquityCallsAi(BatchSteps, Task):
             call = CallDoc(did, text, title, company, label, call_date or filed, tuple(turns.get(did, ())), held, fy_end)
             if not (lacking and (has_s or (newest_only and not newest))):
                 out.append(Work(cs.TASK, call, slug, event_id, entity_id, summary_schema, filed=filed))
-            if tone and not held and not (lacking and has_t):
+            if tone and not held and not (lacking and (has_t or (tone_newest_only and not newest))):
                 items = ct.passages(call, chunks.get(did, ()))
                 if items:                                  # never for a role-held call (Spec 02B.1); none to score: no request
                     out.append(Work(ct.TASK, call, slug, event_id, entity_id, tone_schema, passages=tuple(items),
@@ -599,9 +605,16 @@ class EquityCallsAi(BatchSteps, Task):
         elif f.reask:                                       # #621: the calls whose summary was rejected by hand
             works, f.reask_record = self._reask_choice(db, ctx.since, ctx.until)
         else:
+            # A run with no window and no one task named (the weekly) also scores the tone of each company's newest call.
+            scheduled_tone = f.only is None and f.summaries == NEWEST
             works = [w for w in self._calls(db, doc_ids=doc_ids, since=ctx.since, until=ctx.until, skipped=f.no_guidance,
-                                            tone=f.only == ct.TASK, newest_only=f.summaries == NEWEST)
-                     if (f.only is None and w.task != ct.TASK) or f.only == w.task]   # tone only when the run is limited to it
+                                            tone=f.only == ct.TASK or scheduled_tone, newest_only=f.summaries == NEWEST,
+                                            tone_newest_only=scheduled_tone)
+                     if (f.only is None and (w.task != ct.TASK or scheduled_tone)) or f.only == w.task]
+        if not (f.rerun == "price" or f.turns == "price" or f.reask == "price"):   # a price sends nothing: price it all
+            allowed = paid.paid_tasks()                     # config/ai_paid.yaml: an unpaid task isn't even planned
+            f.not_paid = sorted({w.task for w in works if w.task not in allowed})
+            works = [w for w in works if w.task in allowed]
         f.wanted = sum(1 for w in works if w.task == cs.TASK)
         f.wanted_guidance = sum(1 for w in works if w.task == ge.TASK)
         for w in works:
@@ -1250,7 +1263,8 @@ class EquityCallsAi(BatchSteps, Task):
         out.append(Check("call_summaries", True,
                          f"{f.wanted} calls lacked a published summary at the start; this run: "
                          + (", ".join(f"{n} {s}" for s, n in sorted(c.items())) or "nothing to do")
-                         + f"; summaries asked for: {scope}", blocking=False))
+                         + f"; summaries asked for: {scope}"
+                         + (f"; not paid for, nothing sent: {', '.join(f.not_paid)}" if f.not_paid else ""), blocking=False))
         out += self._guidance_checks(tx, f)
         out += self._tone_checks(tx, f)
         if f.turns is not None:                            # #554: what the re-run chose, priced or did (ids, slugs and counts)

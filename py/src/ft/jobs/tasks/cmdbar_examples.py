@@ -47,7 +47,7 @@ from pathlib import Path
 
 import yaml
 
-from ft.ai import batch, sqlguard
+from ft.ai import batch, paid, sqlguard
 from ft.ai.client import Client
 from ft.cmdbar import MAX_QUESTION_CHARS, cache
 from ft.cmdbar import route as route_mod
@@ -260,7 +260,8 @@ class CmdbarExamples(Task):
             "select question, answer, data_version, verified from ops.cmdbar_example").fetchall()}
         freshness = {k: t for k, t in db.execute("select task_key, last_success_at from core.task_freshness").fetchall()}
         budget, month = batch.monthly_budget(db), batch.month_spend(db)
-        key_set = bool((self.env.get("ANTHROPIC_API_KEY") or "").strip())
+        key_set = (bool((self.env.get("ANTHROPIC_API_KEY") or "").strip())
+                   and "cmdbar_router" in paid.paid_tasks())      # config/ai_paid.yaml
         store = _Pages(freshness)
         route_deps = deps(self.env, store)
 

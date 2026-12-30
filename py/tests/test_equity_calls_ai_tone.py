@@ -1,11 +1,11 @@
 """equity.calls_ai with the tone of the call's management passages (`call_tone`; 2B-12, #175) through the runner and the Batch API
-path against the test database as job_writer. Tone is asked for only by a run limited to it (`CALLS_AI_TASK=call_tone`); a default
-run never asks. The reply is the schema's JSON (a score for every management passage of 40 words or more, and up to three quotes);
+path against the test database as job_writer. Tone is asked for by a run limited to it (`CALLS_AI_TASK=call_tone`), and, since 30 Dec 2026, by a run with no window and no
+one task named (the weekly) for each company's newest call; a backfill with a window never asks. The reply is the schema's JSON (a score for every management passage of 40 words or more, and up to three quotes);
 the code checks the scores and finds each quote exactly once in its passage. The checks themselves are in test_ai_call_tone.py (no
-database); here: the request as it is sent, what is stored, the retry and rejection, role-held calls, and that a default run leaves
-tone alone. The helpers are test_equity_calls_ai_task.py's."""
+database); here: the request as it is sent, what is stored, the retry and rejection, role-held calls, and what a default run asks. The helpers are test_equity_calls_ai_task.py's."""
 import json
 import re
+from datetime import date
 
 import psycopg
 import pytest
@@ -139,14 +139,28 @@ def test_a_run_limited_to_tone_asks_for_the_management_passages_only_and_stores_
 
 
 @pytest.mark.db
-def test_a_default_run_never_asks_for_tone(monkeypatch):
+def test_a_backfill_with_a_window_never_asks_for_tone(monkeypatch):
     monkeypatch.delenv(eca.ONLY_ENV, raising=False)
     c = make_call(lines=LONG, fy_end=3)
     fake = FakeClaude(["ok"], reply=replies(management=GOOD_MANAGEMENT, analysts=GOOD_ANALYSTS),
                       answer=lambda body: {"targets": [], "stated_figures": []})
-    assert go(task([c["slug"]], fake)) == 0, last_run()["error"][-400:].replace("\n", " | ")
+    assert go(task([c["slug"]], fake), since=date(2026, 10, 1), until=date(2026, 11, 30)) == 0, last_run()["error"][-400:]
+    asked = {t for (t,) in q("select ai_task from ops.ai_request where document_id = %s", c["doc"])}
+    assert asked == {"call_summary", "guidance_extraction"}                 # the run did ask, just not for tone
     assert "call_tone" not in {t for (t,) in q("select ai_task from ops.ai_request where document_id = %s", c["doc"])}
     assert tone_outputs(c["doc"]) == [] and tone_requests(c["doc"]) == []
+
+
+@pytest.mark.db
+def test_a_run_with_no_window_scores_tone_for_each_companys_newest_call_only(monkeypatch):
+    monkeypatch.delenv(eca.ONLY_ENV, raising=False)
+    old = rechunk(make_call(lines=LONG, fy_end=3, quarter=("Q1 FY27", date(2026, 6, 30)), filed=date(2026, 7, 20)))
+    new = rechunk(make_call(lines=LONG, company=old["entity"]))
+    fake = FakeClaude(["ok"], reply=replies(), answer=lambda body: (
+        tone_answer([2, -1], [(1, UP), (2, DOWN)])(body) if "scores" in body["output_config"]["format"]["schema"]["properties"]
+        else {"targets": [], "stated_figures": []}))
+    assert go(task([old["slug"], new["slug"]], fake)) == 0, last_run()["error"][-400:]
+    assert tone_requests(old["doc"]) == [] and tone_requests(new["doc"]) == [("succeeded", "", True)]
 
 
 @pytest.mark.db

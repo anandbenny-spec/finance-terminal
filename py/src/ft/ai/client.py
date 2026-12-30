@@ -71,6 +71,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from ft.ai import paid
+
 CONFIG = Path(__file__).resolve().parents[3] / "config"
 PRICES = CONFIG / "ai_prices.yaml"
 PROMPTS = CONFIG / "prompts"
@@ -536,6 +538,8 @@ class Client:
     def __init__(self, api_key: str | None = None, *, anthropic_client=None, sleep: Callable[[float], None] = time.sleep,
                  retries: int = 3, max_wait: float = 120.0, timeout: float = 300.0,
                  today: Callable[[], date] = lambda: datetime.now(UTC).date(), prices: Path = PRICES):
+        # Only a client that reaches the real API is limited to the paid tasks (config/ai_paid.yaml); a test double isn't.
+        self.paid = paid.paid_tasks() if anthropic_client is None else None
         if anthropic_client is None:
             import anthropic
             anthropic_client = anthropic.Anthropic(api_key=api_key, max_retries=0, timeout=timeout)
@@ -548,6 +552,12 @@ class Client:
         price_entry(req.model_id, self.today(), path=self.prices)
         if (n := req.estimated_tokens()) > MAX_REQUEST_TOKENS:
             raise TooLong(f"{req.task}: about {n:,} input tokens, over the {MAX_REQUEST_TOKENS:,} limit")
+
+    def _allow(self, req: Request) -> None:
+        """Refuse a task that may not spend (config/ai_paid.yaml): nothing is sent, and the caller degrades as it does
+        with no credit."""
+        if self.paid is not None and req.task not in self.paid:
+            raise AIUnavailable("not_paid", "NotPaid", None, f"{req.task} isn't a paid AI task (config/ai_paid.yaml)")
 
     def _call(self, fn: Callable[[], object], *, retry_status: frozenset[int] = RETRY_STATUS,
               retry_lost: bool = True):
@@ -580,6 +590,7 @@ class Client:
     def send(self, req: Request) -> Reply:
         """One real-time call. Returns the reply (stop_reason end_turn); Failed if it stopped otherwise (billed);
         CallError if the API refused it or the retries ran out (not billed); TooLong / NoPrice before sending."""
+        self._allow(req)
         self.check(req)
         params = req.params()
         msg = self._call(lambda: self._api.messages.create(**params))
@@ -602,6 +613,7 @@ class Client:
             if not BATCH_ID.fullmatch(cid) or cid in seen:
                 raise ValueError(f"batch custom_id {cid!r} isn't valid or isn't unique in the batch")
             seen.add(cid)
+            self._allow(req)
             self.check(req)
             requests.append({"custom_id": cid, "params": req.params(batch=True)})
         b = self._call(lambda: self._api.messages.batches.create(requests=requests, timeout=BATCH_CREATE_TIMEOUT),
