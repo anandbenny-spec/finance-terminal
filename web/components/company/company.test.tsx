@@ -152,9 +152,6 @@ describe("the Financials tab", () => {
     expect(t).not.toContain("₹203 cr");
     expect(t).toContain("₹1,586 cr");
     expect(t).toContain("Held: The filing");
-    // once 0070 is applied the view sends the row blank and flagged: the reason still shows
-    const flagged = financial("quarter", "2025-03-31", { format: "ind_as", pat: 1.1419e10, pat_owners: null, pat_nci: null, owners_held: true });
-    expect(text(html(base({ financials: { financials: [flagged], metrics: [], promoter: [] } })))).toContain("Held: The filing");
   });
   it("shows the statements in crore with dated columns linked to their filings, EBIT labelled derived", () => {
     const out = html(base());

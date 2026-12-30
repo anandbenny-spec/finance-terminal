@@ -3,8 +3,7 @@
 -- Tech Mahindra's consolidated XBRL for Q4 FY25 files ₹203 cr and ₹3 cr, which are its other comprehensive income
 -- split, against ₹1,167 cr and -₹25 cr in its published results (T48, 31 Dec 2026). The metrics already held these
 -- (ft/equity/metrics.py, owners_disagree, same tolerance: ₹10 lakh or 0.5% of the profit); the statement lines
--- didn't. Stored rows are unchanged. api gains a last column, owners_held, so the page can say why the two are blank;
--- the grants and field policy are unchanged.
+-- didn't. Stored rows are unchanged. The same columns, grants and field policy.
 
 create or replace view api.company_financials with (security_invoker = true) as
 with g as (   -- field policy, read once per query; a missing row is hidden (fails closed, Arch 01 §1.4)
@@ -47,7 +46,7 @@ select e.slug, e.name, e.market, fin.currency, fin.basis, fin.period_kind, fin.p
        case when not g.ebit then 'held' when eb.value is not null then 'value'
             when eb.held_reason like 'N/A: %%' then 'not_applicable' when eb.held_reason is not null then 'held' end as ebit_derived_state,
        fin.format, fin.audited, fin.filed_at, fin.source_url, fin.exchange, lower(fin.exchange) as source_key,
-       src.attribution, fin.filing_date, coalesce(fin.owners_off, false) as owners_held
+       src.attribution, fin.filing_date
 from core.entity e
 cross join g
 cross join lateral (   -- the latest filing per (basis, period kind, period end), picked within this company only
