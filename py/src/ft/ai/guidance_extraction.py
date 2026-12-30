@@ -316,35 +316,42 @@ CONSTANT_CURRENCY = re.compile(r"\b(?i:constant[\s-]+currency)\b|\bCC\b")
 
 # What the third trial (T44, 31 Dec 2026) found. These run after duplicates and the stated-figure cap (`_hold`), so they can
 # only take an item away: dropping one never shows its duplicate or lets a thirteenth stated figure in.
-# 1. An addition under the level's name ("we will add about 400 branches" shown as "Branches: 400").
+# 1. An addition under the level's name ("we will add about 400 branches" shown as "Branches: 400"). Targets under `other`
+# only: a listed metric's name can't be read as a level, and "another year of 15% growth" or "another 1,000 crore of capex"
+# are not additions to one.
 ADDED_BEFORE = re.compile(
-    r"\b(?:add(?:s|ed|ing)?|addition\s+of|additional|another|expand(?:s|ed|ing)?\b[^.;]{0,30}?\bby)\b[^.;\d]{0,25}$",
-    re.IGNORECASE)
-ADDED_AFTER = re.compile(r"^[\d,.]*\s*(?:%|x\b|[A-Za-z]{1,7}\b)?\s*(?:more|additional)\b(?!\s+than)", re.IGNORECASE)
+    r"(?<![\w-])(?:add(?:s|ed|ing)?|addition\s+of|additional|another|expand(?:s|ed|ing)?\b[^.;]{0,30}?\bby)\b"
+    r"(?!\s+(?:\w+\s+)?year\b)(?:FY\s?'?\d+|(?!\b(?:and|reach|to)\b)[^.;\d]){0,25}$", re.IGNORECASE)
+ADDED_AFTER = re.compile(r"^[\d,.]*\s*(?:%|x\b|(?!or\b)[A-Za-z-]{1,14}\b)?\s*(?:more|additional)\b(?!\s+than)", re.IGNORECASE)
+_RUPEE_DOT = re.compile(r"\bRs\.", re.IGNORECASE)          # its full stop doesn't end what "add" reaches
 SAYS_ADDED = re.compile(r"\b(?:add(?:s|ed|ing|ition|itions|itional)?|new|another|incremental|increment\w*|expansion|more)\b",
                         re.IGNORECASE)
 # 2. A monthly or run-rate figure with a period: the same number, anywhere in the call, said as a rate.
 _SCALES = {"k": 3, "thousand": 3, "lakh": 5, "lakhs": 5, "million": 6, "mn": 6, "crore": 7, "crores": 7, "cr": 7,
            "billion": 9, "bn": 9}
-_FIGURE_AT = (r"(?<![\w.])(?P<n>\d(?:[\d,]*\d)?(?:\.\d+)?)"
+_FIGURE_AT = (r"(?:(?<![\w.])|(?<=INR)|(?<=Rs\.)|(?<=Rs)|(?<=USD))(?P<n>\d(?:[\d,]*\d)?(?:\.\d+)?)"
               r"(?:\s?(?P<s>k|thousand|lakhs?|crores?|cr|millions?|mn|billions?|bn)\b)?")
 # A rate's figure is a count or an amount, never a percentage.
 _AMOUNT = _FIGURE_AT + r"(?![\d%]|\s?(?:%|per\s?cent|basis\s+points?|bps)\b)"
 _PER = r"(?:per\s+month|a\s+month|every\s+month|monthly|run[\s-]?rate)"
-RATE_AFTER = re.compile(_AMOUNT + r"(?:[\s-]+(?:plus|units?|vehicles?|average|sort\s+of|kind\s+of|of))*[\s-]*" + _PER,
+RATE_AFTER = re.compile(_AMOUNT + r"(?:[\s-]+(?!(?:and|or|by|in)\b)[A-Za-z][A-Za-z-]*){0,3}[\s-]*" + _PER,
                         re.IGNORECASE)
-RATE_BEFORE = re.compile(r"(?:monthly|run[\s-]?rate)(?:\s+(?:run[\s-]?rate|of|is|at|about|around|nearly|close\s+to))+\s*"
-                         + _AMOUNT, re.IGNORECASE)
+RATE_BEFORE = re.compile(r"(?:monthly|run[\s-]?rate)(?:\s+(?:run[\s-]?rate|of|is|at|about|around|nearly|close\s+to)){1,4}\s*"
+                         r"(?:(?:INR|Rs\.?|USD|₹|\$)\s*)?" + _AMOUNT, re.IGNORECASE)
 # 3. Profit before exceptional items is not profit after tax. Read from the quote and the rest of its sentence.
 BEFORE_EXCEPTIONALS = re.compile(
     r"\b(?:before|pre|without|prior\s+to)[\s-]+(?:the\s+)?(?:exception\w*|one[\s-]?offs?\b|one[\s-]?time\b)", re.IGNORECASE)
-# 4. Growth of a dollar amount, when the sentence gives no rupees. A dollar amount or "in dollar terms", not any mention of
-# the dollar ("improved dollar realisations").
-DOLLARS = re.compile(r"(?:\$|\bUSD)\s?\d|\bin\s+(?:USD|US\s+dollars?|dollars?)\b|\b(?:USD|dollar)\s+terms\b"
-                     r"|\d\s*(?:million|billion|mn|bn)\b(?!\s+(?:tons?|tonnes?|units?|customers|users|TEUs?|MT)\b)", re.IGNORECASE)
+# 4. Growth of a dollar amount, when the sentence gives no rupees: a dollar amount, "in dollar terms" or "dollar revenue"
+# (not "improved dollar realisations"), or a money measure given in plain millions ("PAT for the quarter is 145 million";
+# not "5 million tonnes" or "450 million subscribers").
+_MEASURE = r"(?:PAT|profit|revenues?|EBITDA|EBIT|income|sales)"
+DOLLARS = re.compile(
+    r"(?:\$|\bUSD)\s?\d|\bin\s+(?:USD|US\s+dollars?|dollars?)\b|\b(?:USD|dollar)\s+(?:terms|revenues?|growth)\b"
+    r"|\b" + _MEASURE + r"\b[^.]{0,40}?\b(?:is|was|at|of|were|to)\s+(?:about\s+|around\s+)?\d[\d,.]*\s*(?:million|billion|mn|bn)\b"
+    r"(?!\s+(?:metric\s+)?(?:tons?|tonnes?|units?|vehicles|customers|users|subscribers|cases|square|TEUs?|MT)\b)", re.IGNORECASE)
 RUPEES = re.compile(r"\brupees?\b|\bINR(?![a-z])|₹|\bRs(?![a-z])|\bcrores?\b|\bcr\b|\blakhs?\b", re.IGNORECASE)
 # 5. Max Healthcare's "Network" counts partner hospitals, so it isn't the company's own figure.
-NETWORK = re.compile(r"\bNetwork\s+(?:operating\s+|gross\s+)?(?:EBITDA|[Rr]evenue|PAT\b|[Pp]rofit|[Mm]argin)"
+NETWORK = re.compile(r"\bNetwork\s+(?:operating\s+|gross\s+)?(?:EBITDA|[Rr]evenue|PAT\b|[Pp]rofit|[Mm]argin|ROCE|ROE|ARPOB)"
                      r"|\b(?:[Ff]or|of)\s+the\s+Network\b")
 _SENTENCE_END = re.compile(r"(?<!\bRs)(?<!\bNo)\.(?=\s+[A-Z0-9•\-])|[•?!]")
 # A rate is matched to a figure only from this size up: small numbers recur by chance ("600 KT" and a "run rate of 600 KT").
@@ -380,12 +387,13 @@ def held_back(item: dict, call: CallDoc, rates: set[Decimal]) -> str | None:
     figures = {Decimal(item[k]) for k in ("value", "low", "high") if item.get(k) is not None}
     # Where each of the item's figures stands in its quote.
     spots = [m for m in re.finditer(_FIGURE_AT, quote, re.IGNORECASE) if Decimal(m["n"].replace(",", "")) in figures]
-    if target and figures:
-        if not SAYS_ADDED.search(item["metric_text"]) and any(
-                ADDED_BEFORE.search(quote[:m.start()]) or ADDED_AFTER.search(quote[m.start():]) for m in spots):
-            return "addition_as_level"
-        if item["period_kind"] != "undated" and item["unit"] != "pct" and any(_scaled(m["n"], m["s"]) in rates for m in spots):
-            return "rate_as_total"
+    if target and metric == "other" and not SAYS_ADDED.search(item["metric_text"]) and any(
+            ADDED_BEFORE.search(_RUPEE_DOT.sub("Rs", quote[:m.start()])) or ADDED_AFTER.search(quote[m.start():])
+            for m in spots):
+        return "addition_as_level"
+    # A stated figure is always dated; a target only when its period isn't `undated`.
+    if item["period_kind"] != "undated" and item["unit"] != "pct" and any(_scaled(m["n"], m["s"]) in rates for m in spots):
+        return "rate_as_total"
     # The figure's own sentence, so "24% before exceptionals. 20% after." holds back the 24 and not the 20.
     said = [_sentence(call.text, start + m.start(), start + m.end()) for m in spots] or [_sentence(call.text, start, end)]
     if metric in ("pat", "pat_growth") and (any(BEFORE_EXCEPTIONALS.search(t) for t in said)

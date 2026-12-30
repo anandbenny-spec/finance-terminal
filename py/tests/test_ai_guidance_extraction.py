@@ -1155,3 +1155,52 @@ def test_a_held_back_items_duplicate_is_held_back_too_and_the_rest_are_renumbere
     assert [t["metric_text"] for t in c.targets] == ["offices", "offices"]
     assert c.drops["addition_as_level"] == 2 and c.targets[1]["duplicate_of"] == 0
     assert [t["citation_no"] for t in c.targets] == [1, 2] and [p for p, _ in c.citations] == ["/targets/0", "/targets/1"]
+
+
+# What the review of PR 748 found: right phrasings that must stay, and the same mistakes in other words.
+@pytest.mark.parametrize("sentence", [
+    "We sold 1.2 million vehicles and revenue grew 12%.",
+    "We shipped 5 million metric tonnes and revenue grew 12%.",
+    "Revenue grew 12% across 450 million subscribers.",
+])
+def test_a_count_in_millions_is_not_dollars(sentence):
+    assert chk(one(sentence), stated=[S(sentence, metric="revenue_growth", value=12, unit="pct")]).drops == {}
+
+
+@pytest.mark.parametrize("sentence", ["Our dollar revenue grew 6.7% year on year.", "USD revenue grew 6.7%."])
+def test_dollar_revenue_is_dollar_growth(sentence):
+    c = chk(one(sentence), stated=[S(sentence, metric="revenue_growth", value=6.7, unit="pct")])
+    assert c.drops == {"dollar_growth": 1}
+
+
+@pytest.mark.parametrize("quote, figure", [
+    ("Value-added products will be 400 of our lines.", 400),
+    ("We will add capacity and reach 400 stores.", 400),
+    ("We target 500 or more stores.", 500),
+    ("This is another year in which we reach 400.", 400),
+])
+def test_common_phrasings_are_not_additions(quote, figure):
+    assert chk(one(quote), [_level(quote, figure)]).drops == {}
+
+
+@pytest.mark.parametrize("quote", [
+    "We will add about Rs. 400 crores of capacity.",
+    "We will add INR400 crores of capacity.",
+    "We will add in FY27 about 400 branches.",
+    "We will have 400 branches more by then.",
+])
+def test_an_addition_in_other_words_is_still_one(quote):
+    answer = {"targets": [_level(quote, 400)], "stated_figures": []}                       # as a session reading reads "INR400"
+    assert check(answer, one(quote), METRICS, session_reading=True).drops == {"addition_as_level": 1}
+
+
+@pytest.mark.parametrize("said", [
+    "We make 80,000 cars a month.",
+    "We make 80,000 two-wheelers per month.",
+    "Our monthly run rate is Rs 80,000 today.",
+])
+def test_a_rate_is_read_with_its_noun_or_currency_between(said):
+    goal = "We will reach 80,000 in FY27."
+    call = doc((RAO, "management", said), (RAO, "management", goal))
+    t = T(goal, metric="other", metric_text="reach", value=80000, unit="other", growth_basis=None)
+    assert chk(call, [t]).drops == {"rate_as_total": 1}
