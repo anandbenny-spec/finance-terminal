@@ -40,6 +40,7 @@ import {
   DAMODARAN,
   DEBT_NOTE,
   PROFIT_NOTE,
+  epsNote,
   NOT_COVERED_US,
   PERIODS,
   PNL_LINES,
@@ -204,6 +205,11 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
   const actionsTo = latest(actions.map((a) => a.ex_date));
   const actionSource = sourceLineFor(actions[0]?.source_key);
   const none = "No filed statements are published for this company yet.";
+  const profitNote = (shown: readonly CompanyFinancialRow[]): ReactNode => {
+    const eps = epsNote(actions, shown, data.today);
+    const text = [family === "insurer" ? null : PROFIT_NOTE, eps].filter(Boolean).join(" ");
+    return text || undefined;
+  };
   return (
     <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-12">
       <div className="col-span-1 flex flex-wrap items-center gap-3 md:col-span-12">
@@ -222,7 +228,7 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
         lines={PNL_LINES[family]}
         currency={company.currency}
         footer={foot(quarterly)}
-        note={family === "insurer" ? undefined : PROFIT_NOTE}
+        note={profitNote(quarterly)}
         emptyText={none}
       />
       <StatementTable
@@ -233,7 +239,7 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
         lines={PNL_LINES[family]}
         currency={company.currency}
         footer={foot(annual)}
-        note={family === "insurer" ? undefined : PROFIT_NOTE}
+        note={profitNote(annual)}
         emptyText={none}
       />
       <StatementTable

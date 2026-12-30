@@ -1,6 +1,7 @@
 // web/lib/equity/company.ts: the company page's selection rules (2A-19; Spec 02A §8). Pure. Nothing here computes a
 // figure for display beyond what the spec asks (the day's change from the two closes `api.companies` returns): it
 // picks which stored rows and periods a panel shows, and what words a state is told in.
+import { formatDate } from "@/lib/format";
 import { callOf } from "@/lib/equity/calls";
 import type { WindowKey } from "@/lib/equity/rate";
 import type { Market } from "@/lib/format";
@@ -392,6 +393,20 @@ export const DEBT_NOTE = "Borrowings exclude lease liabilities (not in results f
 /** Why a line here can differ from the company's printed statement: the figures are the XBRL filing's own tagged lines. */
 export const PROFIT_NOTE =
   "Each line is as the results filing tags it. Profit before tax, and a bank's profit for the period, can leave out the share of associates' profit that the printed statement adds in.";
+
+/** Earnings per share is each period's filed figure, so a split, bonus issue or consolidation after the oldest period shown
+ * leaves quarters on different share counts side by side (Kotak: ₹22.47 before its 1:5 split beside ₹5.68 after it).
+ * Null when no such action falls inside what is shown. */
+export function epsNote(actions: readonly CorporateActionRow[], shown: readonly CompanyFinancialRow[], today: string): string | null {
+  const oldest = shown.at(-1)?.period_end;
+  if (!oldest) return null;
+  const dates = actions
+    .filter((a) => a.status !== "withdrawn" && ["split", "bonus", "consolidation"].includes(a.kind) && a.ex_date !== null && a.ex_date > oldest && a.ex_date <= today)
+    .map((a) => a.ex_date as string)
+    .sort();
+  if (dates.length === 0) return null;
+  return `Earnings per share is as filed for each period and isn't adjusted for the change in share count on ${dates.map(formatDate).join(" and ")}, so periods before and after it may not compare.`;
+}
 
 export type PeriodSpec = { kinds: readonly CompanyFinancialRow["period_kind"][]; count: number };
 
