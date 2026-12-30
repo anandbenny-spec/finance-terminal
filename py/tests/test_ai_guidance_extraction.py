@@ -793,6 +793,32 @@ def test_a_figure_written_against_its_currency_code_is_dropped_under_v1_and_kept
     assert chk6(one(zero), [z]).drops == {"figure_not_in_quote": 1}
 
 
+@pytest.mark.parametrize("version", ["v1", "v6"])
+def test_a_session_reading_reads_a_figure_against_its_currency_code_and_drops_what_the_quote_never_holds(version):
+    def session(s, t):
+        return check({"targets": [t], "stated_figures": []}, one(s), METRICS, version=version, session_reading=True)
+
+    s = "We expect these assets to add over INR3,157 crores of revenue in FY27."
+    t = T(s, metric="revenue", metric_text="revenue", kind="floor", value=3157, unit="inr", growth_basis="level")
+    kept = session(s, t)
+    assert [x["value"] for x in kept.targets] == ["3157"] and not kept.drops
+    # nothing wrong gets through: another figure, the digits the old reader saw ("157"), a sign never written, a rupee amount
+    # not in crore, and a change by an amount
+    for wrong in (3500, 157, 3, -3157):
+        assert session(s, t | {"value": wrong}).drops == {"figure_not_in_quote": 1}
+    m = "We expect revenue of over INR3,157 million in FY27."
+    assert session(m, T(m, metric="revenue", metric_text="revenue", kind="floor", value=3157, unit="inr",
+                        growth_basis="level")).drops == {"unit_scale": 1}
+    up = "We expect revenue to be up by INR3,157 crores in FY27."
+    assert session(up, T(up, metric="revenue", metric_text="revenue", kind="floor", value=3157, unit="inr",
+                         growth_basis="level")).drops == {"change_as_figure": 1}
+    rng = "We guide to EBITDA margin of 10%-12% in FY27."
+    r = T(rng, metric="ebitda_margin", metric_text="EBITDA margin", kind="range", value=None, low=10, high=12,
+          growth_basis="level")
+    assert [(x["low"], x["high"]) for x in session(rng, r).targets] == [("10", "12")]
+    assert session(rng, r | {"high": -12, "low": -13}).targets == []
+
+
 def test_a_hyphenated_ranges_second_figure_is_read_under_v6():
     s = "We guide to EBITDA margin of 10%-12% in FY27."
     t = T(s, metric="ebitda_margin", metric_text="EBITDA margin", kind="range", value=None, low=10, high=12, growth_basis="level")

@@ -50,7 +50,10 @@ retried once with a note, then rejected, as every extraction in `ft/ai/batch.py`
 **The checks that came with prompt v6 (#533, 2B-15f; `V6_RULES`; Anand, 14 Nov 2026).** A reply to a version listed in `V6_RULES`
 is checked with three rules more. Replies to v1 to v5 get the second of them too, since #613 (2B-09c; Anand's decision of 17 Nov
 2026, 14:03 IST, after #542 part 2's output 1053, a consolidated adjusted PAT stored and scored as `pat`; production extracts with
-v1), and are otherwise checked as before:
+v1), and are otherwise checked as before.
+A **session reading** (`ft/ai/readings.py`, 30 Dec 2026) follows prompt v1 but gets the first of them too (decided by Claude
+under the standing delegation: it corrects how the figure check reads a quote, not what it asks; T34's reading of 30 Dec lost
+50 right figures written "INR3,157" to the older reader). The three rules:
 - **figures are read by `quote_figures`**, which also reads a figure written against its currency code ("INR3,000 crore",
   "Rs.9,000 crore") and the second figure of a hyphenated range ("10%-12%", "400 crores-500 crores"). The shared reader
   (`citations._numbers`, built for the command bar's one-line answers) reads "INR3,000" as 000 and "-12%" as minus 12, so the
@@ -383,6 +386,7 @@ class Checked:
     mapping: Counter = field(default_factory=Counter)       # quotes by how they were found (citation_integrity)
     moved: Counter = field(default_factory=Counter)         # items kept with a field set by a rule: `qualified_metric`, `figure_pair_not_years`, `whole_company` (v6)
     v6: bool = False                                        # the reply is to a version of `V6_RULES`
+    written_figures: bool = False                           # figures are read by `quote_figures`: V6_RULES, session readings
     hold: str | None = None                                 # never set: an extraction here is published or empty
 
     @property
@@ -457,10 +461,10 @@ def _place(raw: dict, call: CallDoc, c: Checked, metrics: Metrics, *, target: bo
     return None
 
 
-def figures_ok(quote: str, metric: str, kind: str, value, low, high, *, v6: bool = False) -> bool:
+def figures_ok(quote: str, metric: str, kind: str, value, low, high, *, written: bool = False) -> bool:
     """Every figure is in the quote as written ("double-digit" for a floor of 10; "net debt free" for a net-debt ceiling of
-    0). Never rounded, converted or added. `v6`: the quote is read by `quote_figures` (the module notes)."""
-    have = quote_figures(quote) if v6 else set(_numbers(quote))
+    0). Never rounded, converted or added. `written`: the quote is read by `quote_figures` (the module notes)."""
+    have = quote_figures(quote) if written else set(_numbers(quote))
     for v in (value, low, high):
         if v is None or v in have:
             continue
@@ -553,7 +557,7 @@ def _target(raw, call: CallDoc, c: Checked, metrics: Metrics) -> dict | None:
         return None
     if not figures:
         item["unit"] = None                                  # a unit with no figure means nothing
-    if not figures_ok(where.quote, item["metric"], kind, value, low, high, v6=c.v6):
+    if not figures_ok(where.quote, item["metric"], kind, value, low, high, written=c.written_figures):
         c.drops["figure_not_in_quote"] += 1
         return None
     if figures and item["unit"] != "pct" and CHANGE_BY_AMOUNT.search(where.quote):
@@ -609,7 +613,7 @@ def _stated(raw, call: CallDoc, c: Checked, metrics: Metrics) -> dict | None:
     if value is None or item["unit"] is None or pk not in STATED_PERIODS or fy is None:
         c.drops["shape" if value is None or item["unit"] is None else "malformed"] += 1
         return None
-    if not figures_ok(where.quote, item["metric"], "point", value, None, None, v6=c.v6):
+    if not figures_ok(where.quote, item["metric"], "point", value, None, None, written=c.written_figures):
         c.drops["figure_not_in_quote"] += 1
         return None
     if item["unit"] != "pct" and CHANGE_BY_AMOUNT.search(where.quote):
@@ -655,11 +659,14 @@ def not_scored_reason(t: dict) -> str | None:
     return None
 
 
-def check(answer, call: CallDoc, metrics: Metrics, *, version: str | None = None) -> Checked:
+def check(answer, call: CallDoc, metrics: Metrics, *, version: str | None = None,
+          session_reading: bool = False) -> Checked:
     """Check a reply against our copy of the transcript and its stored turns. `version` is the prompt version the reply
     answers: one of `V6_RULES` adds that version's figure reader and "whole company" rule (the module notes); every version,
-    None included, gets the rest, the qualified-measure and figure-pair rules among them (#613)."""
-    c = Checked(answer if isinstance(answer, dict) else None, v6=version in V6_RULES)
+    None included, gets the rest, the qualified-measure and figure-pair rules among them (#613). `session_reading`: the reply
+    was read in a Claude session, so it gets the figure reader whatever version it follows (the module notes)."""
+    c = Checked(answer if isinstance(answer, dict) else None, v6=version in V6_RULES,
+                written_figures=session_reading or version in V6_RULES)
     if (not isinstance(answer, dict) or not isinstance(answer.get("targets"), list)
             or not isinstance(answer.get("stated_figures"), list)):
         c.problems.append("the reply isn't the schema's JSON ({targets: [...], stated_figures: [...]})")
