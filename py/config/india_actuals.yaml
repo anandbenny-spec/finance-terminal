@@ -2,9 +2,11 @@
 # Loaded into policy.actual by policy.actuals (py/src/ft/policy/actuals.py, which checks it). One row per month or
 # quarter: the year-on-year rate, the release date and the release itself (MoSPI's or PIB's page, never a later
 # revision). `gaps` names periods with no first published figure; they are never filled from a later release.
-# Read from the releases on 30 Dec 2026. Still to add: CPI Oct 2018 to Mar 2023 and GDP Oct 2018 to Mar 2023.
+# Read from the releases on 30 Dec 2026, from CPI October 2018 and GDP Q3 2018-19 onwards.
 gaps:
-  cpi: {}
+  cpi:
+    "2020-04": "MoSPI did not release the all-India general CPI for this month during the lockdown, as its release of 13 July 2020 says"
+    "2020-05": "MoSPI did not release the all-India general CPI for this month during the lockdown, as its release of 13 July 2020 says"
   gdp: {}
 cpi:
   - {month: "2026-09", value: "5.54", released_on: 2026-10-12, base_year: "2024",
@@ -91,6 +93,110 @@ cpi:
      url: "https://pib.gov.in/PressReleasePage.aspx?PRID=1931707"}
   - {month: "2023-04", value: "4.70", released_on: 2023-05-12, base_year: "2012",
      url: "https://mospi.gov.in/sites/default/files/press_release/CPI_PR_12may23.pdf"}
+  - {month: "2023-03", value: "5.66", released_on: 2023-04-12, base_year: "2012",
+     url: "https://pib.gov.in/PressReleasePage.aspx?PRID=1915936"}
+  - {month: "2023-02", value: "6.44", released_on: 2023-03-13, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/CPI_PR_13mar23.pdf"}
+  - {month: "2023-01", value: "6.52", released_on: 2023-02-13, base_year: "2012",
+     url: "https://pib.gov.in/PressReleasePage.aspx?PRID=1898820"}
+  - {month: "2022-12", value: "5.72", released_on: 2023-01-12, base_year: "2012",
+     url: "https://static.pib.gov.in/WriteReadData/specificdocs/documents/2023/jan/doc2023112151801.pdf"}
+  - {month: "2022-11", value: "5.88", released_on: 2022-12-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1882801"}
+  - {month: "2022-10", value: "6.77", released_on: 2022-11-14, base_year: "2012",
+     url: "https://pib.gov.in/PressReleasePage.aspx?PRID=1875824"}
+  - {month: "2022-09", value: "7.41", released_on: 2022-10-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1867095&reg=48&lang=2"}
+  - {month: "2022-08", value: "7.00", released_on: 2022-09-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1858724&reg=3&lang=2"}
+  - {month: "2022-07", value: "6.71", released_on: 2022-08-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=1851273"}
+  - {month: "2022-06", value: "7.01", released_on: 2022-07-12, base_year: "2012",
+     url: "https://www.pib.gov.in/Pressreleaseshare.aspx?PRID=1840945&reg=3&lang=2"}
+  - {month: "2022-05", value: "7.04", released_on: 2022-06-13, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=1833536"}
+  - {month: "2022-04", value: "7.79", released_on: 2022-05-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1824772&reg=48&lang=2"}
+  - {month: "2022-03", value: "6.95", released_on: 2022-04-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1816066&reg=48&lang=2"}
+  - {month: "2022-02", value: "6.07", released_on: 2022-03-14, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1805838&reg=48&lang=2"}
+  - {month: "2022-01", value: "6.01", released_on: 2022-02-14, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=1798312&reg=3&lang=2"}
+  - {month: "2021-12", value: "5.59", released_on: 2022-01-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1789391&reg=48&lang=2"}
+  - {month: "2021-11", value: "4.91", released_on: 2021-12-13, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1780967&reg=48&lang=2"}
+  - {month: "2021-10", value: "4.48", released_on: 2021-11-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=1771235"}
+  - {month: "2021-09", value: "4.35", released_on: 2021-10-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=1763254&reg=48&lang=2"}
+  - {month: "2021-08", value: "5.30", released_on: 2021-09-13, base_year: "2012",
+     url: "https://pib.gov.in/PressReleseDetailm.aspx?PRID=1754560"}
+  - {month: "2021-07", value: "5.59", released_on: 2021-08-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1745172"}
+  - {month: "2021-06", value: "6.26", released_on: 2021-07-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleseDetailm.aspx?PRID=1734814&reg=48&lang=2"}
+  - {month: "2021-05", value: "6.30", released_on: 2021-06-14, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=1726990"}
+  - {month: "2021-04", value: "4.29", released_on: 2021-05-12, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/CPI_Press_Release_April2021.pdf"}
+  - {month: "2021-03", value: "5.52", released_on: 2021-04-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleseDetailm.aspx?PRID=1711173&reg=48&lang=2"}
+  - {month: "2021-02", value: "5.03", released_on: 2021-03-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleseDetailm.aspx?PRID=1704386"}
+  - {month: "2021-01", value: "4.06", released_on: 2021-02-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1697432&reg=3&lang=2"}
+  - {month: "2020-12", value: "4.59", released_on: 2021-01-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1687967&reg=48&lang=2"}
+  - {month: "2020-11", value: "6.93", released_on: 2020-12-14, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/cpi_nov20.pdf"}
+  - {month: "2020-10", value: "7.61", released_on: 2020-11-12, base_year: "2012",
+     url: "https://mospi.gov.in/uploads/documents/CPI/Press/PR%20October%202020.pdf"}
+  - {month: "2020-09", value: "7.34", released_on: 2020-10-12, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/Press%20Statementsept20.pdf"}
+  - {month: "2020-08", value: "6.69", released_on: 2020-09-14, base_year: "2012",
+     url: "https://pib.gov.in/PressReleseDetailm.aspx?PRID=1654087"}
+  - {month: "2020-07", value: "6.93", released_on: 2020-08-13, base_year: "2012",
+     url: "https://pib.gov.in/newsite/PrintRelease.aspx?relid=214552"}
+  - {month: "2020-06", value: "6.09", released_on: 2020-07-13, base_year: "2012",
+     url: "https://mospi.gov.in/sites/default/files/press_release/CPI%20Press%20Release%20June%202020.pdf"}
+  - {month: "2020-03", value: "5.91", released_on: 2020-04-13, base_year: "2012",
+     url: "https://static.pib.gov.in/WriteReadData/userfiles/CPI_Press%20Release_March%202020.pdf"}
+  - {month: "2020-02", value: "6.58", released_on: 2020-03-12, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/PR_CPI_12mar20.pdf"}
+  - {month: "2020-01", value: "7.59", released_on: 2020-02-12, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/press_Statement_12022020.pdf"}
+  - {month: "2019-12", value: "7.35", released_on: 2020-01-13, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/cpi_pr_13jan20.pdf"}
+  - {month: "2019-11", value: "5.54", released_on: 2019-12-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1596213&reg=48&lang=2"}
+  - {month: "2019-10", value: "4.62", released_on: 2019-11-13, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/cpi_oct.pdf"}
+  - {month: "2019-09", value: "3.99", released_on: 2019-10-14, base_year: "2012",
+     url: "https://www.pib.gov.in/Pressreleaseshare.aspx?PRID=1588048&reg=3&lang=2"}
+  - {month: "2019-08", value: "3.21", released_on: 2019-09-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=1584878&reg=48&lang=2"}
+  - {month: "2019-07", value: "3.15", released_on: 2019-08-13, base_year: "2012",
+     url: "https://www.pib.gov.in/Pressreleaseshare.aspx?PRID=1581859&reg=48&lang=2"}
+  - {month: "2019-06", value: "3.18", released_on: 2019-07-12, base_year: "2012",
+     url: "https://www.pib.gov.in/newsite/PrintRelease.aspx?relid=191643&reg=48&lang=2"}
+  - {month: "2019-05", value: "3.05", released_on: 2019-06-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1574032"}
+  - {month: "2019-04", value: "2.92", released_on: 2019-05-13, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/Press_Statement_13may19.pdf"}
+  - {month: "2019-03", value: "2.86", released_on: 2019-04-12, base_year: "2012",
+     url: "https://www.pib.gov.in/newsite/PrintRelease.aspx?relid=189714"}
+  - {month: "2019-02", value: "2.57", released_on: 2019-03-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=1568674&reg=48&lang=2"}
+  - {month: "2019-01", value: "2.05", released_on: 2019-02-12, base_year: "2012",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/CPI%20PR%20Jan19.pdf"}
+  - {month: "2018-12", value: "2.19", released_on: 2019-01-14, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1559876&reg=48&lang=2"}
+  - {month: "2018-11", value: "2.33", released_on: 2018-12-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1555681&reg=48&lang=2"}
+  - {month: "2018-10", value: "3.31", released_on: 2018-11-12, base_year: "2012",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1552489&reg=48&lang=2"}
 gdp:
   - {quarter: "2026-07", value: "7.9", released_on: 2026-11-30, base_year: "2022-23",
      url: "https://www.mospi.gov.in/uploads/release_calendar/1796035887893_Press_Note_on_GDP_Estimates_for_Q2_2026-27.pdf"}
@@ -120,3 +226,39 @@ gdp:
      url: "https://static.pib.gov.in/WriteReadData/specificdocs/documents/2023/nov/doc20231130275801.pdf"}
   - {quarter: "2023-04", value: "7.8", released_on: 2023-08-31, base_year: "2011-12",
      url: "https://static.pib.gov.in/WriteReadData/specificdocs/documents/2023/aug/doc2023831247301.pdf"}
+  - {quarter: "2023-01", value: "6.1", released_on: 2023-05-31, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1928682&reg=48&lang=2"}
+  - {quarter: "2022-10", value: "4.4", released_on: 2023-02-28, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1903091&reg=48&lang=2"}
+  - {quarter: "2022-07", value: "6.3", released_on: 2022-11-30, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1880006"}
+  - {quarter: "2022-04", value: "13.5", released_on: 2022-08-31, base_year: "2011-12",
+     url: "https://static.pib.gov.in/WriteReadData/specificdocs/documents/2022/aug/doc202283198501.pdf"}
+  - {quarter: "2022-01", value: "4.1", released_on: 2022-05-31, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleaseIframePage.aspx?PRID=1829784&reg=3&lang=2"}
+  - {quarter: "2021-10", value: "5.4", released_on: 2022-02-28, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1801835&reg=48&lang=2"}
+  - {quarter: "2021-07", value: "8.4", released_on: 2021-11-30, base_year: "2011-12",
+     url: "https://static.pib.gov.in/WriteReadData/specificdocs/documents/2021/nov/doc2021113041.pdf"}
+  - {quarter: "2021-04", value: "20.1", released_on: 2021-08-31, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1750782&reg=48&lang=2"}
+  - {quarter: "2021-01", value: "1.6", released_on: 2021-05-31, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleseDetailm.aspx?PRID=1723153&reg=48&lang=2"}
+  - {quarter: "2020-10", value: "0.4", released_on: 2021-02-26, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1701180&reg=3&lang=2"}
+  - {quarter: "2020-07", value: "-7.5", released_on: 2020-11-27, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleasePage.aspx?PRID=1676486"}
+  - {quarter: "2020-04", value: "-23.9", released_on: 2020-08-31, base_year: "2011-12",
+     url: "https://pib.gov.in/PressReleasePage.aspx?PRID=1650021"}
+  - {quarter: "2020-01", value: "3.1", released_on: 2020-05-29, base_year: "2011-12",
+     url: "https://www.pib.gov.in/Pressreleaseshare.aspx?PRID=1627671&reg=48&lang=2"}
+  - {quarter: "2019-10", value: "4.7", released_on: 2020-02-28, base_year: "2011-12",
+     url: "https://www.pib.gov.in/Pressreleaseshare.aspx?PRID=1604677&reg=48&lang=2"}
+  - {quarter: "2019-07", value: "4.5", released_on: 2019-11-29, base_year: "2011-12",
+     url: "https://www.pib.gov.in/PressReleseDetailm.aspx?PRID=1594266&reg=3&lang=2"}
+  - {quarter: "2019-04", value: "5.0", released_on: 2019-08-30, base_year: "2011-12",
+     url: "https://www.mospi.gov.in/sites/default/files/press_release/PRESS_NOTE-Q1_2019-20-30.8.19.pdf"}
+  - {quarter: "2019-01", value: "5.8", released_on: 2019-05-31, base_year: "2011-12",
+     url: "https://www.pib.gov.in/pressreleaseshare.aspx?prid=1572945&reg=48&lang=2"}
+  - {quarter: "2018-10", value: "6.6", released_on: 2019-02-28, base_year: "2011-12",
+     url: "https://www.pib.gov.in/newsite/PrintRelease.aspx?relid=189027&reg=48&lang=2"}

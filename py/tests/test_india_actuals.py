@@ -28,6 +28,18 @@ def test_the_committed_list_is_valid_and_matches_the_approved_sample():
         "7.8", "8.2", "7.8", "7.8"]
 
 
+def test_the_older_releases_keep_the_first_estimate_and_the_two_lockdown_gaps():
+    rows = actuals.load(today=TODAY)
+    values = {(r.variable, r.start): str(r.value) for r in rows}
+    assert min(r.start for r in rows if r.variable == "cpi") == date(2018, 10, 1)
+    assert min(r.start for r in rows if r.variable == "gdp") == date(2018, 10, 1)
+    assert ("cpi", date(2020, 4, 1)) not in values and ("cpi", date(2020, 5, 1)) not in values
+    assert set(raw()["gaps"]["cpi"]) == {"2020-04", "2020-05"}
+    # where the next release revised the figure, the first one is kept: June 2020 (later 6.23), July 2020 (6.73)
+    assert (values["cpi", date(2020, 6, 1)], values["cpi", date(2020, 7, 1)]) == ("6.09", "6.93")
+    assert values["gdp", date(2020, 4, 1)] == "-23.9"         # later revised to -24.4
+
+
 @pytest.mark.parametrize("change, message", [
     (lambda d: d["cpi"].append(dict(d["cpi"][0])), "listed twice"),
     (lambda d: d["cpi"].pop(3), "is missing"),
@@ -47,7 +59,7 @@ def test_a_fault_refuses_the_whole_list(change, message):
 def test_a_named_gap_is_allowed():
     data = copy.deepcopy(raw())
     dropped = data["cpi"].pop(3)
-    data["gaps"]["cpi"] = {dropped["month"]: "not published"}
+    data["gaps"]["cpi"][dropped["month"]] = "not published"
     assert len(actuals.parse(data, TODAY)) == len(data["cpi"]) + len(data["gdp"])
 
 
@@ -68,7 +80,7 @@ def test_the_task_loads_once_and_logs_a_change(tmp_path):
         with psycopg.connect(ADMIN) as c:
             assert c.execute(count).fetchone()[0] == len(actuals.load(f))
         assert run(JOB, "refresh", [Test()], force=True) == 0          # nothing changed: nothing logged
-        f.write_text(f.read_text().replace('value: "5.54"', 'value: "5.55"'))
+        f.write_text(f.read_text().replace('value: "5.54"', 'value: "5.55"', 1))   # Sep 2026, the first such
         assert run(JOB, "refresh", [Test()], force=True) == 0
         with psycopg.connect(ADMIN) as c:
             old = c.execute("select old_row->>'value' from policy.actual_revision where variable = 'cpi'").fetchall()
