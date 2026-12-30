@@ -22,6 +22,17 @@ def test_packing_leaves_no_transcript_text_and_unpacking_gives_back_our_own_span
         "capital expenditure", "this year", 800, None)
 
 
+@pytest.mark.parametrize("key", sorted(readings.TEXT_KEYS))
+@pytest.mark.parametrize("blank", ["", "  \n "])
+def test_a_blank_transcript_field_packs_as_null(key, blank):
+    """T30's trial: 67 of 285 targets had `period_text` "", which refused the whole file."""
+    doc = json.loads(json.dumps(CLEAR))
+    doc["calls"][0]["guidance_extraction"]["targets"][0][key] = blank
+    packed = readings.pack(doc)
+    assert readings.problems_in(packed) == []
+    assert readings.unpack(packed["calls"][0]["guidance_extraction"], TEXT)["targets"][0][key] is None
+
+
 def test_a_quote_the_transcript_does_not_hold_is_refused():
     packed = readings.pack(CLEAR)
     with pytest.raises(readings.Unfound):
