@@ -82,6 +82,10 @@ describe("stock pay and dilution", () => {
     expect(t).toContain("No shares were bought back in this year.");
     expect(t).not.toContain("gives no count");
   });
+  it("names both causes of a blank three-year count of shares bought back: a held year or a split", () => {
+    const t = text(html([year("2023-12-31", { share_change: null, share_change_held_reason: "Held." }), year("2024-12-31"), year("2025-12-31")]));
+    expect(t).toContain("Held: Needs the shares bought back and a share count change for all three years, with no share split affecting them.");
+  });
   it("says so when the figures can't be read or there are none", () => {
     expect(text(html(null))).toContain("Couldn't load this panel.");
     expect(text(html([]))).toContain("No stock pay figures are published");

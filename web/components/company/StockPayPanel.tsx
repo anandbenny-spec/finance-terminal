@@ -33,7 +33,7 @@ type Spec = {
 const money = (value: number, currency: Currency) => formatAmount(value, currency);
 const count = (value: number) => formatSharesMillion(value);
 
-const NEEDS_ALL = "Needs all three years, with no share split between them.";
+const NEEDS_ALL = "Needs the shares bought back and a share count change for all three years, with no share split affecting them.";
 
 /** The view's reason for a count of zero reads as if none were filed; a filed zero says what it is. */
 const NONE_BOUGHT = "No shares were bought back in this year.";
