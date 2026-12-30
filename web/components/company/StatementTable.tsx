@@ -85,7 +85,7 @@ export function StatementTable({
               const state = r.ebit_derived_state === "not_applicable" ? "not_applicable" : r.ebit_derived_state === "held" ? "held" : "missing";
               return [colId(r), <EmptyFigure key={colId(r)} state={state} reason={r.ebit_derived_held_reason} />];
             }
-            if (spec.id === "pat_owners" && ownersDisagree(r)) {
+            if (spec.id === "pat_owners" && (r.owners_held || ownersDisagree(r))) {
               return [colId(r), <EmptyFigure key={colId(r)} state="held" reason={OWNERS_HELD} />];
             }
             return [colId(r), value === null ? <EmptyFigure key={colId(r)} state="missing" /> : lineValue(spec, value, currency)];

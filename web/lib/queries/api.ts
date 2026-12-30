@@ -423,6 +423,8 @@ export type CompanyFinancialRow = {
   ebit_derived_held_reason: string | null;
   ebit_derived_state: "value" | "held" | "not_applicable" | null;
   format: string | null;
+  /** 0070: profit to owners and NCI are blank because they don't add up to the profit; absent before 0070. */
+  owners_held?: boolean;
   audited: boolean | null;
   filed_at: string | null;
   /** The date SEC assigns a US filing (0057); null for an Indian filing, until filled, and before 0057 reaches the database. */

@@ -1006,7 +1006,8 @@ MARUTI_SEP22 = "INDAS_808713_5208_29102022105436_WEB.xml"      # Q2 FY23: owners
 
 @needs_fixtures
 def test_a_real_filing_whose_owners_line_doesnt_add_up_is_caught():
-    """T48: the filed line is kept as filed; the metrics, the page and the views (0070) hold it."""
+    """T48: a real file with the fault. It is stored as filed; the rule the metrics use (and 0070 and the page repeat,
+    each with its own test) flags it."""
     r = by_kind(parse("MARUTI", MARUTI_SEP22))["quarter"]
     crore = {c: int(r.values[c] // 10**7) for c in ("pat", "pat_owners")}
     assert crore == {"pat": 2112, "pat_owners": 212} and not r.values.get("pat_nci")

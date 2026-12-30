@@ -32,13 +32,13 @@ select d.id, d.entity_id, 'consolidated', '2025-01-01', '2025-03-31', 'quarter',
   from core.document d join t70 t on d.external_key = 'in-t70-' || t.tag;
 
 set local role anon;
-select case when count(*) = 4 and bool_and(pat_owners is null and pat_nci is null and pat is not null)
+select case when count(*) = 4 and bool_and(pat_owners is null and pat_nci is null and pat is not null and owners_held)
             then 'PASS ' else 'FAIL ' end || 'api: lines that do not add up are held, the profit stays'
   from api.company_financials where slug in ('in-t70-oci', 'in-t70-labour', 'in-t70-typo', 'in-t70-zero');
-select case when count(*) = 3 and bool_and(pat_owners is not null) then 'PASS ' else 'FAIL ' end
+select case when count(*) = 3 and bool_and(pat_owners is not null and not owners_held) then 'PASS ' else 'FAIL ' end
        || 'api: matching lines, rounding and banks are shown'
   from api.company_financials where slug in ('in-t70-good', 'in-t70-rounding', 'in-t70-bank');
-select case when count(*) = 1 and bool_and(pat_owners is null and pat = 1000e7) then 'PASS ' else 'FAIL ' end
+select case when count(*) = 1 and bool_and(pat_owners is null and pat = 1000e7 and not owners_held) then 'PASS ' else 'FAIL ' end
        || 'api: a row that files no owners line is left as it is'
   from api.company_financials where slug = 'in-t70-noowner';
 reset role;
