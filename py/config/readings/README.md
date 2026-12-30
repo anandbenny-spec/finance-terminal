@@ -30,13 +30,23 @@ For the calls the phone alert says are waiting. No money is spent. Nothing here 
    - A change in the level of a measure ("$10 per ton higher", "cost up by Rs 130", "a $300 million release of working
      capital") is `kind` `direction` with no figure: `value` is never a difference.
    - What is to be added, built or opened is **not** such a change: keep its figure ("450 beds by FY30", "3.5 GW more this
-     year", "100 new stores", "a target of 80,000 a month"). Choose `metric_text` and `quote` so they say it is new or added.
+     year", "100 new stores"). The page shows `metric_text` and the figure, so `metric_text` itself must say it is new or
+     added ("add", "addition", "new", "more", "another", "additional", "expansion", copied from the transcript). "Branches:
+     400" for 400 branches to be added is wrong, and the loader holds it back.
+   - A monthly or run-rate figure ("80,000 a month", "220K plus" where the call elsewhere says "2,20,000 units per month") is
+     never a quarter's or a year's total: `undated`. Search the whole call for the figure, the Q&A included.
+   - Profit "before exceptionals" (or before one-offs) is not profit after tax: `other`, or no stated figure.
+   - Growth of a dollar amount ("PAT is 145 million, up 6.7%", "7% in USD terms") is not rupee revenue or profit growth:
+     `other`, or no stated figure. Read the rupee sentence that follows.
+   - Max Healthcare's "Network" figures count partner hospitals: `scope_text` is "Network".
+   - Read the sentences after the quote for a period ("... as far as Q1 is concerned"): a dated aim isn't `undated`.
+   - A statement that describes today ("the normalised tax rate stays close to 27%") is not a target.
    - A target management raises or cuts keeps the **new figure** ("9.5 GW, now close to 8" is 8). Never `direction` for a
      revision; `direction` says which way the measure itself moves.
    - Total income is not revenue: `other`, or no stated figure. Rupees that aren't crore (per ton, per share) are `unit` `other`.
    - "Next quarter" and "next year" count from the call's date, checked against the rest of the call. "Q3 or Q4" is the
      second half, not the whole year. If the call gives two dates for one aim, `undated`.
-   - `comparison`, `growth_basis` and the period are set only when said. A run rate is not a period's total: `undated`.
+   - `comparison`, `growth_basis` and the period are set only when said.
    - A count, a multiple or a physical quantity (stores, megawatts, vehicles, "2.5x") has `unit` `other`. Without a
      unit the loader drops it.
    - The quote names the measure and gives a figure or a direction. "Momentum" or "in line with X" alone is no target.
@@ -59,6 +69,9 @@ For the calls the phone alert says are waiting. No money is spent. Nothing here 
 
 6. **Second check** (before production): a fresh session reads the same calls, checks every item, drops what it
    disputes and adds `checked_by`. It corrects by the rules of step 3, and never removes a figure except under them.
+   In the third trial the check itself caused two of the ten wrong targets, so before changing an item:
+   - never shorten a quote or rename `metric_text` in a way that loses "add", "expand by" or "per month";
+   - never give an `undated` item a period unless the speaker says it of that figure, and never of a monthly rate.
 
 7. Commit the packed file. `equity.calls_ai` loads it on its next run; the run's `session_readings` check names any
    call it left out and why.

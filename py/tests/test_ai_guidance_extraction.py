@@ -529,7 +529,7 @@ def test_a_net_debt_free_ceiling_needs_no_crore_and_a_metric_outside_the_map_is_
 
 
 def test_the_other_metric_is_kept_for_a_target_with_its_own_words_and_never_for_a_stated_figure():
-    sentence = "We expect a new plant to add 40 per cent to our volumes in FY27."
+    sentence = "We expect a new plant to make 40 per cent of our volumes in FY27."
     c = chk(one(sentence), [T(sentence, metric="other", metric_text="volumes from the new plant", value=40, unit="other")],
             [S(sentence, metric="other", value=40, unit="other")])
     assert [t["metric"] for t in c.targets] == ["other"] and c.targets[0]["not_scored_reason"] == "no_filed_figure"
@@ -587,7 +587,7 @@ def test_the_reason_a_statement_alone_decides_is_the_first_in_the_list(change, r
 
 
 def test_the_reasons_a_stored_target_carries_come_from_the_check_itself():
-    sentence = "We expect a new plant to add 40 per cent to our volumes in FY27."
+    sentence = "We expect a new plant to make 40 per cent of our volumes in FY27."
     cases = {"no_filed_figure": T(sentence, metric="other", metric_text="plant volumes", value=40, unit="other"),
              "currency": T("We will spend capital expenditure of 100 million dollars in FY27.", metric="capex", value=100,
                            unit="other", growth_basis="level"),
@@ -1066,3 +1066,141 @@ def test_growth_guidance_in_a_constant_currency_turn_is_never_scored_as_reported
     item = {"metric": "revenue_growth", "metric_text": "revenue growth", "kind": "range", "value": None, "low": 1, "high": 4, "unit": "pct"}
     assert [t["metric"] for t in chk(one(said), targets=[T(sentence, **item)]).targets] == ["other"]
     assert [t["metric"] for t in chk(one(sentence), targets=[T(sentence, **item)]).targets] == ["revenue_growth"]
+
+
+# ---------------------------------------------------------------- what the third trial (T44, 31 Dec 2026) found wrong
+def _level(quote: str, figure, **kw) -> dict:
+    return T(quote, metric="other", metric_text="capacity", value=figure, unit="other", growth_basis=None,
+             period_text=None, period_kind="undated", fiscal_year=None) | kw
+
+
+@pytest.mark.parametrize("quote, figure", [
+    ("We will add about 400 branches.", 400),
+    ("We are planning to add around 8 GW capacity.", 8),
+    ("We expect to add another 10% capacity.", 10),
+    ("We are expanding its capacity by 2.5x.", 2.5),
+    ("We will expand it by 4.1 from here.", 4.1),
+    ("We are planning the addition of 260 beds there.", 260),
+    ("We have around 4 GW more under planning.", 4),
+])
+def test_what_is_to_be_added_is_never_shown_as_the_level(quote, figure):
+    unit = "pct" if "%" in quote else "other"
+    c = chk(one(quote), [_level(quote, figure, unit=unit)])
+    assert c.targets == [] and c.drops == {"addition_as_level": 1}
+    assert chk(one(quote), [_level(quote, figure, unit=unit, metric_text="add")]).drops == {}        # the name says it
+
+
+@pytest.mark.parametrize("quote", [
+    "We will take total capacity up to 400 by then.",
+    "Additionally, we will have capacity of 400.",
+    "We need more than 400 of capacity.",
+])
+def test_a_level_is_not_taken_for_an_addition(quote):
+    assert chk(one(quote), [_level(quote, 400)]).drops == {}
+
+
+def test_a_monthly_rate_said_anywhere_in_the_call_is_never_a_periods_total():
+    said, goal = "We sell 2,20,000 units per month now.", "We are pushing exports to the 220 K plus levels in FY27."
+    call = doc((RAO, "management", said), (RAO, "management", goal))
+    dated = T(goal, metric="other", metric_text="exports", kind="floor", value=220, unit="other", growth_basis=None)
+    assert chk(call, [dated]).drops == {"rate_as_total": 1}
+    assert chk(call, [dated | {"period_kind": "undated", "fiscal_year": None}]).drops == {}           # no period claimed
+    assert chk(one(goal), [dated]).drops == {}                                                       # no rate said
+    small = "We will have 600 KT capacity in FY27."
+    call = doc((RAO, "management", "We will be at a run rate of 600 KT."), (RAO, "management", small))
+    assert chk(call, [T(small, metric="other", metric_text="capacity", value=600, unit="other")]).drops == {}
+
+
+@pytest.mark.parametrize("sentence, figure, dropped", [
+    ("Before exceptionals, net profit of Rs. 399 crores.", 399, True),
+    ("Net profit of Rs. 399 crores before exceptional items.", 399, True),
+    ("24% growth before exceptionals. 20% after.", 24, True),
+    ("24% growth before exceptionals. 20% after.", 20, False),
+    ("PBT before exceptionals was 48%. And group net profit grew 22%.", 22, False),
+])
+def test_profit_before_exceptional_items_is_never_profit_after_tax(sentence, figure, dropped):
+    rupees = "crores" in sentence
+    stated = S(sentence, metric="pat" if rupees else "pat_growth", metric_text="net profit", value=figure,
+               unit="inr" if rupees else "pct")
+    c = chk(one(sentence), stated=[stated])
+    assert c.drops == ({"before_exceptionals": 1} if dropped else {})
+
+
+@pytest.mark.parametrize("sentence, dropped", [
+    ("PAT for the quarter is 145 million, up 6.7% YoY.", True),
+    ("Our growth was 6.7% in USD terms.", True),
+    ("Profit after tax grew 6.7%, standing at INR24.7 billion.", False),
+    ("Revenue grew 6.7%, helped by better dollar realisations.", False),
+    ("Volumes were 12 million tonnes and revenue grew 6.7%.", False),
+])
+def test_dollar_growth_is_never_recorded_as_revenue_or_profit_growth(sentence, dropped):
+    metric = "pat_growth" if "PAT" in sentence or "Profit" in sentence else "revenue_growth"
+    c = chk(one(sentence), stated=[S(sentence, metric=metric, value=6.7, unit="pct", growth_basis="yoy")])
+    assert c.drops == ({"dollar_growth": 1} if dropped else {})
+
+
+def test_a_network_figure_is_not_stored_as_the_companys_own():
+    sentence = "Network operating EBITDA margin was 26.8% for the quarter."
+    item = S(sentence, metric="ebitda_margin", metric_text="operating EBITDA margin", value=26.8, unit="pct")
+    assert chk(one(sentence), stated=[item]).drops == {"network_not_company": 1}
+    assert chk(one(sentence), stated=[item | {"scope_text": "Network"}]).drops == {}
+
+
+def test_a_held_back_items_duplicate_is_held_back_too_and_the_rest_are_renumbered():
+    b = "We will have 400 branches."
+    c_, d = "We will add about 400 branches, yes.", "We will have 90 offices."
+    call = doc(*((RAO, "management", s) for s in (c_, b, d)))
+    items = [_level(s, n, metric_text=m) for s, n, m in ((c_, 400, "branches"), (b, 400, "branches"), (d, 90, "offices"))]
+    c = chk(call, items + [items[2] | {"quote": d}])
+    assert [t["metric_text"] for t in c.targets] == ["offices", "offices"]
+    assert c.drops["addition_as_level"] == 2 and c.targets[1]["duplicate_of"] == 0
+    assert [t["citation_no"] for t in c.targets] == [1, 2] and [p for p, _ in c.citations] == ["/targets/0", "/targets/1"]
+
+
+# What the review of PR 748 found: right phrasings that must stay, and the same mistakes in other words.
+@pytest.mark.parametrize("sentence", [
+    "We sold 1.2 million vehicles and revenue grew 12%.",
+    "We shipped 5 million metric tonnes and revenue grew 12%.",
+    "Revenue grew 12% across 450 million subscribers.",
+])
+def test_a_count_in_millions_is_not_dollars(sentence):
+    assert chk(one(sentence), stated=[S(sentence, metric="revenue_growth", value=12, unit="pct")]).drops == {}
+
+
+@pytest.mark.parametrize("sentence", ["Our dollar revenue grew 6.7% year on year.", "USD revenue grew 6.7%."])
+def test_dollar_revenue_is_dollar_growth(sentence):
+    c = chk(one(sentence), stated=[S(sentence, metric="revenue_growth", value=6.7, unit="pct")])
+    assert c.drops == {"dollar_growth": 1}
+
+
+@pytest.mark.parametrize("quote, figure", [
+    ("Value-added products will be 400 of our lines.", 400),
+    ("We will add capacity and reach 400 stores.", 400),
+    ("We target 500 or more stores.", 500),
+    ("This is another year in which we reach 400.", 400),
+])
+def test_common_phrasings_are_not_additions(quote, figure):
+    assert chk(one(quote), [_level(quote, figure)]).drops == {}
+
+
+@pytest.mark.parametrize("quote", [
+    "We will add about Rs. 400 crores of capacity.",
+    "We will add INR400 crores of capacity.",
+    "We will add in FY27 about 400 branches.",
+    "We will have 400 branches more by then.",
+])
+def test_an_addition_in_other_words_is_still_one(quote):
+    answer = {"targets": [_level(quote, 400)], "stated_figures": []}                       # as a session reading reads "INR400"
+    assert check(answer, one(quote), METRICS, session_reading=True).drops == {"addition_as_level": 1}
+
+
+@pytest.mark.parametrize("said", [
+    "We make 80,000 cars a month.",
+    "We make 80,000 two-wheelers per month.",
+    "Our monthly run rate is Rs 80,000 today.",
+])
+def test_a_rate_is_read_with_its_noun_or_currency_between(said):
+    goal = "We will reach 80,000 in FY27."
+    call = doc((RAO, "management", said), (RAO, "management", goal))
+    t = T(goal, metric="other", metric_text="reach", value=80000, unit="other", growth_basis=None)
+    assert chk(call, [t]).drops == {"rate_as_total": 1}
