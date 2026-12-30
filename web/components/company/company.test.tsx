@@ -171,6 +171,14 @@ describe("the Financials tab", () => {
     const insurer = text(html(base({ company: company({ valuation_family: "insurer" }), financials: { financials: rows, metrics: [], promoter: [] } })));
     expect(insurer).not.toContain("Profit attributable to owners");
   });
+  // Regression (Grok's figures check, 30 Dec 2026): earnings per share filed before a split sat beside figures after it.
+  it("says which split or bonus the filed earnings per share isn't adjusted for, only when it falls inside the periods shown", () => {
+    const rows = [financial("quarter", "2026-06-30", { eps_basic: 5.51 }), financial("quarter", "2025-09-30", { eps_basic: 22.47 })];
+    const shown = (ex_date: string) =>
+      text(html(base({ financials: { financials: rows, metrics: [], promoter: [] }, actions: [action({ kind: "split", ex_date })] })));
+    expect(shown("2026-01-14")).toContain("isn't adjusted for the change in share count on 14 Jan 2026");
+    expect(shown("2025-09-01")).not.toContain("isn't adjusted for the change in share count");
+  });
   it("renders the basis toggle in the path and falls back, with a note, to the basis that has rows", () => {
     const out = html(base());
     expect(out).toContain('href="/companies/tcs/financials/standalone"');
