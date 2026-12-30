@@ -154,6 +154,17 @@ describe("the figures", () => {
     expect(t).toContain("p. 8 ↗");
   });
 
+  it("names a figure outside the metric map by the speaker's words, never \"Other\"", () => {
+    const other = { metric: "other", metric_label: "Other" };
+    const t = text(html(calls({ figures: [
+      figure("target", { ...other, metric_text: "net interest margin", scope_text: null }),
+      figure("target", { ...other, metric_text: "corporate loans", scope_text: "Corporate loans", citation_no: 2 }),
+    ] })));
+    expect(t).toContain("Net interest margin 26% to 28%");
+    expect(t).toContain("Corporate loans 26% to 28%");
+    expect(t).not.toContain("Other");
+  });
+
   it("says no measurable targets were found, and shows no page where the view has none", () => {
     const c = calls({ figures: [figure("stated", { page_first: null, page_last: null, page_url: null })], pages: [] });
     const out = html(c);
