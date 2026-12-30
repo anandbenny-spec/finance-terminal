@@ -101,6 +101,8 @@ select slug, name, market, currency, period_start, period_end,
               then 'The filing data gives no count of shares bought back.'
             when basis_found = 'year_end' and differ
               then 'The year-end and cover page share counts move too differently to rely on either.'
+            when basis_found = 'cover_page' and stray
+              then 'A cover page share count is out of line with the filings either side of it.'
             when share_basis is distinct from 'year_end'
               then 'Year-end share counts aren''t filed, so the change can''t be matched to the buyback.'
             else 'The share count fell by more than the shares bought back, so this measure doesn''t apply.'
