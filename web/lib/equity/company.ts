@@ -241,6 +241,11 @@ export function cashYears(metrics: readonly CompanyMetricRow[]): { end: string; 
     .map(([end, basis]) => ({ end, basis }));
 }
 
+/** The Stock Pay and Dilution panel's years: the latest three fiscal years, newest first. */
+export function stockPayYears<Row extends { period_end: string }>(rows: readonly Row[]): Row[] {
+  return [...rows].sort((a, b) => (a.period_end < b.period_end ? 1 : -1)).slice(0, 3);
+}
+
 /** True where a family's EV-based figures do not apply (Brief §6.3; the views also say so per row). */
 export function isLender(family: string | null | undefined): boolean {
   return family === "lender" || family === "insurer";

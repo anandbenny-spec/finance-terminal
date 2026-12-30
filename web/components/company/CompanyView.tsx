@@ -23,6 +23,7 @@ import { PromoterPanel } from "@/components/company/PromoterPanel";
 import { KpiChangesPanel } from "@/components/company/KpiChangesPanel";
 import { SegmentChangesPanel } from "@/components/company/SegmentChangesPanel";
 import { StatementTable } from "@/components/company/StatementTable";
+import { StockPayPanel } from "@/components/company/StockPayPanel";
 import { ValueChainPanel } from "@/components/company/value-chain/ValueChainPanel";
 import { TabError } from "@/components/company/TabError";
 import { filedDates, metricDate } from "@/components/company/us/filedDates";
@@ -63,6 +64,7 @@ import {
   priceData,
   sourceLineFor,
   splitActions,
+  stockPayYears,
   tabsFor,
   type Basis,
   type LineSpec,
@@ -94,7 +96,8 @@ const BANK_LINES: LineSpec[] = [
 const latest = (dates: (string | null | undefined)[]): string | null => dates.filter((d): d is string => Boolean(d)).sort().at(-1) ?? null;
 
 /** The day of the newest filing among the rows, in the filing's market (lib/format.ts `filingDay`). */
-const lastFiled = (rows: readonly CompanyFinancialRow[]): string | null => latest(rows.map((r) => filingDay(r.filed_at, r.market, r.filing_date)));
+type FiledRow = Pick<CompanyFinancialRow, "period_end" | "filed_at" | "filing_date" | "market">;
+const lastFiled = (rows: readonly FiledRow[]): string | null => latest(rows.map((r) => filingDay(r.filed_at, r.market, r.filing_date)));
 
 function BasisToggle({ slug, basis, available }: { slug: string; basis: Basis; available: Basis[] }) {
   return (
@@ -343,7 +346,7 @@ function UsFinancials({ data, basis: asked, freshness }: { data: Ok; basis: Basi
   const TASKS = tasksFor("US");
   const rows = financials.financials;
   const { basis, fellBack } = chooseBasis(rows, asked);
-  const foot = (shown: readonly CompanyFinancialRow[]): ReactNode => {
+  const foot = (shown: readonly FiledRow[]): ReactNode => {
     const filed = lastFiled(shown);
     return (
       <Foot
@@ -412,6 +415,12 @@ function UsFinancials({ data, basis: asked, freshness }: { data: Ok; basis: Basi
         currency={company.currency}
         footer={foot(cash)}
         emptyText="No cash flow statement is published for this company yet."
+      />
+      <StockPayPanel
+        rows={financials.stockPay ?? null}
+        financials={rows}
+        currency={company.currency}
+        footer={foot(stockPayYears(financials.stockPay ?? []))}
       />
       <ActionsPanel
         upcoming={upcoming}

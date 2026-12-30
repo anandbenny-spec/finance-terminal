@@ -6,6 +6,7 @@ import {
   EN_DASH,
   MINUS,
   NOT_APPLICABLE,
+  formatSharesMillion,
   NOT_AVAILABLE,
   NOT_AVAILABLE_LABEL,
   formatAxisChange,
@@ -466,5 +467,14 @@ describe("the command bar's cells (K-07, #585)", () => {
     expect(formatDurationMs(2400)).toBe("2.4 s");
     expect(formatDurationMs(12345)).toBe("12.3 s");
     expect(() => formatDurationMs(-1)).toThrow(RangeError);
+  });
+});
+
+describe("share counts", () => {
+  it("shows shares in millions, a change with its sign", () => {
+    expect(formatSharesMillion(15_115_823_000)).toBe("15,115.8 mn");
+    expect(formatSharesMillion(3_200_000, true)).toBe("+3.2 mn");
+    expect(formatSharesMillion(-45_100_000, true)).toBe("−45.1 mn");
+    expect(formatSharesMillion(null)).toBe(NOT_AVAILABLE);
   });
 });
