@@ -144,7 +144,7 @@ def opening_ic(c: mx.Calc, book: mx.Book, basis: str, opening: date) -> Decimal:
 
 
 US = assemble.Lines(
-    calc=UsCalc, ebit=ebit, ebit_name="operating_income", ebit_words="operating income", debt=debt, cash_inv=cash,
+    calc=UsCalc, ebit=ebit, ebit_name="operating_income", ebit_line="operating_income", ebit_words="operating income", debt=debt, cash_inv=cash,
     cash_words="cash and cash equivalents", opening_ic=opening_ic, debt_label=DEBT_LABEL, filings=FILINGS,
     columns=(*st.COLUMNS, "operating_income"),
     cap_source=f"market capitalisation at the latest close ({SOURCE_PRICE}; equity.metrics)",

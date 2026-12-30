@@ -54,6 +54,7 @@ The shareholding filing counts a partly paid share as a whole one, so its total 
 from __future__ import annotations
 
 import calendar
+import functools
 import statistics
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -240,6 +241,22 @@ def load_breaks(path: Path | None = None) -> dict[str, list[Break]]:
     return out
 
 
+@functools.cache
+def load_new_footing(path: Path | None = None) -> dict[str, tuple[date, ...]]:
+    """The curated `new_footing` rows of structural_breaks.yaml by company slug: the first quarter end that leaves out
+    (or takes in) the business a mid-year change moved. A malformed row fails the run."""
+    p = path or CONFIG / "structural_breaks.yaml"
+    out: dict[str, tuple[date, ...]] = {}
+    for i, r in enumerate((yaml.safe_load(p.read_text("utf-8")) or {}).get("new_footing") or []):
+        if not all(str(r.get(k) or "").strip() for k in ("company", "first_quarter_end", "evidence")):
+            raise ValueError(f"{p.name} new_footing[{i}]: needs company, first_quarter_end and evidence")
+        end = date.fromisoformat(str(r["first_quarter_end"]))
+        if end != month_end(end):
+            raise ValueError(f"{p.name} new_footing[{i}]: {end} isn't a month end, which the metrics' periods are")
+        out[str(r["company"])] = (*out.get(str(r["company"]), ()), end)
+    return out
+
+
 # ---------------------------------------------------------------------------------------- periods and lines
 def month_end(d: date, months: int = 0) -> date:
     """The month end `months` after d's month."""
@@ -262,7 +279,8 @@ class Held(Exception):
 class Book:
     """A company's financials rows, the latest filed for each basis, period kind and period end."""
 
-    def __init__(self, fins: list[Fin]):
+    def __init__(self, fins: list[Fin], new_from: list[date] | tuple = ()):
+        self.new_from = list(new_from)         # the curated first quarter ends on a new footing (`load_new_footing`)
         self.rows: dict[tuple[str, str, date], Fin] = {}
         for f in fins:
             k = (f.basis, f.kind, f.end)
@@ -271,6 +289,19 @@ class Book:
 
     def get(self, basis: str, kind: str, end: date) -> Fin | None:
         return self.rows.get((basis, kind, end))
+
+    def represented(self, basis: str, col: str, share: Decimal) -> list[date]:
+        """The year ends whose `col` isn't the sum of the four quarters filed in that year: the company re-presented
+        figures inside it (#675's three: Tata Motors PV after its demerger, Coal India moving levies into revenue, Adani
+        Ports after absorbing a subsidiary), so its early quarters and everything before them are on the old footing."""
+        out = []
+        for _, _, end in sorted(k for k in self.rows if k[0] == basis and k[1] == "year"):
+            year = self.rows[(basis, "year", end)].values.get(col)
+            qs = [self.get(basis, "quarter", month_end(end, -3 * i)) for i in range(4)]
+            parts = [None if q is None else q.values.get(col) for q in qs]
+            if year is not None and None not in parts and years_apart(year, parts, share):
+                out.append(end)
+        return out
 
     def ends(self, kind: str, *, where=None) -> list[date]:
         return sorted({e for (_, k, e), f in self.rows.items() if k == kind and (where is None or where(f))})
@@ -289,6 +320,39 @@ def carries(fmt: str, col: str) -> bool:
     sec = st.section(fmt)
     return any(col in sec.get(part, {}) for part in ("duration", "cash_flow", "instant", "ratios")) \
         or col in ("paid_up_capital", "face_value", "shares_outstanding")
+
+
+YEAR_FLOOR = Decimal(10_000_000)          # ₹1 cr, or 2% of the year's figure if larger
+YEAR_SHARE = Decimal("0.02")
+GROWTH_SHARE = Decimal("0.01")            # tighter for year-on-year growth: HUL's and ITC's demergers are under 2%, and move
+                                          # growth by points while barely moving a sum of revenue
+
+
+def years_apart(year: Decimal, quarters: list[Decimal], share: Decimal = YEAR_SHARE) -> bool:
+    """A year's figure isn't its four quarters' sum (also `equity.statements`' `year_quarters` warnings)."""
+    return abs(sum(quarters) - year) > max(YEAR_FLOOR, abs(year) * share)
+
+
+def _mixes(book: Book, year_end: date, rows: list[Fin]) -> bool:
+    """Whether `rows` hold both footings of the change that the year to `year_end` reveals. Where the record names the
+    first quarter on the new footing inside that year (a mid-year demerger or spin-off), earlier period ends are old and
+    that one onwards new. A filing date can't say: 3M's March 2024 quarter was filed after its spin-off and still
+    includes the business, Tata Motors PV's September 2025 one was filed after its demerger and doesn't. With nothing
+    recorded (Coal India moved levies into revenue at the year end), the year's own end divides them."""
+    cut = next((d for d in book.new_from if month_end(year_end, -12) < d <= year_end), year_end)
+    return len({r.end < cut for r in rows}) > 1
+
+
+def same_footing(c: Calc, book: Book, basis: str, rows: list[Fin], *cols: str,
+                 share: Decimal = YEAR_SHARE) -> None:
+    """Hold a figure that sets `rows`' periods side by side (a sum, a growth rate) when they straddle a change that
+    made a year's `cols` differ from its four quarters."""
+    for col in cols:
+        for end in book.represented(basis, col, share):
+            if _mixes(book, end, rows):
+                c.extra["represented_year"] = {"period_end": end.isoformat(), "line": col}
+                raise Held(f"The quarters of the year to {end:%B %Y} don't add up to that year's {LINES.get(col, col)}, "
+                           "so figures before and after the change aren't comparable.")
 
 
 class Calc:
@@ -393,7 +457,7 @@ class Out:
 def compute(d: Data, rules: Rules) -> list[Value]:
     """Every metric of one company, sorted by key, period kind, period end and basis."""
     out = Out()
-    book = Book(d.fins)
+    book = Book(d.fins, load_new_footing().get(d.company.slug, ()))
     na = NON_OPERATING.get(d.company.family)
     _flows(out, book, na)
     _years(out, book, d, na)
@@ -437,7 +501,11 @@ def ttm(book: Book, end: date, *, where=None) -> tuple[str, list[Fin]]:
     return basis, qs
 
 
-def _flow_metrics(out: Out, kind: str, end: date, basis: str, rows: list[Fin] | None, held: str | None,
+TTM_FOOTING = {"revenue": ("revenue",), "ebit_derived": ("pbt",), "ebit_margin": ("revenue", "pbt"),
+               "net_margin": ("revenue",)}      # the TTM figures a re-presented line holds, and the lines that show it
+
+
+def _flow_metrics(out: Out, book: Book, kind: str, end: date, basis: str, rows: list[Fin] | None, held: str | None,
                   na: str | None) -> None:
     """ebit_derived, ebit_margin, net_margin and effective_tax for one period (and revenue, pat_owners for TTM)."""
     def run(key, fn):
@@ -447,7 +515,11 @@ def _flow_metrics(out: Out, kind: str, end: date, basis: str, rows: list[Fin] | 
         if held:
             out.na(key, basis, kind, end, held)
             return
-        out.put(key, basis, kind, end, lambda c: fn(c, rows))
+        def value(c):
+            if kind == "ttm":
+                same_footing(c, book, basis, rows, *TTM_FOOTING.get(key, ()))
+            return fn(c, rows)
+        out.put(key, basis, kind, end, value)
 
     def margin(num):
         def f(c, rows):
@@ -477,13 +549,13 @@ def _flows(out: Out, book: Book, na: str | None) -> None:
     for kind in ("quarter", "year"):
         for end in book.ends(kind):
             basis = book.basis_at(kind, end)
-            _flow_metrics(out, kind, end, basis, [book.get(basis, kind, end)], None, na)
+            _flow_metrics(out, book, kind, end, basis, [book.get(basis, kind, end)], None, na)
     for end in book.ends("quarter"):
         try:
             basis, rows = ttm(book, end)
-            _flow_metrics(out, "ttm", end, basis, rows, None, na)
+            _flow_metrics(out, book, "ttm", end, basis, rows, None, na)
         except Held as h:
-            _flow_metrics(out, "ttm", end, book.basis_at("quarter", end), None, h.reason, na)
+            _flow_metrics(out, book, "ttm", end, book.basis_at("quarter", end), None, h.reason, na)
 
 
 def _growth(out: Out, book: Book, key: str, col: str, kind: str, end: date) -> None:
@@ -494,6 +566,8 @@ def _growth(out: Out, book: Book, key: str, col: str, kind: str, end: date) -> N
         earlier = book.get(basis, kind, month_end(end, -12))
         if earlier is None:
             raise Held("The same period a year earlier isn't filed on the same basis.")
+        if col == "revenue":
+            same_footing(c, book, basis, [earlier, cur], col, share=GROWTH_SHARE)
         now, then = c.take(cur, col), c.take(earlier, col)
         if then <= 0:
             raise Held("The figure a year earlier isn't positive.")
@@ -536,6 +610,7 @@ def _cagr(c: Calc, book: Book, basis: str, fy: Fin, n: int, breaks: list[Break])
     base = book.get(basis, "year", base_end)
     if base is None:
         raise Held("The window lacks filed financial-year figures.")
+    same_footing(c, book, basis, [base, fy], "revenue")
     a, b = c.take(fy, "revenue"), c.take(base, "revenue")
     if a <= 0 or b <= 0:
         raise Held("Revenue isn't positive at both ends of the window.")
@@ -1183,7 +1258,7 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
         e = out.put("ev", bs_basis, M, t, ev)
         ev_held = out.held("ev", bs_basis, M, t)
 
-        def over(name, fn, nonpos):
+        def over(name, fn, line, nonpos):
             def f(c):
                 if e is None:
                     raise Held(ev_held)
@@ -1191,14 +1266,15 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
                 if tt_basis != bs_basis:
                     raise Held("The balance sheet and the last four quarters are on different bases.")
                 c.extra["ev"] = str(e)
+                same_footing(c, book, tt_basis, rows, line)
                 den = _sum(c, rows, fn, name)
                 if den <= 0:
                     raise Held(nonpos)
                 return ratio(e, den)
             return f
-        out.put("ev_ebit_ttm", bs_basis, M, t, over("ebit_derived", _ebit,
+        out.put("ev_ebit_ttm", bs_basis, M, t, over("ebit_derived", _ebit, "pbt",
                                                      "EBIT over the last four quarters is zero or negative."))
-        out.put("ev_sales_ttm", bs_basis, M, t, over("revenue", _col("revenue"),
+        out.put("ev_sales_ttm", bs_basis, M, t, over("revenue", _col("revenue"), "revenue",
                                                       "Revenue over the last four quarters is zero or negative."))
 
     out.put("dividend_yield", "none", M, t, lambda c: _dividend_yield(c, d, p))

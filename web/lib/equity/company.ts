@@ -413,6 +413,37 @@ export function epsNote(actions: readonly CorporateActionRow[], shown: readonly 
   return `Earnings per share is as filed for each period and isn't adjusted for the change in share count on ${dates.map(formatDate).join(" and ")}, so periods before and after it may not compare.`;
 }
 
+const REPRESENTED_SHARE = { revenue: 0.01, pbt: 0.02 } as const;
+const REPRESENTED_FLOOR = 10_000_000;
+
+/** A year whose revenue or profit before tax isn't its four quarters' sum was re-presented part of the way through (a
+ * demerger, a merger, levies moved into revenue: #675's Tata Motors PV, Adani Ports and Coal India), so the filed periods
+ * on either side don't compare. `rows` is every period of the basis; the note covers the years that fall inside what is
+ * shown. The shares are ft/equity/metrics.py's: 1% of revenue (`GROWTH_SHARE`), 2% of profit (`YEAR_SHARE`). */
+export function representedNote(rows: readonly CompanyFinancialRow[], shown: readonly CompanyFinancialRow[]): string | null {
+  const basis = shown[0]?.basis;
+  const oldest = shown.at(-1)?.period_end;
+  if (!basis || !oldest) return null;
+  const quarters = new Map(rows.filter((r) => r.basis === basis && r.period_kind === "quarter").map((r) => [r.period_end.slice(0, 7), r]));
+  const ends = rows
+    .filter((year) => year.basis === basis && year.period_kind === "year" && year.period_end > oldest)
+    .filter((year) => {
+      const [y, m] = year.period_end.split("-").map(Number) as [number, number];
+      const four = [0, 3, 6, 9].map((back) => quarters.get(new Date(Date.UTC(y, m - 1 - back, 1)).toISOString().slice(0, 7)));
+      return (["revenue", "pbt"] as const).some((line) => {
+        const total = year[line];
+        const parts = four.map((q) => q?.[line] ?? null);
+        if (total === null || parts.includes(null)) return false;
+        const sum = parts.reduce<number>((a, b) => a + Number(b), 0);
+        return Math.abs(sum - Number(total)) > Math.max(REPRESENTED_FLOOR, Math.abs(Number(total)) * REPRESENTED_SHARE[line]);
+      });
+    })
+    .map((year) => year.period_end)
+    .sort();
+  if (ends.length === 0) return null;
+  return `In the year${ends.length > 1 ? "s" : ""} to ${ends.map(formatDate).join(" and ")}, the four quarters don't add up to the year's figure, as can happen after a demerger, a merger or a change in presentation. Figures from then and earlier may not compare.`;
+}
+
 export const OWNERS_HELD = "The filing's profit attributable to owners doesn't agree with its profit for the period.";
 
 /** Owners' share plus non-controlling interests isn't the profit, in a format where it must be: one of the filed lines

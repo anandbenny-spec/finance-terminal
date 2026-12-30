@@ -15,3 +15,24 @@ breaks:
     announcement: "HDFC Bank: Disclosure under Regulation 30 of the SEBI (LODR) Regulations, 2015 (Composite Scheme of Amalgamation of HDFC Investments, HDFC Holdings and HDFC Limited into HDFC Bank effective 1 July 2023)"
     announced: 2023-07-01
     link: https://archives.nseindia.com/corporate/HDFCBANK_01072023073519_SEEffectiveDateJuly12023.pdf
+
+# The first quarter on the new footing where a change fell inside a financial year (#675, #751), read by
+# `load_new_footing`. Only for a year whose revenue isn't its four quarters' sum; without a row, the year's end divides
+# old from new. Each end is the month end the metrics use (J&J's quarter to 1 Oct 2023 is 2023-09-30). Curated from the stored filings' figures (31 Dec 2026): the gap between the year and its quarters is
+# what the earlier quarters carry. Filing dates don't settle it, so none is used.
+new_footing:
+  - company: tmpv
+    first_quarter_end: 2025-09-30
+    evidence: "Revenue falls from ₹1,04,407 cr (Jun 2025) to ₹72,349 cr (Sep 2025), filed after the demerger; FY2026 is ₹16,729 cr below its quarters, one quarter's commercial vehicles."
+  - company: hindunilvr
+    first_quarter_end: 2025-12-31
+    evidence: "FY2026 is ₹1,079 cr below its quarters, about two quarters of ice cream (Jun and Sep 2025)."
+  - company: itc
+    first_quarter_end: 2024-12-31
+    evidence: "FY2025 is ₹1,425 cr below its quarters, about two quarters of hotels (Jun and Sep 2024)."
+  - company: us-mmm
+    first_quarter_end: 2024-06-30
+    evidence: "Revenue falls from $8,003 mn (Mar 2024) to $6,255 mn (Jun 2024); FY2024 is $1,987 mn below its quarters, one quarter of the spun-off health care business."
+  - company: us-jnj
+    first_quarter_end: 2023-09-30
+    evidence: "Revenue falls from $25,530 mn (Jul 2023) to $21,351 mn (Oct 2023); FY2023 is $7,863 mn below its quarters, two quarters of consumer health."

@@ -5,7 +5,7 @@ runner.
 The filings are in data/fixtures/equity (the private fixtures repo; the tests skip without it, and CI checks it out).
 No NSE data is kept in this repo (CLAUDE.md §4)."""
 import functools
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import boto3
@@ -183,10 +183,19 @@ def test_ttm_revenue_at_march_2026_agrees_with_the_fy2026_year_row():
             if abs(gap) > 400_000:
                 gaps[(symbol, basis)] = gap
     assert gaps == FILER_GAPS
-    for symbol in DEMERGED_FY2026:        # the restated year differs, as it should
-        assert abs(values(symbol)[("revenue", "consolidated", "ttm", end)].value
-                   - next(f for f in fins(symbol) if f.basis == "consolidated" and f.kind == "year"
-                          and f.end == end).values["revenue"]) > 400_000
+    for symbol in DEMERGED_FY2026:        # the restated year differs, so the sum across the change is held (#675)
+        year = next(f for f in fins(symbol) if f.basis == "consolidated" and f.kind == "year" and f.end == end)
+        parts = [f.values["revenue"] for f in fins(symbol) if f.basis == "consolidated" and f.kind == "quarter"
+                 and D(2025, 6, 30) <= f.end <= end]
+        assert len(parts) == 4 and mx.years_apart(year.values["revenue"], parts, mx.GROWTH_SHARE)
+        v = values(symbol)
+        g = v[("revenue_yoy", "consolidated", "year", end)]
+        assert g.value is None and g.held.startswith("The quarters of the year to March 2026 don't add up"), symbol
+        t = v[("revenue", "consolidated", "ttm", end)]
+        if mx.years_apart(year.values["revenue"], parts):                 # 5% for TMPV: the sum is held too
+            assert t.value is None and t.held.startswith("The quarters of the year to March 2026"), symbol
+        else:                                                             # under 2% for HUL: the sum stands
+            assert t.value == sum(parts), symbol
 
 
 @needs_fixtures
@@ -963,3 +972,113 @@ def test_the_production_guard_holds_a_scheduled_run_until_the_first_recorded_one
     with psycopg.connect(JOB, autocommit=True) as db:
         due = _task(EquityMetrics, "test.equity_metrics_never_ran").due(db, "weekly")
     assert not due.due and "first recorded run" in due.reason
+
+
+# ---------------------------------------------------------------------------------------------- re-presented years (#675)
+def presented(revenue_in_year: int) -> list[mx.Fin]:
+    """Twelve quarters of 100 revenue (Jun 2023 to Mar 2026) and their years; FY2026's filed revenue is as given. With
+    460, its quarters (400) were filed on an older footing than the year, as Coal India's were."""
+    rows = []
+    for i in range(12):
+        end = mx.month_end(D(2023, 6, 30), 3 * i)
+        values = {k: Decimal(v) for k, v in (("revenue", 100), ("pbt", 20), ("pbt_before_exceptional", 20),
+                                              ("finance_cost", 1), ("other_income", 1), ("share_of_associates", 0),
+                                              ("tax", 5), ("pat_owners", 15), ("pat", 15))}
+        values = {k: v * 1_000_000_000 for k, v in values.items()}
+        rows.append(mx.Fin(100 + i, "consolidated", "quarter", mx.month_end(end, -3), end, values, {}, "ind_as"))
+    for i, y in enumerate((2022, 2023, 2024, 2025, 2026)):
+        rev = revenue_in_year if y == 2026 else 400
+        values = {"revenue": rev, "pbt": 80, "pbt_before_exceptional": 80, "finance_cost": 4, "other_income": 4,
+                  "share_of_associates": 0, "tax": 20, "pat_owners": 60, "pat": 60}
+        values = {k: Decimal(v) * 1_000_000_000 for k, v in values.items()}
+        rows.append(mx.Fin(i + 1, "consolidated", "year", D(y - 1, 4, 1), D(y, 3, 31), values, {}, "ind_as"))
+    return rows
+
+
+def test_growth_and_sums_across_a_re_presented_year_are_held():
+    v = values("X", rows=presented(460))
+
+    def at(key, kind, end):
+        return v[(key, "consolidated", kind, end)]
+
+    for key, kind, end in (("revenue_yoy", "year", D(2026, 3, 31)), ("revenue_yoy", "quarter", D(2026, 3, 31)),
+                           ("revenue_cagr_3y", "year", D(2026, 3, 31)), ("revenue", "ttm", D(2026, 3, 31)),
+                           ("net_margin", "ttm", D(2026, 3, 31)),
+                           ("ebit_margin", "ttm", D(2026, 3, 31))):
+        got = at(key, kind, end)
+        assert got.value is None and got.held.startswith("The quarters of the year to March 2026 don't add up"), key
+        assert got.inputs["represented_year"] == {"period_end": "2026-03-31", "line": "revenue"}
+    # untouched: what stays on the old footing, what compares profit, and a figure from one period alone
+    assert at("revenue_yoy", "year", D(2025, 3, 31)).value == 0
+    assert at("revenue_yoy", "quarter", D(2025, 12, 31)).value == 0
+    assert at("revenue", "ttm", D(2025, 12, 31)).value == 400_000_000_000
+    assert at("pat_owners_yoy", "year", D(2026, 3, 31)).value == 0
+    assert at("ebit_derived", "ttm", D(2026, 3, 31)).value is not None      # pre-tax profit does add up
+    assert at("net_margin", "year", D(2026, 3, 31)).value is not None
+
+
+def test_a_small_gap_holds_the_growth_rate_but_not_the_sum():
+    v = values("X", rows=presented(406))                                     # 1.5% apart
+    g = v[("revenue_yoy", "consolidated", "year", D(2026, 3, 31))]
+    assert g.value is None and g.held.startswith("The quarters of the year to March 2026 don't add up")
+    assert v[("revenue", "consolidated", "ttm", D(2026, 3, 31))].value == 400_000_000_000
+
+
+def test_a_year_within_its_quarters_allowance_holds_nothing():
+    v = values("X", rows=presented(404))                                     # 1% of 404 is more than the 4 apart
+    assert v[("revenue_yoy", "consolidated", "year", D(2026, 3, 31))].value is not None
+    assert v[("revenue", "consolidated", "ttm", D(2026, 3, 31))].value == 400_000_000_000
+
+
+def test_a_recorded_first_new_quarter_divides_old_from_new():
+    """3M's and Tata Motors PV's shape: the quarters before the recorded one carry the business since gone, whenever
+    they were filed. Later quarters compare with each other; anything setting an old quarter beside a new one is held."""
+    rows = []
+    for i in range(14):                                                  # Jun 2023 to Sep 2026
+        end = mx.month_end(D(2023, 6, 30), 3 * i)
+        filed = datetime.combine(end, datetime.min.time(), UTC) + timedelta(days=40)
+        rows.append(mx.Fin(100 + i, "consolidated", "quarter", mx.month_end(end, -3), end,
+                           {"revenue": Decimal(160 if end < D(2025, 9, 30) else 100) * 1_000_000_000}, {}, "ind_as",
+                           filed))
+    for i, (y, rev) in enumerate(((2024, 640), (2025, 640), (2026, 400))):
+        rows.append(mx.Fin(i + 1, "consolidated", "year", D(y - 1, 4, 1), D(y, 3, 31),
+                           {"revenue": Decimal(rev) * 1_000_000_000}, {}, "ind_as"))
+    v = values("TMPV", rows=rows)                                        # its row in structural_breaks.yaml
+
+    def at(key, kind, end):
+        return v[(key, "consolidated", kind, end)]
+
+    assert at("revenue_yoy", "quarter", D(2026, 9, 30)).value == 0       # both new
+    assert at("revenue_yoy", "quarter", D(2025, 6, 30)).value == 0       # both old
+    for end in (D(2026, 6, 30), D(2026, 9, 30)):
+        assert at("revenue", "ttm", end).value == 400_000_000_000, end
+    for key, kind, end in (("revenue_yoy", "quarter", D(2025, 9, 30)), ("revenue_yoy", "quarter", D(2025, 12, 31)),
+                           ("revenue_yoy", "quarter", D(2026, 6, 30)), ("revenue_yoy", "year", D(2026, 3, 31)),
+                           ("revenue", "ttm", D(2025, 9, 30)), ("revenue", "ttm", D(2026, 3, 31))):
+        got = at(key, kind, end)
+        assert got.value is None and got.held.startswith("The quarters of the year to March 2026"), (key, end, got)
+
+
+def test_the_recorded_first_new_quarters_are_the_reviewed_ones():
+    assert mx.load_new_footing() == {"tmpv": (D(2025, 9, 30),), "hindunilvr": (D(2025, 12, 31),),
+                                     "itc": (D(2024, 12, 31),), "us-mmm": (D(2024, 6, 30),),
+                                     "us-jnj": (D(2023, 9, 30),)}
+
+
+def test_3m_s_quarter_filed_after_its_spin_off_is_still_old():
+    """The quarter to March 2024 was filed on 30 Apr 2024, after the 1 April spin-off, with the business in it (dev's
+    stored revenue, $ mn)."""
+    revenue = {D(2023, 3, 31): 8031, D(2023, 6, 30): 8325, D(2023, 9, 30): 8312, D(2023, 12, 31): 8013,
+               D(2024, 3, 31): 8003, D(2024, 6, 30): 6255, D(2024, 9, 30): 6294, D(2024, 12, 31): 6010,
+               D(2025, 3, 31): 5954}
+    rows = [mx.Fin(100 + i, "consolidated", "quarter", mx.month_end(end, -3), end, {"revenue": Decimal(v) * 1_000_000}, {}, "us",
+                   datetime.combine(end, datetime.min.time(), UTC) + timedelta(days=30))
+            for i, (end, v) in enumerate(revenue.items())]
+    rows += [mx.Fin(y, "consolidated", "year", D(y, 1, 1), D(y, 12, 31), {"revenue": Decimal(v) * 1_000_000}, {}, "us")
+             for y, v in ((2023, 32681), (2024, 24575))]
+    book = mx.Book(rows, mx.load_new_footing()["us-mmm"])
+    q = functools.partial(book.get, "consolidated", "quarter")
+    for pair in ([q(D(2024, 3, 31)), q(D(2025, 3, 31))], [q(D(2024, 3, 31)), q(D(2024, 12, 31))]):
+        with pytest.raises(mx.Held):
+            mx.same_footing(mx.Calc(), book, "consolidated", pair, "revenue", share=mx.GROWTH_SHARE)
+    mx.same_footing(mx.Calc(), book, "consolidated", [q(D(2024, 6, 30)), q(D(2025, 3, 31))], "revenue")

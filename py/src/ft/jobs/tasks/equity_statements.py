@@ -37,14 +37,13 @@ from pathlib import Path
 from ft.equity import statements as st
 from ft.equity import universe as u
 from ft.equity.guard import equity_due
+from ft.equity.metrics import years_apart
 from ft.jobs.due import Due
 from ft.jobs.runner import Check, Context, Task
 from ft.jobs.tasks import register
 
 SHOWN = 12
 FAILED_SHARE = Decimal("0.05")
-YEAR_FLOOR = Decimal(10_000_000)          # ₹1 cr, or 2% of the year's profit if larger
-YEAR_SHARE = Decimal("0.02")
 YEAR_LINES = (("revenue", "revenue"), ("pbt", "pre-tax profit"), ("tax", "tax"))
 REFERENCE_ENV = "FT_EQUITY_REFERENCE"
 REFERENCE_DEFAULT = Path(__file__).resolve().parents[5] / "data" / "fixtures" / "equity" / "audit" / "reference_values.csv"
@@ -120,7 +119,7 @@ def year_differences(rows: list[tuple]) -> tuple[list[str], int]:
         if year is None or len(quarters) != 4 or None in quarters:
             continue
         n += 1
-        if abs(sum(quarters) - year) > max(YEAR_FLOOR, abs(year) * YEAR_SHARE):
+        if years_apart(year, quarters):
             out.append(f"{slug} {end.isoformat()} {basis}")
     return out, n
 

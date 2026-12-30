@@ -60,6 +60,7 @@ class Lines:
     ebit: Callable = mx._ebit                 # (calc, row) -> EBIT
     ebit_name: str = "ebit_derived"
     ebit_words: str = "derived EBIT"
+    ebit_line: str = "pbt"                   # the filed line that shows a re-presented year in EBIT
     debt: Callable = mx._debt                 # (calc, row) -> borrowings
     cash_inv: Callable = mx._cash_inv         # (calc, row) -> cash (and investments)
     cash_words: str = "cash and investments"
@@ -245,7 +246,7 @@ class _Frame:
 
 
 def _frame(s: Stored, as_of: date) -> _Frame:
-    book = mx.Book(s.fins)
+    book = mx.Book(s.fins, mx.load_new_footing().get(s.company.slug, ()))
     caps = [k[3] for k in s.metrics if k[0] == "market_cap" and k[2] == "market" and k[3] <= as_of]
     t = max(caps) if caps else None
     upto = t or as_of
@@ -287,31 +288,35 @@ def company_inputs(s: Stored, as_of: date, lines: Lines = INDIA) -> Company:
     cap = market("market_cap", "money", lines.cap_source, "Market capitalisation isn't stored.")
     beta = market("beta_bottom_up", "beta", lines.beta_source, "The bottom-up beta isn't stored.")
 
-    def ttm_sum(fn, name):
+    def ttm_sum(fn, name, line):
         def f(c):
             if ttm_rows is None:
                 raise mx.Held(ttm_held)
             c.extra["basis"] = basis
+            mx.same_footing(c, book, basis, ttm_rows, line)
             return mx._sum(c, ttm_rows, fn, name)
         return f
 
     revenue_ttm = figure("money", f"revenue over the last four quarters ({filings})",
-                         ttm_sum(mx._col("revenue"), "revenue"), q_end)
+                         ttm_sum(mx._col("revenue"), "revenue", "revenue"), q_end)
     ebit_ttm = figure("money", f"{lines.ebit_words} over the last four quarters ({filings})",
-                      ttm_sum(lines.ebit, lines.ebit_name), q_end)
+                      ttm_sum(lines.ebit, lines.ebit_name, lines.ebit_line), q_end)
 
-    def three(fn, name):
+    def three(fn, name, line=None):
         def f(c):
             c.extra["basis"] = basis
-            return mx._sum(c, years.need(), fn, name)
+            rows = years.need()
+            if line:
+                mx.same_footing(c, book, basis, rows, line)
+            return mx._sum(c, rows, fn, name)
         return f
 
     def opening_ic(c, f):
         return lines.opening_ic(c, book, basis, mx.month_end(f.end, -12))
 
     src = f"over the last three financial years ({filings})"
-    revenue_3fy = figure("money", f"revenue {src}", three(mx._col("revenue"), "revenue"), fy_end)
-    ebit_3fy = figure("money", f"{lines.ebit_words} {src}", three(lines.ebit, lines.ebit_name), fy_end)
+    revenue_3fy = figure("money", f"revenue {src}", three(mx._col("revenue"), "revenue", "revenue"), fy_end)
+    ebit_3fy = figure("money", f"{lines.ebit_words} {src}", three(lines.ebit, lines.ebit_name, lines.ebit_line), fy_end)
     tax_3fy = figure("money", f"tax expense {src}", three(mx._col("tax"), "tax"), fy_end)
     pbt_3fy = figure("money", f"profit before tax {src}", three(mx._col("pbt"), "pbt"), fy_end)
     capital_3fy = figure("money", f"invested capital at the start of each of the last three financial years "

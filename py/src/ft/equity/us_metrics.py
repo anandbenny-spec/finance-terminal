@@ -87,7 +87,7 @@ def breaks(actions: list[mx.Action]) -> list[mx.Break]:
 def compute(d: mx.Data) -> list[mx.Value]:
     """Every metric of one US company, sorted as India's."""
     out = UsOut()
-    book = mx.Book(d.fins)
+    book = mx.Book(d.fins, mx.load_new_footing().get(d.company.slug, ()))
     na = mx.NON_OPERATING.get(d.company.family)
     ebit_na = None if any(f.values.get("operating_income") is not None for f in d.fins) else ui.NO_OPERATING_INCOME
     _flows(out, book, na, ebit_na)
@@ -97,11 +97,15 @@ def compute(d: mx.Data) -> list[mx.Value]:
     return sorted(out.values.values(), key=lambda v: (v.key, v.period_kind, v.period_end, v.basis))
 
 
+TTM_FOOTING = {"revenue": ("revenue",), "ebit_derived": ("operating_income",),
+               "ebit_margin": ("revenue", "operating_income"), "net_margin": ("revenue",)}
+
+
 def _ebit_sum(c, rows):
     return mx._sum(c, rows, ui.ebit, "ebit_derived")
 
 
-def _flow_metrics(out: UsOut, kind: str, end: date, basis: str, rows: list[mx.Fin] | None, held: str | None,
+def _flow_metrics(out: UsOut, book: mx.Book, kind: str, end: date, basis: str, rows: list[mx.Fin] | None, held: str | None,
                   na: str | None, ebit_na: str | None) -> None:
     def run(key, fn):
         if na and key in mx.OPERATING_ONLY:
@@ -113,7 +117,11 @@ def _flow_metrics(out: UsOut, kind: str, end: date, basis: str, rows: list[mx.Fi
         if held:
             out.na(key, basis, kind, end, held)
             return
-        out.put(key, basis, kind, end, lambda c: fn(c, rows))
+        def value(c):
+            if kind == "ttm":
+                mx.same_footing(c, book, basis, rows, *TTM_FOOTING.get(key, ()))
+            return fn(c, rows)
+        out.put(key, basis, kind, end, value)
 
     def margin(num):
         def f(c, rows):
@@ -143,13 +151,13 @@ def _flows(out: UsOut, book: mx.Book, na: str | None, ebit_na: str | None) -> No
     for kind in ("quarter", "year"):
         for end in book.ends(kind):
             basis = book.basis_at(kind, end)
-            _flow_metrics(out, kind, end, basis, [book.get(basis, kind, end)], None, na, ebit_na)
+            _flow_metrics(out, book, kind, end, basis, [book.get(basis, kind, end)], None, na, ebit_na)
     for end in book.ends("quarter"):
         try:
             basis, rows = mx.ttm(book, end)
-            _flow_metrics(out, "ttm", end, basis, rows, None, na, ebit_na)
+            _flow_metrics(out, book, "ttm", end, basis, rows, None, na, ebit_na)
         except mx.Held as h:
-            _flow_metrics(out, "ttm", end, book.basis_at("quarter", end), None, h.reason, na, ebit_na)
+            _flow_metrics(out, book, "ttm", end, book.basis_at("quarter", end), None, h.reason, na, ebit_na)
 
 
 def _sales_to_capital(c, book, basis, fy, opening):
@@ -311,7 +319,7 @@ def _market(out: UsOut, book: mx.Book, d: mx.Data, na: str | None, ebit_na: str 
         e = out.put("ev", bs_basis, M, t, ev)
         ev_held = out.held("ev", bs_basis, M, t)
 
-        def over(name, fn, nonpos):
+        def over(name, fn, line, nonpos):
             def f(c):
                 if e is None:
                     raise mx.Held(ev_held)
@@ -319,6 +327,7 @@ def _market(out: UsOut, book: mx.Book, d: mx.Data, na: str | None, ebit_na: str 
                 if tt_basis != bs_basis:
                     raise mx.Held("The balance sheet and the last four quarters are on different bases.")
                 c.extra["ev"] = str(e)
+                mx.same_footing(c, book, tt_basis, rows, line)
                 den = mx._sum(c, rows, fn, name)
                 if den <= 0:
                     raise mx.Held(nonpos)
@@ -327,10 +336,10 @@ def _market(out: UsOut, book: mx.Book, d: mx.Data, na: str | None, ebit_na: str 
         if ebit_na:
             out.na("ev_ebit_ttm", bs_basis, M, t, ebit_na)
         else:
-            out.put("ev_ebit_ttm", bs_basis, M, t, over("ebit_derived", ui.ebit,
+            out.put("ev_ebit_ttm", bs_basis, M, t, over("ebit_derived", ui.ebit, "operating_income",
                                                         "Operating income over the last four quarters is zero or "
                                                         "negative."))
-        out.put("ev_sales_ttm", bs_basis, M, t, over("revenue", mx._col("revenue"),
+        out.put("ev_sales_ttm", bs_basis, M, t, over("revenue", mx._col("revenue"), "revenue",
                                                       "Revenue over the last four quarters is zero or negative."))
 
     out.put("dividend_yield", "none", M, t, lambda c: _dividend_yield(c, d, p))
