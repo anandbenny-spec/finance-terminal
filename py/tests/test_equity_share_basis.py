@@ -254,6 +254,20 @@ def test_a_us_split_on_the_dividend_s_own_ex_date_holds_the_yield():
     assert y.value == Decimal("0.125")
 
 
+def test_a_us_spin_off_after_a_dividend_holds_the_yield():
+    """Honeywell, 29 Jun 2026: Yahoo's 1907:2000 "split" folds a spin-off and a 1-for-2 reverse split, so earlier
+    dividends (1.19, per old share) summed against the new share's price gave 1.6%. Held, applied factor or not."""
+    t = D(2026, 6, 30)
+    div = mx.Action("us-x-dividend-2026-05-04", "dividend", D(2026, 5, 4), dps=Decimal(10))
+    spin = mx.Action("us-x-other-2026-06-29", "other", D(2026, 6, 29), factor=None, status="held")
+    for s_ in (spin, replace(spin, factor=Decimal("0.95"), status="applied"), replace(spin, ex_date=div.ex_date)):
+        y = us(us_rows(), t, [div, s_])[("dividend_yield", "market", t)]
+        assert y.value is None and y.held == um.SPIN_OFF_DIVIDEND_HELD, s_
+    before = replace(spin, ex_date=D(2026, 5, 3))              # every dividend is already per the new share
+    y = us(us_rows(), t, [div, before])[("dividend_yield", "market", t)]
+    assert y.value == Decimal("0.125") and y.held is None
+
+
 def test_the_share_count_still_takes_only_actions_after_the_filing_s_period_end():
     """Finding 2's fix is the dividend's alone: a bonus on the period end is already in the filed count."""
     t = D(2026, 4, 30)
