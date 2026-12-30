@@ -54,6 +54,7 @@ The shareholding filing counts a partly paid share as a whole one, so its total 
 from __future__ import annotations
 
 import calendar
+import functools
 import statistics
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -240,6 +241,22 @@ def load_breaks(path: Path | None = None) -> dict[str, list[Break]]:
     return out
 
 
+@functools.cache
+def load_new_footing(path: Path | None = None) -> dict[str, tuple[date, ...]]:
+    """The curated `new_footing` rows of structural_breaks.yaml by company slug: the first quarter end that leaves out
+    (or takes in) the business a mid-year change moved. A malformed row fails the run."""
+    p = path or CONFIG / "structural_breaks.yaml"
+    out: dict[str, tuple[date, ...]] = {}
+    for i, r in enumerate((yaml.safe_load(p.read_text("utf-8")) or {}).get("new_footing") or []):
+        if not all(str(r.get(k) or "").strip() for k in ("company", "first_quarter_end", "evidence")):
+            raise ValueError(f"{p.name} new_footing[{i}]: needs company, first_quarter_end and evidence")
+        end = date.fromisoformat(str(r["first_quarter_end"]))
+        if end != month_end(end):
+            raise ValueError(f"{p.name} new_footing[{i}]: {end} isn't a month end, which the metrics' periods are")
+        out[str(r["company"])] = (*out.get(str(r["company"]), ()), end)
+    return out
+
+
 # ---------------------------------------------------------------------------------------- periods and lines
 def month_end(d: date, months: int = 0) -> date:
     """The month end `months` after d's month."""
@@ -262,8 +279,8 @@ class Held(Exception):
 class Book:
     """A company's financials rows, the latest filed for each basis, period kind and period end."""
 
-    def __init__(self, fins: list[Fin], breaks: list[Break] | tuple = ()):
-        self.breaks = list(breaks)
+    def __init__(self, fins: list[Fin], new_from: list[date] | tuple = ()):
+        self.new_from = list(new_from)         # the curated first quarter ends on a new footing (`load_new_footing`)
         self.rows: dict[tuple[str, str, date], Fin] = {}
         for f in fins:
             k = (f.basis, f.kind, f.end)
@@ -317,15 +334,13 @@ def years_apart(year: Decimal, quarters: list[Decimal], share: Decimal = YEAR_SH
 
 
 def _mixes(book: Book, year_end: date, rows: list[Fin]) -> bool:
-    """Whether `rows` hold both footings of the change that the year to `year_end` reveals. Where the record dates a
-    demerger or merger inside that year, a period filed before it is on the old footing and one filed after it on the
-    new (Tata Motors PV's June 2025 quarter included commercial vehicles; September's, filed after the demerger, didn't).
-    With no dated change (Coal India moved levies into revenue at the year end), the year's own end divides them."""
-    cuts = [b.effective for b in book.breaks if month_end(year_end, -12) < b.effective <= year_end]
-    if cuts and all(r.filed_at is not None for r in rows):
-        return len({r.filed_at.date() < max(cuts) for r in rows}) > 1
-    ends = [r.end for r in rows]
-    return min(ends) < year_end <= max(ends)
+    """Whether `rows` hold both footings of the change that the year to `year_end` reveals. Where the record names the
+    first quarter on the new footing inside that year (a mid-year demerger or spin-off), earlier period ends are old and
+    that one onwards new. A filing date can't say: 3M's March 2024 quarter was filed after its spin-off and still
+    includes the business, Tata Motors PV's September 2025 one was filed after its demerger and doesn't. With nothing
+    recorded (Coal India moved levies into revenue at the year end), the year's own end divides them."""
+    cut = next((d for d in book.new_from if month_end(year_end, -12) < d <= year_end), year_end)
+    return len({r.end < cut for r in rows}) > 1
 
 
 def same_footing(c: Calc, book: Book, basis: str, rows: list[Fin], *cols: str,
@@ -442,7 +457,7 @@ class Out:
 def compute(d: Data, rules: Rules) -> list[Value]:
     """Every metric of one company, sorted by key, period kind, period end and basis."""
     out = Out()
-    book = Book(d.fins, d.breaks)
+    book = Book(d.fins, load_new_footing().get(d.company.slug, ()))
     na = NON_OPERATING.get(d.company.family)
     _flows(out, book, na)
     _years(out, book, d, na)
@@ -1317,7 +1332,7 @@ def dividends_against_cash(d: Data) -> tuple[date, Decimal] | None:
     statement says were paid. The standalone statement where it has the line: the consolidated one also counts what
     subsidiaries paid their other shareholders. A filing whose face value can't be right gives no share count. Returns
     (year end, ratio), or None where the two can't be compared."""
-    book = Book(d.fins, d.breaks)
+    book = Book(d.fins)
 
     def paid(f: Fin) -> bool:
         return bool(f.values.get("dividends_paid"))

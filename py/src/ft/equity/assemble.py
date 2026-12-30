@@ -246,7 +246,7 @@ class _Frame:
 
 
 def _frame(s: Stored, as_of: date) -> _Frame:
-    book = mx.Book(s.fins, s.breaks)
+    book = mx.Book(s.fins, mx.load_new_footing().get(s.company.slug, ()))
     caps = [k[3] for k in s.metrics if k[0] == "market_cap" and k[2] == "market" and k[3] <= as_of]
     t = max(caps) if caps else None
     upto = t or as_of

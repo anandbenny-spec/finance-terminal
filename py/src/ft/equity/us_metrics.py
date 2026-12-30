@@ -87,7 +87,7 @@ def breaks(actions: list[mx.Action]) -> list[mx.Break]:
 def compute(d: mx.Data) -> list[mx.Value]:
     """Every metric of one US company, sorted as India's."""
     out = UsOut()
-    book = mx.Book(d.fins, d.breaks)
+    book = mx.Book(d.fins, mx.load_new_footing().get(d.company.slug, ()))
     na = mx.NON_OPERATING.get(d.company.family)
     ebit_na = None if any(f.values.get("operating_income") is not None for f in d.fins) else ui.NO_OPERATING_INCOME
     _flows(out, book, na, ebit_na)
