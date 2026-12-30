@@ -42,6 +42,7 @@ import {
   DEBT_NOTE,
   PROFIT_NOTE,
   epsNote,
+  representedNote,
   NOT_COVERED_US,
   PERIODS,
   PNL_LINES,
@@ -210,7 +211,7 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
   const none = "No filed statements are published for this company yet.";
   const profitNote = (shown: readonly CompanyFinancialRow[]): ReactNode => {
     const eps = epsNote(actions, shown, data.today);
-    const text = [family === "insurer" ? null : PROFIT_NOTE, eps].filter(Boolean).join(" ");
+    const text = [family === "insurer" ? null : PROFIT_NOTE, eps, representedNote(rows, shown)].filter(Boolean).join(" ");
     return text || undefined;
   };
   return (

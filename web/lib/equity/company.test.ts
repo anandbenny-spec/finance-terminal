@@ -2,6 +2,7 @@
 // when the day's change and the earlier prices are held back, and how corporate actions are grouped.
 import { describe, expect, it } from "vitest";
 import {
+  representedNote,
   basisOf, chooseBasis, companyHref, dayChange, DEFAULT_VIEW, metricByPeriod, pathParam, periodsOf, PERIODS, pickMetric, priceData, sourceLineFor,
   splitActions, tabOf, tabParam, TABS, viewParam,
 } from "@/lib/equity/company";
@@ -196,5 +197,26 @@ describe("the company page's addresses", () => {
       const [, , , ...path] = companyHref("tcs", tab, view).split("/");
       expect(pathParam(path)?.tab).toBe(tab);
     }
+  });
+});
+
+describe("representedNote (#675)", () => {
+  const rows = (yearRevenue: number) => [
+    { ...financial("year", "2026-03-31"), revenue: yearRevenue, pbt: 80 },
+    ...["2025-06-30", "2025-09-30", "2025-12-31", "2026-03-31"].map((end) => ({ ...financial("quarter", end), revenue: 100_000_000_000, pbt: 20 })),
+  ];
+
+  it("names the year whose quarters don't add up to it, above both the quarters and the years", () => {
+    const all = rows(460_000_000_000);
+    const quarters = all.slice(1).reverse();
+    expect(representedNote(all, quarters)).toContain("for the year to 31 Mar 2026");
+    expect(representedNote(all, [all[0]!, { ...financial("year", "2025-03-31") }])).toContain("31 Mar 2026");
+  });
+
+  it("says nothing when they add up, or when the change is older than everything shown", () => {
+    const all = rows(400_000_000_000);
+    expect(representedNote(all, all.slice(1).reverse())).toBeNull();
+    const apart = rows(460_000_000_000);
+    expect(representedNote(apart, [{ ...financial("quarter", "2026-06-30") }])).toBeNull();
   });
 });
