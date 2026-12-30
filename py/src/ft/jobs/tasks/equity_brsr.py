@@ -154,7 +154,8 @@ class EquityBrsr(DocumentJob):
         # F3-02 (#496): the bucket is listed once, before the first file is fetched (discovery's lists are small and are
         # recorded whatever the stop says); each new file stored is added as it comes. A bucket that can't be listed holds.
         fetcher = ctx.fetcher
-        self.stop = StorageStop(lambda: fetcher.storage(), dc.load_calls_config().raw_storage_hold_mb)
+        levels = dc.load_calls_config()
+        self.stop = StorageStop(lambda: fetcher.storage(), levels.raw_storage_hold_mb, levels.r2_raw_storage_hold_mb)
         h = super().fetch(ctx)
         self.checked_filings = len(h.candidates)
         if self.stop_held:                                    # the run's annotation: counts and sizes only

@@ -280,6 +280,11 @@ gh workflow run watch.yml --repo anandbenny-spec/finance-terminal -f target=prod
 
 ### 5.9 When the bucket nears 850 MB
 
+**Since 30 Dec 2026 (#164) dev stores its raw files in Cloudflare R2; production still uses Supabase Storage**
+(`py/config/storage.yaml`). A job writing to R2 warns at **3,400 MB** and stops new transcript and BRSR files at
+**3,800 MB** (`r2_raw_storage_stop_mb`, `r2_raw_storage_hold_mb`), so both buckets stay inside R2's free 10 GB. The R2
+client also stops itself at 30,000 writes or 150,000 reads in one run. The levels below are Supabase's.
+
 The raw bucket holds every stored source file: earnings-call PDFs, NSE replies, filings, and the Fed and RBI documents.
 Supabase's Free plan allows 1 GB of file storage per project. Two levels in `py/config/equity/calls.yaml` watch it, both in MB
 of stored objects (1 MB = 1,048,576 bytes): a warning at **850 MB** (`raw_storage_stop_mb`; Plan 04b P5, #265) and a hard stop
@@ -326,17 +331,13 @@ order by 3 desc;
 
 **The three exits.** Each is the owner's decision (`CLAUDE.md` §7); a session does not take one alone.
 
-1. **Cloudflare R2.** New raw files go to R2. Every stored object is copied, checked by hash and kept in Supabase as well.
-   - *State:* built, parked and unmerged: branch `claude/2b-01-r2` (#164). Merging it changes nothing until a target's line in
-     `py/config/storage.yaml` (the branch adds the file) is flipped, and that happens only after the copy verifies with
-     0 mismatches.
-   - *Needs:* a Cloudflare account and buckets, two bucket-scoped tokens, and eight GitHub secrets (`R2_ENDPOINT`,
-     `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and the same four with a `DEV_` prefix), possibly a payment
-     method. A session merges `main` into the branch first: it was 9 days behind on 8 Nov, and `ft/storage.py` is on every
-     job's path.
-   - *Buys:* new files stop counting against the 1 GB. *The catch:* one more service to keep alive with no subscription,
-     which is why it was parked (30 Oct and 8 Nov 2026). Deleting the Supabase copies afterwards is a separate, irreversible
-     decision.
+1. **Cloudflare R2** (chosen on 30 Dec 2026). New raw files go to R2. Every stored object is copied by the manual
+   `r2-copy` workflow, checked by hash and kept in Supabase as well.
+   - *State:* dev switched; production switches after its own copy verifies with 0 mismatches.
+   - *Needs:* the eight GitHub secrets (`R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and the
+     same four with a `DEV_` prefix). Rotate them like the Storage keys, with a new bucket-scoped token in Cloudflare.
+   - *Buys:* new files stop counting against the 1 GB. Deleting the Supabase copies afterwards is a separate,
+     irreversible decision.
 2. **A higher stop.** Raise `raw_storage_stop_mb` (the warning) or `raw_storage_hold_mb` (the stop; it must stay above the
    warning) in `py/config/equity/calls.yaml` in a pull request.
    - *Needs:* the owner's word, with the reason written next to the line (it loosens a check).

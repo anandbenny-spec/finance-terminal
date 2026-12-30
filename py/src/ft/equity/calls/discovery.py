@@ -78,6 +78,8 @@ class CallsConfig:
     raw_storage_stop_mb: int     # the stop for a project's stored raw files
     call_text_integrity_slices: int   # equity.call_text re-reads one of this many slices of the unchanged calls in each run
     raw_storage_hold_mb: int          # F3-02 (#387): at or over it, no new transcript file is fetched or stored
+    r2_raw_storage_stop_mb: int       # the same two levels where the files go to R2 (#164)
+    r2_raw_storage_hold_mb: int
 
 
 def load_calls_config(path: Path = CALLS_CONFIG) -> CallsConfig:
@@ -85,10 +87,14 @@ def load_calls_config(path: Path = CALLS_CONFIG) -> CallsConfig:
     slices = int(doc["call_text_integrity_slices"])
     if slices < 1:
         raise ValueError("call_text_integrity_slices must be at least 1")
-    warn, hold = int(doc["raw_storage_stop_mb"]), int(doc["raw_storage_hold_mb"])
-    if hold <= warn:
-        raise ValueError("raw_storage_hold_mb must be above raw_storage_stop_mb: the warning comes first")
-    return CallsConfig(doc["history_from"], str(doc["first_pages_from"]), warn, slices, hold)
+    levels = []
+    for prefix in ("", "r2_"):
+        warn, hold = int(doc[f"{prefix}raw_storage_stop_mb"]), int(doc[f"{prefix}raw_storage_hold_mb"])
+        if hold <= warn:
+            raise ValueError(f"{prefix}raw_storage_hold_mb must be above {prefix}raw_storage_stop_mb: the warning comes first")
+        levels += [warn, hold]
+    warn, hold, r2_warn, r2_hold = levels
+    return CallsConfig(doc["history_from"], str(doc["first_pages_from"]), warn, slices, hold, r2_warn, r2_hold)
 
 
 def window_start(since: date | None, latest_stored: datetime | None, *, backfill: bool = False,

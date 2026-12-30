@@ -104,6 +104,8 @@ class StoredObject:
 
 
 class Storage:
+    backend = "supabase"       # "r2" on a client made by r2_from_env; the storage stops follow it
+
     def __init__(self, endpoint_url: str, bucket: str, access_key_id: str, secret_access_key: str,
                  region: str = "auto", prefix: str = "raw"):
         self.bucket, self.prefix = bucket, prefix
@@ -134,6 +136,7 @@ class Storage:
     def r2_from_env(cls, e: Mapping[str, str] | None = None) -> Storage:
         e = os.environ if e is None else e
         st = cls(e["R2_ENDPOINT"], e["R2_BUCKET"], e["R2_ACCESS_KEY_ID"], e["R2_SECRET_ACCESS_KEY"], "auto")
+        st.backend = "r2"
         st.budget = OperationBudget()
         st._s3.meta.events.register("before-call.s3", st.budget)
         return st
@@ -236,7 +239,7 @@ class StorageStop:
     task stores is added with `add()`, so the answer stays current through the run without listing again. A bucket that can't
     be listed holds new files: the stop fails closed, with its own message."""
 
-    def __init__(self, storage: Storage | Callable[[], Storage] | None, stop_mb: int):
+    def __init__(self, storage: Storage | Callable[[], Storage] | None, stop_mb: int, r2_stop_mb: int | None = None):
         if stop_mb <= 0:
             raise ValueError("stop_mb must be positive")
         self.stop_mb = stop_mb
@@ -245,6 +248,8 @@ class StorageStop:
         try:
             st = storage() if callable(storage) else storage
             if st is not None:
+                if r2_stop_mb and getattr(st, "backend", "supabase") == "r2":   # the store this run really writes to
+                    self.stop_mb = r2_stop_mb
                 self.at_start = int(st.stored_bytes()[1])
         except Exception:                                      # noqa: BLE001 - any failure to list means "unknown": hold
             self.at_start = None
