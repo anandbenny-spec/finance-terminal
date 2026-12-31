@@ -30,7 +30,8 @@ Join, for each issue:
 - Every run then reads each stored size text again (`_resize`), so a fix to the reader reaches listed issues too,
   and holds `issue_rupees` when it is below the issue's final subscription book at the band's low end, when it is
   outside 0.89 to 1.12 of (book + anchor shares named in the text) x final price, or when it differs by more than 1%
-  from a total the text states beside its only named part.
+  from a total the text states beside its only named part (or can't be compared with it). A held size takes its parts
+  and total with it.
 
 Store. One row per (symbol, opened). A re-run changes nothing (raw file ids are refreshed only with a real change).
 Withdrawn issues are not inserted; a stored one is marked withdrawn. A postponed issue updates its unlisted row of the
@@ -394,13 +395,19 @@ def off_anchor(rupees: Decimal | None, offered: Decimal | None, anchor: Decimal 
     return not ANCHOR_RANGE[0] <= ratio <= ANCHOR_RANGE[1]
 
 
-def off_total(size: dt.IssueSize) -> bool:
-    """True when the text names a total and only one part, and the two differ by more than 1%."""
+def off_total(size: dt.IssueSize, price: Decimal | None) -> bool:
+    """True when the text names a total and only one part, and the two differ by more than 1% or can't be compared.
+    Like figures are compared as written; rupees against shares, with the shares valued at the final price."""
     part = size.fresh if size.kind == "fresh_only" else size.ofs if size.kind == "ofs_only" else None
-    if part is None or size.total is None:
+    total = size.total
+    if part is None or total is None:
         return False
-    return any(a is not None and b is not None and abs(a - b) > b / 100
-               for a, b in ((part.rupees, size.total.rupees), (part.shares, size.total.shares)))
+    if part.shares is not None and total.shares is not None:
+        a, b = part.shares, total.shares
+    else:
+        a, b = (x.rupees if x.rupees is not None else None if price is None or x.shares is None else x.shares * price
+                for x in (part, total))
+    return a is None or b is None or abs(a - b) > b / 100
 
 
 def overlaps(a: tuple[date, date | None], b: tuple[date | None, date | None]) -> bool:
@@ -785,7 +792,8 @@ class IpoIssues(Task):
 
     def _resize(self, tx) -> int:
         """Read every stored size text again, so a better reader also reaches the issues whose detail record isn't
-        fetched again, and hold any size that doesn't fit the issue's own figures (N/A, named in the run): below its
+        fetched again, and hold any size that doesn't fit the issue's own figures (size and parts N/A, named in the
+        run): below its
         subscription book, far from the book plus the anchor shares, or against the text's own total."""
         cols = ("split_kind", "fresh_shares", "fresh_rupees", "ofs_shares", "ofs_rupees", "total_shares",
                 "total_rupees", "issue_rupees")
@@ -807,11 +815,11 @@ class IpoIssues(Task):
                 why = f"below its book of {offered:f} shares at {low:f}"
             elif off_anchor(want["issue_rupees"], offered, anchor := dt.anchor_shares(text), price):
                 why = f"far from {offered:f} book and {anchor:f} anchor shares at {price:f}"
-            elif want["issue_rupees"] is not None and off_total(size):
+            elif want["issue_rupees"] is not None and off_total(size, price):
                 why = "differs from the total the text states"
             if why:
                 self.result["held_sizes"].append(f"{symbol}: size {want['issue_rupees']:f} {why}")
-                want["issue_rupees"] = None
+                want.update({c: None for c in cols if c != "split_kind"})     # nor the parts it was built from
             if [want[c] for c in cols] == old:
                 continue
             tx.execute(f"update ipo.issue set {', '.join(f'{c} = %s' for c in cols)} where id = %s",

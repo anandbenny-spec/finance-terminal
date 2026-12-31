@@ -311,8 +311,17 @@ def test_a_size_far_from_its_book_and_anchor_shares_is_held_either_way():
     assert not ii.off_anchor(fits * 2, DEC("10000000"), None, DEC("100"))              # no anchor count: no claim
     assert dt.anchor_shares("Anchor portion of Rs. 45000 million") is None
     assert dt.anchor_shares("Anchor portion of Equity shares 2,85,04,761") == DEC("28504761")
-    assert ii.off_total(dt.parse_issue_size("Public issue of Rs. 900 million comprising Offer for Sale of Rs. 400 million"))
-    assert not ii.off_total(dt.parse_issue_size("Public issue of Rs. 400 million comprising Offer for Sale of Rs. 400 million"))
+    def held(text, price="50"):
+        return ii.off_total(dt.parse_issue_size(text), DEC(price))
+    assert held("Public issue of Rs. 900 million comprising Offer for Sale of Rs. 400 million")
+    assert not held("Public issue of Rs. 400 million comprising Offer for Sale of Rs. 400 million")
+    # A total in rupees beside a part in shares, the usual form of the dropped amount.
+    assert held("Public issue of Rs. 500 million plus Offer for Sale of 4,000,000 equity shares")
+    assert not held("Public issue of Rs. 200 million comprising Offer for Sale of 4,000,000 equity shares")
+    assert not held("Initial Public offer of 72,00,000 equity shares comprising of an Offer for Sale of up to "
+                    "72,00,000 Equity Shares")
+    assert ii.off_total(dt.parse_issue_size("Public issue of Rs. 500 million plus Offer for Sale of 4,000,000 "
+                                            "equity shares"), None)                     # can't be compared
 
 
 @pytest.mark.db
@@ -342,7 +351,9 @@ def test_a_listed_issues_size_is_read_again_from_its_stored_text_and_held_when_b
     assert tr[0] == "success", tr[3] or tr[2]
     held = checks(tr)["size_fits_book"]
     assert not held["passed"] and "ZQALPHA" in held["detail"]
-    assert issues()["ZQALPHA"]["issue_rupees"] is None and issues()["ZQALPHA"]["split_kind"] == "both"
+    a = issues()["ZQALPHA"]
+    assert a["issue_rupees"] is None and a["split_kind"] == "both"
+    assert (a["fresh_shares"], a["fresh_rupees"], a["ofs_shares"]) == (None, None, None)
 
     # Too large for its book plus the anchor shares its text names: below_book can't see this one.
     q("""update ipo.issue set size_text = 'Offer for Sale of 1,000,000 Equity Shares (Including Anchor portion of 100,000 Equity Shares)'
