@@ -5,7 +5,10 @@ runs GitHub started on its schedule (ops.job_run.trigger = 'schedule'). A manual
 
 The rules run against a fake world first (no database, so they run anywhere), then against the test database, where
 the query reads ops.job_run's trigger."""
+import inspect
+import re
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -15,6 +18,7 @@ from conftest import dsn
 from ft.jobs import config, due
 from ft.jobs.run import refresh_force
 from ft.jobs.runner import Task
+from ft.jobs.tasks import registry
 
 NY, IST = ZoneInfo("America/New_York"), ZoneInfo("Asia/Kolkata")
 FOMC = due.BANKS["fomc_decision_day"]
@@ -110,6 +114,33 @@ def test_a_scheduled_success_in_another_scheduled_workflow_counts_as_before(worl
     world.successes.clear()
     world.succeeded(AI, "watch", "cli", now - timedelta(hours=7))                # a watch started by hand doesn't
     assert due.evaluate(None, AI, "every 16 hours", now, "daily").due
+
+
+# ---------------------------------------------------------------- a daily never stands in for a full weekly (T62)
+
+def test_a_daily_success_doesnt_stop_a_weekly_that_reads_more_than_the_daily(world):
+    """`ipo.issues`' weekly reads the past-issues lists, which alone turn an issue "listed"; its daily doesn't. Counting
+    the daily's success skipped the weekly every week, and an unlisted issue keeps the daily running."""
+    world.succeeded(WEEKLY_TASK, "daily", "schedule", SUN - timedelta(days=1))
+    assert not weekly().due                                                     # a fallback weekly: the daily counts
+    full = due.evaluate(None, WEEKLY_TASK, "every 6 days", SUN, "weekly", full_weekly=True)
+    assert full.due and full.reason == "never succeeded in a scheduled run"
+    world.succeeded(WEEKLY_TASK, "weekly", "schedule", SUN - timedelta(days=2))
+    assert not due.evaluate(None, WEEKLY_TASK, "every 6 days", SUN, "weekly", full_weekly=True).due
+    # the daily's own interval still counts any scheduled success
+    assert not due.evaluate(None, WEEKLY_TASK, "every 6 days", SUN, "daily", full_weekly=True).due
+
+
+def test_every_task_whose_weekly_reads_more_than_its_daily_says_so():
+    """Refuses the whole kind: a task in both workflows whose code asks which one is running must set full_weekly."""
+    rules = config.load()
+    registered = [cls() for cls in registry().values()]
+    both = {k for k, t in rules.items() if {"daily", "weekly"} <= set(t.rules)}
+    asks = re.compile(r"workflow\s*(==|!=|in|not in)\s*\(?[^\n]*[\"'](daily|weekly)[\"']")
+    missing = [t.key for t in registered if t.key in both and not t.full_weekly
+               and asks.search(Path(inspect.getfile(type(t))).read_text())]
+    assert not missing, f"set full_weekly on {missing}: a daily success would skip their weekly pass"
+    assert "ipo.issues" in {t.key for t in registered if t.full_weekly}
 
 
 # ---------------------------------------------------------------- the daily's two scheduled runs

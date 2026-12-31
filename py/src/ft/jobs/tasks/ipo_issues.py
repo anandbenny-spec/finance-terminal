@@ -469,6 +469,7 @@ def _list_files(replies: list[Reply]) -> dict[tuple[str, date], int]:
 @register
 class IpoIssues(Task):
     key = "ipo.issues"
+    full_weekly = True        # only the weekly reads the past-issues lists, which alone turn an issue "listed"
 
     def __init__(self):
         self.result: dict = {}

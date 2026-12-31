@@ -53,7 +53,7 @@ class Calendar(Task):
 
 
 @pytest.mark.db
-def test_runner_scenario():
+def test_runner_scenario(capsys):
     print("Run 1: daily, reactions has a failing blocking check")
     code = run(JOB, "daily", [Reactions(), MarketSeries(), Calendar()])
     check("R1 exit code is non-zero (GitHub would email the failure)", code == 1, code)
@@ -65,6 +65,9 @@ def test_runner_scenario():
           q("select count(*) from core.observation o join core.series s on s.id=o.series_id where s.key='fred.DGS10'")[0][0] == 3)
     check("R5 statuses recorded", dict(q("select task_key, status from ops.task_run where job_run_id=(select max(id) from ops.job_run)")) ==
           {"policy.market_series": "success", "policy.reactions": "checks_failed"})
+    log = capsys.readouterr().out
+    check("R5b the public run log names the failed blocking check, and no detail or warn-only check",
+          "policy.reactions: checks_failed (yield_in_bounds)" in log and "plausible" not in log and "lag_ok" not in log, log)
     check("R6 job run marked partial", q("select status from ops.job_run order by id desc limit 1")[0][0] == "partial")
     check("R7 one error alert and one warn alert open for reactions",
           sorted(r[0] for r in q("select severity from ops.alert where task_key='policy.reactions' and resolved_at is null")) == ["error", "warn"])
@@ -104,7 +107,7 @@ def test_runner_scenario():
 
     failed = [(n, d) for n, ok, d in results if not ok]
     assert not failed, failed
-    assert len(results) == 17
+    assert len(results) == 18
 
 
 class LongFetch(Task):
