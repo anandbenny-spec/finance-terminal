@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ScreenerView } from "@/components/screener/ScreenerView";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { offeredIndexes } from "@/lib/equity/screener";
 import type { FieldPolicyRow, IndexMemberRow } from "@/lib/queries/api";
 import { indexesOf } from "@/lib/queries/equity";
 import { bannedWordsIn } from "@/tests/banned-words";
@@ -42,6 +43,16 @@ describe("ScreenerView", () => {
     const t = text(renderToStaticMarkup(<TooltipProvider><ScreenerView rows={rows} indexes={idx} policies={[]} footer={null} /></TooltipProvider>));
     expect(t.indexOf("Nifty 50")).toBeLessThan(t.indexOf("Nifty 100"));
     expect(t.indexOf("Nifty 100")).toBeLessThan(t.indexOf("Nifty 200"));
+  });
+
+  it("drops a broader index chip that every company is in, since it would change nothing (#672)", () => {
+    const every = [row("a", { index_slugs: ["nifty-50", "nifty-100", "nifty-200"] }), row("b", { index_slugs: ["nifty-50", "nifty-100", "nifty-200"] })];
+    const chips = ["nifty-50", "nifty-100", "nifty-200"].map((slug) => ({ slug, name: `Nifty ${slug.slice(6)}` }));
+    expect(offeredIndexes(chips, every).map((i) => i.name)).toEqual(["Nifty 50"]);
+    // Once a company outside an index is listed, that index's chip narrows the list and comes back.
+    expect(offeredIndexes(chips, [...every, row("c", { index_slugs: ["nifty-200"] })]).map((i) => i.name)).toEqual(["Nifty 50", "Nifty 100"]);
+    const t = text(renderToStaticMarkup(<TooltipProvider><ScreenerView rows={every} indexes={chips} policies={[]} footer={null} /></TooltipProvider>));
+    expect(t).not.toMatch(/Nifty 100|Nifty 200/);
   });
 
   it("formats each figure by its market: rupees in crore with Indian grouping, true minus, a Delta with a triangle", () => {

@@ -26,8 +26,8 @@ Use the fallback for the state shown on the day.
 - **How does it run?** Next.js on Vercel, Python jobs on GitHub Actions, and Supabase Postgres with row-level security.
   The pipeline runs without a Claude subscription. If the AI key or credit runs out, affected outputs show labelled
   states. See `README.md` and `docs/OPERATIONS.md`.
-- **Where does the data come from?** The About and privacy page lists every source with its source line. Every figure
-  names its owner; the project is non-commercial and exports no data.
+- **Where does the data come from?** The About and privacy page lists the policy tracker's sources, and every figure shows
+  its own source line and names its owner; the project is non-commercial and exports no data.
 - **Can the AI make a number up?** It can't publish one: numbers must appear in the cited passages or the returned rows,
   and the database rejects uncited output.
 - **Is this advice?** No. Every page says it is informational only.
