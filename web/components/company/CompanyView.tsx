@@ -40,6 +40,8 @@ import {
   CASH_FLOW_LINES,
   DAMODARAN,
   DEBT_NOTE,
+  DEBT_TOTAL_NOTE,
+  shownLines,
   PROFIT_NOTE,
   epsNote,
   representedNote,
@@ -251,10 +253,14 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
         titleId="panel-balance"
         subtitle="What does it own and owe at each half-year end?"
         rows={balance}
-        lines={BALANCE_LINES[family]}
+        lines={shownLines(BALANCE_LINES[family], balance)}
         currency={company.currency}
         footer={foot(balance)}
-        note={family === "operating" ? DEBT_NOTE : undefined}
+        note={
+          family === "operating"
+            ? [DEBT_NOTE, balance.some((r) => r.borrowings_total !== null) ? DEBT_TOTAL_NOTE : null].filter(Boolean).join(" ")
+            : undefined
+        }
         emptyText={none}
       />
       <StatementTable
@@ -401,7 +407,7 @@ function UsFinancials({ data, basis: asked, freshness }: { data: Ok; basis: Basi
         titleId="panel-balance"
         subtitle="What does it own and owe at each quarter end?"
         rows={balance}
-        lines={US_BALANCE_LINES}
+        lines={shownLines(US_BALANCE_LINES, balance)}
         currency={company.currency}
         footer={foot(balance)}
         note={US_DEBT_NOTE}

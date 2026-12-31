@@ -63,13 +63,17 @@
     }
   },
   "nbfc": {
-    "_comment": "NBFCs file in the Ind AS layout ('ind_as' applies) plus the interest they earn, for deposit-taking ones the deposits they hold, and their loan book (the balance sheet's 'Loans' line, stored as advances), stored as filed in the bank columns.",
+    "_comment": "NBFCs file in the Ind AS layout ('ind_as' applies) plus the interest they earn, for deposit-taking ones the deposits they hold, and their loan book (the balance sheet's 'Loans' line, stored as advances), stored as filed in the bank columns. Their balance sheet splits nothing into current and non-current: the investments line is investments_total, and borrowings_total is the filed borrowings, debt securities and subordinated liabilities added (Anand, 31 Dec 2026).",
     "duration": {
       "interest_earned": ["InterestEarned"]
     },
     "instant": {
       "deposits": ["Deposits"],
-      "advances": ["Loans"]
+      "advances": ["Loans"],
+      "investments_total": ["Investments"]
+    },
+    "instant_sum": {
+      "borrowings_total": ["Borrowings", "DebtSecurities", "SubordinatedLiabilities"]
     }
   },
   "bank": {

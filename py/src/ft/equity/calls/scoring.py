@@ -105,8 +105,8 @@ def says_constant_currency(text: str) -> bool:
     return bool(CONSTANT_CURRENCY.search(re.sub(r"[\s-]+", "", text)) or CC_ABBREVIATION.search(text))
 
 
-CASH = ("cash", "bank_balances_other", "current_investments", "noncurrent_investments")
-BORROWINGS = ("borrowings_current", "borrowings_noncurrent")
+CASH = ("cash", "bank_balances_other", "current_investments", "noncurrent_investments", "investments_total")
+BORROWINGS = ("borrowings_current", "borrowings_noncurrent", "borrowings_total")
 
 # The figures a line reads, each a signed sum of filed columns. `pat_owners` and `net_debt` have their own rules below.
 FIGURES: dict[str, tuple[tuple[str, int], ...]] = {
@@ -304,7 +304,8 @@ def _figure(r: Reader, f: mx.Fin, name: str) -> list[dict]:
         has = [c for c in BORROWINGS if f.values.get(c) is not None]
         if not has:
             raise mx.Held("No borrowings line was read from this balance sheet, so debt isn't shown.")
-        return [t for c in has for t in r.term(f, c, 1)] + [t for c in CASH for t in r.term(f, c, -1)]
+        cash = [c for c in CASH if c != "investments_total" or f.values.get(c) is not None]
+        return [t for c in has for t in r.term(f, c, 1)] + [t for c in cash for t in r.term(f, c, -1)]
     return [t for col, s in FIGURES[name] for t in r.term(f, col, s)]
 
 

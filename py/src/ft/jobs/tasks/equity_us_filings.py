@@ -8,7 +8,10 @@ declared User-Agent from the SEC_USER_AGENT secret, under 10 requests a second).
 bytes this run fetched and the task never reads the raw bucket back (Plan 05 §0.5 N10). For a multi-class issuer
 (Alphabet, Nike, Visa) the latest filing's inline XBRL document is fetched too, for its cover page's shares by class.
 
-`ft/equity/edgar.py` builds the rows (finding 14's rules; the column map is `config/equity/us_tags.yaml`). Then, in
+`ft/equity/edgar.py` builds the rows (finding 14's rules; the column map is `config/equity/us_tags.yaml`). Cash and
+debt are then read from the filing's own balance sheet (`ft/equity/face.py`: FilingSummary.xml and its R page, fetched
+and stored for each filing that is new or rebuilt, and for the latest), because company facts leave out segment lines
+and a company's own elements and don't say which captions the sheet has. Then, in
 one transaction, for each 10-K and 10-Q (and amendment) whose period ends on or after the window's start (the run's
 `--since`, else us_tags.yaml's `from`) and that isn't registered yet:
 - a `core.document` (doc type `results_xbrl`, source `sec`, external key the accession number, the filing's index page
@@ -32,6 +35,9 @@ Checks, B blocking, W warning:
 - (B) `coverage`: each company's latest 3 fiscal years and latest 8 quarters have revenue and net income to owners,
   or us_tags.yaml names its reason;
 - (B) `shares`: every share count stored is above zero;
+- (B) `balance_sheet_lines`: for each filing whose balance sheet was read this run, the stored cash and debt against
+  the sheet's lines, read a second way (by caption): none blank, short, over or different;
+- (W) `balance_sheet_unread`: the filings whose cash or debt is held because a line wasn't read;
 - (W) `shares_held`: a company whose latest filing has no share count, with why (a class with no curated ratio);
 - (W) `tag_switch`: a column whose figures came from more than one tag of its chain, the primary named;
 - (W) `debt_held`: a company whose latest current borrowings are held (filed in parts that aren't added, no total);
@@ -62,7 +68,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from ft.engines.document.job import DocumentFields
-from ft.equity import edgar
+from ft.equity import edgar, face
 from ft.equity import us_universe as us
 from ft.equity.guard import equity_due
 from ft.jobs.due import Due
@@ -79,7 +85,7 @@ GAP_WORDS = {"revenue": ("Revenue",), "operating_income": ("OperatingIncome",), 
 
 
 def columns(tags: edgar.TagConfig) -> tuple[str, ...]:
-    return tuple(tags.columns) + ("shares_outstanding",)
+    return tuple(tags.columns) + ("shares_outstanding", "borrowings_total")     # the last: from the balance sheet
 
 
 def companyfacts_url(cik: int) -> str:
@@ -136,6 +142,7 @@ class Company:
     rebuild: list[str] = field(default_factory=list)                  # registered by an older parser version
     fill_shares: tuple[str, int, tuple] | None = None                 # (accn, document id, (value, how))
     error: str | None = None
+    sheets: dict[str, face.Face] = field(default_factory=dict)        # accession -> the balance sheet read this run
 
 
 @dataclass
@@ -222,6 +229,8 @@ class UsFilings(Task):
             b = s.build(fl, cover=share)
             if b is not None:
                 x.built.append(b)
+        self._sheets(f, ua, x, [b for b in x.built if b.filing is latest or b.filing.accn not in stored
+                                or str(stored[b.filing.accn][1]) != str(self.version)])
         edgar.never_displace(x.built)
         for b in x.built:
             fl = b.filing
@@ -234,6 +243,26 @@ class UsFilings(Task):
         if c.multi_class and latest is not None and latest.accn in stored and cover is not None \
                 and latest.accn not in x.rebuild and not (last is not None and "instant" in last.dropped):
             x.fill_shares = (latest.accn, stored[latest.accn][0], cover)
+
+    def _sheets(self, f, ua: str, x: Company, built: list[edgar.Built]) -> None:
+        """Each filing's balance-sheet row, its cash and debt read from the sheet itself. A sheet that can't be read
+        holds them; a page that can't be fetched fails the company, to be tried again."""
+        rules = face.load_rules()
+        for b in built:
+            row = next((r for r in b.rows if r.period_kind == "instant"), None)
+            if row is None or not any(k in row.values for k in ("total_assets", "cash", *face.DEBT)):
+                continue                        # a cover-only row: no balance sheet in this filing
+            base = document_url(b.filing.cik, b.filing.accn, "")
+            try:
+                summary = self._get(f, base + "FilingSummary.xml", ua, "text/xml", "xml")
+                sheet = face.parse(self._get(f, base + face.balance_report(summary.body), ua, "text/html", "htm").body)
+                if sheet.end != b.period_end:
+                    raise face.FaceError(f"the sheet's latest column is {sheet.end}")
+            except face.FaceError:
+                face.unread(row.values, row.tags)
+                continue
+            face.apply(row.values, row.tags, sheet, rules, x.c.ticker)
+            x.sheets[b.filing.accn] = sheet
 
     @staticmethod
     def _no_shares(f, document_id: int) -> bool:
@@ -343,7 +372,7 @@ class UsFilings(Task):
         fl = b.filing
         return (f"v{self.version}: {fl.form} filed {fl.filed.isoformat()}"
                 + ("" if self._accepted(x, fl.accn) else " (its acceptance time isn't in SEC's recent filings list)")
-                + f"; {len(b.rows)} rows from company facts (CIK {fl.cik})"
+                + f"; {len(b.rows)} rows from company facts (CIK {fl.cik}), cash and debt from the balance sheet"
                 + (f"; {'; '.join(b.notes)}" if b.notes else ""))
 
     @staticmethod
@@ -446,6 +475,7 @@ class UsFilings(Task):
         out.append(Check("tag_switch", not switched, _names(switched) if switched
                          else "every column's figures came from one tag", blocking=False))
 
+        out += self._balance_sheet_lines(tx, ok)
         out.append(self._debt_held(f, ok))
         out.append(self._share_rates(tx, f, ok))
         out.append(self._parts_tie(ok))
@@ -465,6 +495,34 @@ class UsFilings(Task):
                                                                               sorted(r.get("rows", {}).items())) or "none")
                          + f"; window from {f.start.isoformat()}", blocking=False))
         return out
+
+    @staticmethod
+    def _balance_sheet_lines(tx, ok: list[Company]) -> list[Check]:
+        """The stored cash and debt against the balance sheet they came from, read a second way (`face.check`)."""
+        columns = ("cash", *face.DEBT)
+        wrong, unread, n = [], [], 0
+        for x in ok:
+            if not x.sheets:
+                continue
+            rows = tx.execute(
+                f"""select d.external_key, fn.period_end, {", ".join("fn." + c for c in columns)}, fn.tags
+                      from equity.financials fn join core.document d on d.id = fn.document_id
+                     where fn.entity_id = %s and fn.period_kind = 'instant' and d.external_key = any(%s)
+                     order by fn.period_end, d.external_key""", (x.entity_id, list(x.sheets))).fetchall()
+            for accn, end, *values, tags in rows:
+                n += 1
+                stored = dict(zip(columns, values, strict=True))
+                for problem in face.check(x.sheets[accn], stored):
+                    column = "cash" if problem.startswith("cash") else "borrowings_current"
+                    how = str((tags or {}).get(column) or "")
+                    if how.startswith("held"):
+                        unread.append(f"{x.c.ticker} {end}: {how[len('held: '):]}")
+                    else:
+                        wrong.append(f"{x.c.ticker} {end}: {problem}")
+        return [Check("balance_sheet_lines", not wrong, _names(wrong, 40) if wrong else
+                      f"cash and debt of {n} balance sheets agree with their filed lines"),
+                Check("balance_sheet_unread", not unread, ("held: " + _names(unread)) if unread else
+                      "every cash and debt line was read", blocking=False)]
 
     @staticmethod
     def _debt_held(f: Fetched, ok: list[Company]) -> Check:

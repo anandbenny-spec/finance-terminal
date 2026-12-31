@@ -52,7 +52,8 @@ from pathlib import Path
 import yaml
 
 # Bump it when a change alters what a filing's rows are: the task rebuilds older filings' rows from that run's bytes.
-PARSER_VERSION = 6           # 6 (30 Dec 2026): operating income read only where the income statement has the line.
+PARSER_VERSION = 7           # 7 (31 Dec 2026): cash and debt read from the filing's balance sheet (ft/equity/face.py).
+                             # 6 (30 Dec 2026): operating income read only where the income statement has the line.
                              # 5 (30 Dec 2026): stock pay, buyback cash and share counts for the stock pay view.
                              # 4 (#558, 14 Nov 2026): revenue is the income statement's total (a `totals` tag filed for
                              # the period wins over a narrower one: American Express);
