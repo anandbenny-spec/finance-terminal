@@ -197,6 +197,14 @@ def test_a_nil_printed_as_one_ellipsis_character_reads_as_nil():
                                           four("3. Market Loans for Buyback", -20, "…")), 2026).held
 
 
+def test_a_borrowing_row_whose_columns_cannot_be_told_apart_holds_borrowing_only():
+    read = reader.read_budget(changed("receipts", four("3. Market Loans for Buyback", -20, "..."),
+                                      "3. Market Loans for Buyback -20"), 2026)
+    assert held(read) == {(line, e) for line in ("net_market_borrowing", "gross_market_borrowing")
+                          for e in ("BE", "RE")}
+    assert len(read.figures) == 16
+
+
 def test_every_row_that_moved_is_named_at_once():
     pages = changed("glance", "5. Recovery of Loans", "5. Loans recovered")
     changed("glance", "6. Other Receipts", "6. Everything else", pages)

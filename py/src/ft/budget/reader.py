@@ -206,14 +206,22 @@ RECEIPT_ROWS = {
 }
 
 
-def _rows(lines: list[str], patterns: dict[str, str], paper: str) -> dict[str, tuple[int, list[Decimal | None]]]:
+# Rows that only feed the two borrowing figures. A paper can print one so that its columns can't be told apart (2025-26's
+# buyback row has one number on its line): that holds those two figures back, not the Budget.
+BORROWING_PARTS = ("market_buyback", "market_switching", "market_switching_payments")
+
+
+def _rows(lines: list[str], patterns: dict[str, str], paper: str,
+          optional: tuple[str, ...] = ()) -> dict[str, tuple[int, list[Decimal | None]]]:
     """Every four-column row of a table. All the rows it can't find are named together: on Budget day one run has to
-    show the whole of what changed."""
+    show the whole of what changed. An `optional` row that can't be read is left out."""
     found, missing = {}, []
     for key, pattern in patterns.items():
         try:
             found[key] = _row(lines, pattern, 4, paper, key)
         except BudgetError:
+            if key in optional:
+                continue
             # Counts only: enough to tell a renamed row (no line) from one whose numbers moved off its line.
             named = [len(_split(line)[1]) for line in lines if re.search(pattern.removesuffix("$"), line)]
             missing.append(f"{key} (named on {len(named)} lines, ending in {named} numbers)" if named else key)
@@ -288,7 +296,7 @@ def read_receipts(pages: Iterable[str], year: int) -> tuple[int, dict[str, dict[
     page, lines = _find(pages, {"abstract": ("ABSTRACT OF RECEIPTS", "Total Debt Receipts")}, RECEIPTS)["abstract"]
     _check_columns(lines, year, RECEIPTS)
     rows = {}
-    for key, (_, values) in _rows(lines, RECEIPT_ROWS, RECEIPTS).items():
+    for key, (_, values) in _rows(lines, RECEIPT_ROWS, RECEIPTS, optional=BORROWING_PARTS).items():
         rows[key] = {e: v if v is not None else Decimal(0) for e, v in _columns(values).items()}
     return page, rows
 
@@ -458,7 +466,8 @@ def _headline(out: BudgetRead, year: int, glance: _Glance, receipts_page: int, r
         r = {k: row[e] for k, row in rec.items()}
         g = {k: row[e] for k, row in glance.rows.items()}
         # Borrowing net of buyback and switching, built from the receipts abstract's parts.
-        swaps = r["market_buyback"] + r["market_switching"] + r["market_switching_payments"]
+        parts = all(key in r for key in BORROWING_PARTS)
+        swaps = sum(r[key] for key in BORROWING_PARTS) if parts else Decimal(0)
         second: dict[str, tuple[Decimal, ...]] = {
             "total_expenditure": (total_spent[e],),
             "capital_expenditure": (capital_spent[e],),
@@ -478,6 +487,10 @@ def _headline(out: BudgetRead, year: int, glance: _Glance, receipts_page: int, r
         second["gross_market_borrowing"] = (r["market_net"] + r["market_repayments"],
                                             glance.net_borrowing[e] + r["market_repayments"] - swaps)
         estimate_year = fiscal_year(year if e == "BE" else year - 1)
+        if not parts:
+            for line in ("net_market_borrowing", "gross_market_borrowing"):
+                del first[line]
+                out.held.append(Held(line, e, "the abstract's buyback and switching rows can't all be read"))
         for line, (amount, paper, page) in first.items():
             if any(abs(amount - other) > SAME_FIGURE for other in second[line]):
                 out.held.append(Held(line, e, "does not agree with the second source"))
