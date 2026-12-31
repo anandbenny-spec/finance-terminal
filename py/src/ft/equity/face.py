@@ -268,6 +268,11 @@ def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
     # figure the loader had is that line's
     if filed is not None and (same := next((ln for ln in whole if ln.value == filed and "Cash" in ln.tag), None)):
         return Figure(filed, key(same))
+    # a sheet that shows cash only together with short-term investments (Caterpillar to 2021) says nothing of cash
+    # alone: the figure filed as cash stands, unless it's more than the combined line
+    if filed is not None and any(ln.tag == "CashCashEquivalentsAndShortTermInvestments" and filed < ln.value
+                                 for ln in whole):
+        return None
     if filed is None and not parts and not any("Cash" in ln.tag for ln in whole):
         return None                             # no cash line at all: nothing was left unread
     return Figure(None, "held: the balance sheet's cash line wasn't read")

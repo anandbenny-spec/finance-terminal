@@ -191,7 +191,8 @@ def test_the_load_check_catches_a_row_that_is_broken(change, problem):
 def test_an_older_cash_caption_is_still_the_balance_sheet_s_cash():
     cat = face.parse(page([("us-gaap_CashCashEquivalentsAndShortTermInvestments", "Cash and short-term investments", 8)]))
     assert face.cash(cat, RULES, M(8)).value == M(8)
-    assert face.cash(cat, RULES, M(9)).value is None              # another figure isn't that line: held
+    assert face.cash(cat, RULES, M(9)).value is None              # more than the combined line: held
+    assert face.cash(cat, RULES, M(7)) is None                    # cash alone, inside the combined line: it stands
     pg = face.parse(page([("us-gaap_CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
                            "Cash, Cash Equivalents, Restricted Cash and Restricted Cash Equivalents", 7)]))
     assert face.cash(pg, RULES, M(7)).value == M(7)

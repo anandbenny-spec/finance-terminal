@@ -30,7 +30,7 @@ def main() -> int:
         return r.body
 
     total = Counter()
-    for c in cfg.companies:
+    for c in (c for c in cfg.companies if c.ticker in ("CAT", "PG")):
         docs = [(k, json.loads(get(companyfacts_url(k)))) for k in (c.cik, *c.predecessor_ciks)]
         stmts = edgar.Statements(docs, tags, c.ticker)
         for fl in sorted(stmts.filings.values(), key=lambda f_: (f_.filed, f_.accn)):
@@ -56,6 +56,9 @@ def main() -> int:
                 total["held"] += 1
                 print(f"HELD {c.ticker} {fl.period_end} {fl.form} {k}: {re.sub(r'[0-9]{3,}', '#', row.tags[k])[:200]}")
                 if k == "cash":
+                    print("   all " + " | ".join(f"{face.key(ln)} {'v' if ln.value is not None else 'blank'} "
+                          f"'{re.sub(r'[0-9]+', '#', ln.caption)[:40]}'" for ln in sheet.lines[:8]))
+                    print("   filedcash", row.values.get("cash") is None, "end", sheet.end)
                     print("   cashlines " + " | ".join(f"{face.key(ln)} [{ln.axis}] '{re.sub(r'[0-9]+', '#', ln.caption)[:70]}'"
                           for ln in sheet.lines if ln.value is not None and re.search("cash", ln.caption + ln.tag, re.IGNORECASE))[:500])
             for problem in face.check(sheet, row.values):
