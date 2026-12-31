@@ -140,6 +140,26 @@ describe("the front page (/)", () => {
     expect(heads[2]).toContain("How the Members Voted");
   });
 
+  it("names the features under its head, leaving out a company link with nothing to open", () => {
+    const links = (markup: string) => markup.match(/<nav aria-label="Features".*?<\/nav>/)?.[0] ?? "";
+    const row = links(out);
+    expect(out.indexOf('aria-label="Features"')).toBeLessThan(out.indexOf('id="front-what-changed"'));
+    for (const href of ["#front-what-changed", "/screener?view=priced-in", "/screener/rate-decisions", "/earnings"]) expect(row).toContain(`href="${href}"`);
+    expect(text(row)).not.toMatch(/Guidance Record|What Stopped Being Reported/);
+
+    const company = { slug: "infy", name: "Infosys Ltd." } as never;
+    const research: Front["research"] = {
+      readAt: NOW,
+      pricedIn: { kind: "none" },
+      sectors: { kind: "none" },
+      guidance: { kind: "ok", data: { company, scored: 0, rows: [], outcomeLabel: null, sources: [], dataTo: null } },
+      dropped: { kind: "ok", data: { company, metrics: [], segments: [], sources: [], tasks: [], dataTo: null } },
+    };
+    const full = links(html(<FrontView front={front({ research })} />));
+    expect(full).toContain('href="/companies/infy/calls#panel-guidance-record"');
+    expect(full).toContain('href="/companies/infy/financials#panel-segment-changes"');
+  });
+
   it("has its four sections in this order", () => {
     const heads = [...out.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((m) => text(m[1]).replace(/ The bank's own words.*| One dot per member.*/, ""));
     expect(heads).toEqual(["What Changed in the Latest Statements", "How the Members Voted", "How Much Each Statement Changed", "Where Rates Stand"]);
