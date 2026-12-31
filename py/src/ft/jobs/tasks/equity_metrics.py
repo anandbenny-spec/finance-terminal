@@ -225,11 +225,13 @@ class EquityMetrics(Task):
             f"declared dividends × shares more than 25% from the cash flow's dividends paid ({len(apart)} of "
             f"{len(f.dividends)}): " + _names(apart)) if apart
             else f"{len(f.dividends)} companies' declared dividends are within 25% of the cash paid", blocking=False))
-        new = sorted(f"{slug[eid]} {basis} {kind} to {end.isoformat()}" for eid, found in f.unrecorded.items()
-                     for basis, kind, end in found)
+        # Every one is named, newest first: a cut list would hide the next case behind the older ones already there.
+        gaps = sorted((slug[eid], basis, kind, end) for eid, found in f.unrecorded.items() for basis, kind, end in found)
+        new = [f"{s} {basis} {kind} to {end.isoformat()}"
+               for s, basis, kind, end in sorted(gaps, key=lambda g: g[3], reverse=True)]
         out.append(Check("footing_unrecorded", not new, (
             "revenue isn't its quarters' sum and no new_footing row divides old figures from new (check the filing, "
-            f"then add one to structural_breaks.yaml) ({len(new)}): " + _names(new)) if new
+            f"then add one to structural_breaks.yaml) ({len(new)}): " + "; ".join(new)) if new
             else "every half-year and nine-month revenue that isn't its quarters' sum has a new_footing row",
             blocking=False))
         counts: dict[str, list[int]] = {}

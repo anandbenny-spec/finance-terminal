@@ -132,3 +132,14 @@ def test_both_markets_metrics_runs_warn_with_the_names(task):
     assert "us-mrk consolidated half_year to 2021-06-30" in c.detail and "new_footing" in c.detail
     f.unrecorded = {}
     assert {c.name: c for c in task().checks(None, f, 1)}["footing_unrecorded"].passed
+
+
+def test_the_warning_names_every_gap_newest_first():
+    """A list cut at twelve would hide the next case behind "and 1 more": older gaps already fill it."""
+    old = [("standalone", "half_year", D(2005 + i, 9, 30)) for i in range(14)]
+    new = ("consolidated", "half_year", D(2026, 9, 30))
+    f = Fetched(companies={1: mx.Company(1, "aaa", "operating"), 2: mx.Company(2, "zzz", "operating")},
+                values={1: [], 2: []}, unrecorded={1: old, 2: [new]})
+    detail = {c.name: c for c in EquityMetrics().checks(None, f, 1)}["footing_unrecorded"].detail
+    assert "more" not in detail.split("): ")[1] and detail.count(" half_year to ") == 15
+    assert detail.index("zzz consolidated half_year to 2026-09-30") < detail.index("aaa standalone")

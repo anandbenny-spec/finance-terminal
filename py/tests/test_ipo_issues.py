@@ -319,18 +319,37 @@ def test_a_total_that_agrees_with_its_only_part_keeps_the_split():
 
 
 @pytest.mark.db
-@pytest.mark.parametrize("price", [DEC("50"), None])
-def test_a_refresh_stores_and_names_a_split_the_total_contradicts(s3, price):
+def test_a_refresh_stores_and_names_a_split_the_total_contradicts(s3):
     src = Source()
     _, tr = go(src, **YEAR)
     assert tr[0] == "success", tr[3] or tr[2]
-    q("""update ipo.issue set size_text = 'Public issue of Rs. 500 million plus Offer for Sale of 4,000,000 equity shares',
-                final_price = %s where symbol = 'ZQALPHA'""", price)
+    q("""update ipo.issue set size_text = 'Public issue of Rs. 500 million plus Offer for Sale of 4,000,000 equity shares'
+          where symbol = 'ZQALPHA'""")
     _, tr = go(src, **YEAR)
     assert tr[0] == "success", tr[3] or tr[2]
     a = issues()["ZQALPHA"]
     assert (a["split_kind"], a["ofs_shares"], a["fresh_shares"], a["issue_rupees"]) == ("not_stated", None, None, None)
     assert "ZQALPHA" in checks(tr)["size_fits_book"]["detail"]
+
+
+def test_an_issue_with_no_final_price_has_its_split_stored_unstated_and_named():
+    """The load restores a listed price before the resize, so the unpriced case is tried on the resize itself."""
+    text = "Public issue of Rs. 500 million plus Offer for Sale of 4,000,000 equity shares"
+    stored = (7, "ZQNEW", text, None, None, None,      # no final price, no price band, no book
+              "ofs_only", None, None, DEC("4000000"), None, None, DEC("500000000"), None)
+    updates = []
+
+    class Tx:
+        def execute(self, sql, params=None):
+            if params is not None:
+                updates.append(params)
+            return type("Rows", (), {"fetchall": lambda self: [stored]})()
+
+    task = IpoIssues()
+    task.result = {"held_sizes": []}
+    assert task._resize(Tx()) == 1
+    assert updates == [["not_stated", None, None, None, None, None, DEC("500000000"), None, 7]]
+    assert task.result["held_sizes"] == ["ZQNEW: split not stated, its total can't be compared with its only part"]
 
 
 def test_a_size_far_from_its_book_and_anchor_shares_is_held_either_way():

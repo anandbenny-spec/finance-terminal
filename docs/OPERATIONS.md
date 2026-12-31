@@ -193,8 +193,8 @@ Take one last manual backup before 18 Nov, because the scheduled half of the bac
 
 ### 5.3 AI with no key or credits (S2, #197)
 
-Nothing the live site needs depends on Claude. The AI work is precomputed in batches and stored; **the site makes no live AI call for a
-visitor** (the command bar, the one feature that would, is an `after-18-nov` job: revisit this section when it is built). When the key is missing, refused, or out of credit, each AI step skips with a recorded reason ("no API key", "the API
+Nothing the live site needs depends on Claude. Summaries and extracted facts are precomputed in batches and stored; **the one live use of
+AI is the command bar** (live since 17 Nov 2026), which calls a model when a visitor asks a question, if that spending is switched on. When the key is missing, refused, or out of credit, each AI step skips with a recorded reason ("no API key", "the API
 key was refused", "no API credits left"): it fails no run, sends nothing and loses nothing. Outputs already published stay
 published. Documents stored from then on wait for their summaries until a key and credits return, and the pages show labelled
 states instead of errors. To switch AI off deliberately for a manual run, set the `ai` input to `off` on `daily` or `watch`.

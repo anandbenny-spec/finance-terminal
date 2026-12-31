@@ -15,6 +15,12 @@ def test_the_readme_says_the_command_bar_calls_a_model_live():
     assert "The one live use of AI is the command bar" in README
 
 
+def test_the_runbook_says_the_same():
+    runbook = " ".join((ROOT / "docs" / "OPERATIONS.md").read_text("utf-8").split())
+    assert "makes no live AI call" not in runbook
+    assert "the one live use of AI is the command bar" in runbook
+
+
 def test_the_readme_claims_no_hand_checking_while_a_set_was_labelled_by_a_model():
     labels = (ROOT / "py" / "config" / "eval" / "sets" / "earnings_tone_2.labels.json").read_text("utf-8")
     assert "no label was set by a person" in yaml.safe_load(labels)["labelled_by"]
