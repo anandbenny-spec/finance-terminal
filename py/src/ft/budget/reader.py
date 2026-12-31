@@ -28,7 +28,8 @@ SAME_FIGURE = Decimal(1)        # two papers' print of one figure: one rounds to
 ROUNDED_SUM = Decimal(2)        # an identity over three or four figures each rounded to the crore
 ROUNDED_PARTS = Decimal("0.05")  # parts and their total, both printed to two decimals
 
-NUMBER = re.compile(r"(?:-|\(-\))?\d+(?:,\d+)*(?:\.\d+)?|\.\.\.?|…")     # some years group digits by commas
+NUMBER = re.compile(r"(?:-|\(-\))?\d+(?:,\d+)*(?:\.\d+)?|\.{2,}|…+")
+SPLIT_GROUP = re.compile(r"(?<=\d,) (?=\d)")     # a number some files print with a gap after a comma     # some years group digits by commas
 YEARS = re.compile(r"\b(20\d\d)-(20\d\d)\b")
 COLUMNS = re.compile(r"Actuals.*Budget.*Revised.*Budget")
 TRIPLES = re.compile(r"(?:Revenue Capital Total ?){4}")
@@ -100,7 +101,7 @@ def pdf_pages(body: bytes) -> Iterator[str]:
 
 
 def _lines(text: str) -> list[str]:
-    return [s for s in (re.sub(r"\s+", " ", raw).strip() for raw in text.splitlines()) if s]
+    return [s for s in (SPLIT_GROUP.sub("", re.sub(r"\s+", " ", raw).strip()) for raw in text.splitlines()) if s]
 
 
 def _value(token: str) -> Decimal | None:
@@ -215,10 +216,6 @@ def _rows(lines: list[str], patterns: dict[str, str], paper: str) -> dict[str, t
         except BudgetError:
             # Counts only: enough to tell a renamed row (no line) from one whose numbers moved off its line.
             named = [len(_split(line)[1]) for line in lines if re.search(pattern.removesuffix("$"), line)]
-            for line in lines:
-                m = re.search(pattern.removesuffix("$"), _split(line)[0])
-                if m:
-                    print("DEBUG", key, "extra", [f"U+{ord(c):04X}" if not c.isalnum() else "w" for c in _split(line)[0][m.end():]][:40])
             missing.append(f"{key} (named on {len(named)} lines, ending in {named} numbers)" if named else key)
     if missing:
         raise BudgetError(f"{paper}: expected one row each, not found once: {', '.join(missing)}")
