@@ -393,7 +393,8 @@ class UsFilings(Task):
         fl = b.filing
         return (f"v{self.version}: {fl.form} filed {fl.filed.isoformat()}"
                 + ("" if self._accepted(x, fl.accn) else " (its acceptance time isn't in SEC's recent filings list)")
-                + f"; {len(b.rows)} rows from company facts (CIK {fl.cik}), cash and debt from the balance sheet"
+                + f"; {len(b.rows)} rows from company facts (CIK {fl.cik})"
+                + (", cash and debt from the balance sheet" if b.rows and fl.accn in x.sheets else "")
                 + (f"; {'; '.join(b.notes)}" if b.notes else ""))
 
     @staticmethod

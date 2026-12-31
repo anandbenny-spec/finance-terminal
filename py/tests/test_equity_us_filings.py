@@ -1076,7 +1076,7 @@ def test_a_stored_debt_that_disagrees_with_the_balance_sheet_fails_the_load(s3, 
         if x.c.ticker != "AAPL":
             return
         latest = max(built, key=lambda b: (b.period_end, b.filing.filed))
-        line = face.Line("us-gaap", "DebtCurrent", (), "Short-term debt", Decimal(1))   # a sheet the row can't match
+        line = face.Line("us-gaap", "DebtCurrent", (), "Short-term debt", Decimal(10) ** 15)   # no row can match it
         x.sheets[latest.filing.accn] = face.Face(latest.period_end, (line,))
 
     _code, tr = go(Sec(), monkeypatch, sheets=wrong_sheet)

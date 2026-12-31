@@ -862,6 +862,7 @@ def test_a_refresh_parses_every_pending_filing_into_its_rows(s3):
     c = checks(tr)
     assert {n: (v["passed"], v["blocking"]) for n, v in c.items()} == {
         "filings_failed": (True, False), "failed_share": (True, True), "latest_quarters": (True, True),
+        "balance_sheet_lines": (True, True),
         "reference": (True, True), "year_quarters": (True, False), "year_quarters_lines": (False, False),
         "scale": (True, False),
         "parsed": (True, False)}
