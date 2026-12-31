@@ -42,3 +42,6 @@ new_footing:
   - company: shriramfin
     first_quarter_end: 2022-12-31
     evidence: "Shriram City Union and Shriram Capital were merged from 1 Apr 2022, first filed with the quarter to Dec 2022. The Jun and Sep 2022 quarters are Shriram Transport alone, so the nine months (₹22,524 cr) are 23% above the three quarters as filed."
+  - company: m-and-m
+    first_quarter_end: 2020-12-31
+    evidence: "SsangYong became a discontinued operation with the quarter to Dec 2020. The Jun and Sep 2020 quarters were filed with it, so the nine months (₹52,822 cr) are ₹8,692 cr below the three quarters as filed, and Dec 2019 as filed (₹25,020 cr) is restated to ₹19,430 cr."

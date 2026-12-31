@@ -1066,7 +1066,7 @@ def test_the_recorded_first_new_quarters_are_the_reviewed_ones():
     assert mx.load_new_footing() == {"tmpv": (D(2025, 9, 30),), "hindunilvr": (D(2025, 12, 31),),
                                      "itc": (D(2024, 12, 31),), "us-mmm": (D(2024, 6, 30),),
                                      "us-jnj": (D(2023, 9, 30),), "us-mrk": (D(2021, 6, 30),),
-                                     "shriramfin": (D(2022, 12, 31),)}
+                                     "shriramfin": (D(2022, 12, 31),), "m-and-m": (D(2020, 12, 31),)}
 
 
 def test_3m_s_quarter_filed_after_its_spin_off_is_still_old():

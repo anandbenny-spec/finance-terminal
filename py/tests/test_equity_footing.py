@@ -12,7 +12,12 @@ Merck, sales, $ mn, as each period's own filing filed it (a later filing's recas
 
 Shriram Finance, consolidated revenue from operations, ₹ crore (cdn.shriramfinance.in/uploads/investor/pdf/
 Financial-Results-Consolidated-Q3-FY-2022-2023.pdf and …-Q4-FY-2022-2023.pdf; FY2024's from the year to Mar 2024 file):
-the June and September 2022 quarters were filed by Shriram Transport alone, before the merger."""
+the June and September 2022 quarters were filed by Shriram Transport alone, before the merger.
+
+Mahindra & Mahindra, consolidated revenue from operations, ₹ crore, from the company's own results on mahindra.com
+(investor-reports/FY20/Announcements/Q3UFR.pdf; FY21/Annual-Reports/Financial-Results-Sept-2020.pdf and
+…-Dec-2020.pdf): SsangYong is inside every column to September 2020 and became a discontinued operation with the
+December 2020 quarter. FY2021 (74,277.78) and the March 2021 quarter are the year's own results."""
 from datetime import date
 from decimal import Decimal
 
@@ -44,6 +49,15 @@ SHRIRAM = [("quarter", D(2021, 6, 30), "4647.84"), ("quarter", D(2021, 9, 30), "
            ("year", D(2023, 3, 31), "30476.78"), ("quarter", D(2023, 12, 31), "9300.70")]
 
 
+MAHINDRA = [("quarter", D(2019, 6, 30), "26041.02"), ("quarter", D(2019, 9, 30), "23935.93"),
+            ("quarter", D(2019, 12, 31), "25019.86"), ("nine_months", D(2019, 12, 31), "74996.81"),
+            ("quarter", D(2020, 3, 31), "20182.28"), ("year", D(2020, 3, 31), "95179.09"),
+            ("quarter", D(2020, 6, 30), "16321.34"), ("quarter", D(2020, 9, 30), "23566.75"),
+            ("half_year", D(2020, 9, 30), "39888.09"), ("quarter", D(2020, 12, 31), "21625.95"),
+            ("nine_months", D(2020, 12, 31), "52821.80"), ("quarter", D(2021, 3, 31), "21455.98"),
+            ("year", D(2021, 3, 31), "74277.78")]
+
+
 def rows(figures, unit, fmt):
     return [mx.Fin(i + 1, "consolidated", kind, mx.month_end(end, -MONTHS[kind]), end,
                    {"revenue": Decimal(v) * unit}, {}, fmt) for i, (kind, end, v) in enumerate(figures)]
@@ -59,11 +73,17 @@ def shriram():
     return {(v.key, v.period_kind, v.period_end): v for v in mx.compute(data, mx.Rules.load())}
 
 
+def mahindra():
+    data = mx.Data(mx.Company(3, "m-and-m", "mixed", 3), rows(MAHINDRA, CRORE, "ind_as"))
+    return {(v.key, v.period_kind, v.period_end): v for v in mx.compute(data, mx.Rules.load())}
+
+
 @pytest.mark.parametrize("values,end", [
     (merck, D(2021, 6, 30)),        # +4.9% as published before; Merck reports +22% without Organon
     (merck, D(2021, 9, 30)),        # +4.8%; Merck reports +20%
     (shriram, D(2022, 12, 31)),     # +61.7%: the merged company against Shriram Transport alone
     (shriram, D(2023, 3, 31)),
+    (mahindra, D(2020, 12, 31)),    # -13.6%: without SsangYong against with it; Mahindra reports +11%
 ])
 def test_growth_across_the_change_is_held(values, end):
     got = values()[("revenue_yoy", "quarter", end)]
@@ -73,6 +93,8 @@ def test_growth_across_the_change_is_held(values, end):
 @pytest.mark.parametrize("values,end,growth", [
     (merck, D(2022, 6, 30), "0.28"),        # both without Organon: the year-end rule held this one
     (shriram, D(2023, 12, 31), "0.19"),     # both merged
+    (mahindra, D(2020, 6, 30), "-0.37"),    # both with SsangYong, as filed
+    (mahindra, D(2020, 9, 30), "-0.02"),
 ])
 def test_growth_between_quarters_on_the_new_footing_is_shown(values, end, growth):
     got = values()[("revenue_yoy", "quarter", end)]
@@ -87,12 +109,13 @@ def unrecorded(figures, new_from=()):
 @pytest.mark.parametrize("figures,found", [
     (MERCK, [("consolidated", "half_year", D(2021, 6, 30)), ("consolidated", "nine_months", D(2021, 9, 30))]),
     (SHRIRAM, [("consolidated", "nine_months", D(2022, 12, 31))]),
+    (MAHINDRA, [("consolidated", "nine_months", D(2020, 12, 31))]),
 ])
 def test_a_mid_year_change_with_no_row_is_named(figures, found):
     assert unrecorded(figures) == found
 
 
-@pytest.mark.parametrize("figures,slug", [(MERCK, "us-mrk"), (SHRIRAM, "shriramfin")])
+@pytest.mark.parametrize("figures,slug", [(MERCK, "us-mrk"), (SHRIRAM, "shriramfin"), (MAHINDRA, "m-and-m")])
 def test_a_recorded_change_is_not_named(figures, slug):
     assert unrecorded(figures, mx.load_new_footing()[slug]) == []
 
