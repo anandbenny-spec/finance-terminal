@@ -29,10 +29,11 @@ ROUNDED_SUM = Decimal(2)        # an identity over three or four figures each ro
 ROUNDED_PARTS = Decimal("0.05")  # parts and their total, both printed to two decimals
 
 NUMBER = re.compile(r"(?:-|\(-\))?\d+(?:,\d+)*(?:\.\d+)?|\.{2,}|…+")
-SPLIT_GROUP = re.compile(r"(?<=\d,) (?=\d)")     # a number some files print with a gap after a comma     # some years group digits by commas
-YEARS = re.compile(r"\b(20\d\d)-(20\d\d)\b")
+SPLIT_GROUP = re.compile(r"(?<=\d,) (?=\d)")     # a number printed with a gap after a comma (the 2025-26 abstract)
+YEARS = re.compile(r"\b(20\d\d)-(?:20)?(\d\d)\b")       # 2026-2027 or 2026-27
 COLUMNS = re.compile(r"Actuals.*Budget.*Revised.*Budget")
 TRIPLES = re.compile(r"(?:Revenue Capital Total ?){4}")
+MINISTRY = re.compile(r"(?:MINISTRY OF|DEPARTMENT OF|THE PRESIDENT)\b")       # how every heading of the summary starts
 
 
 class BudgetError(Exception):
@@ -50,7 +51,7 @@ class Figure:
     fiscal_year: str
     amount: Decimal
     paper: str
-    page: int                   # the PDF's page, from 1
+    page: int                   # the PDF's page, from 1 (not the number printed on it)
     share_of_gdp: Decimal | None = None     # only as printed, and only when it matches the printed GDP
 
 
@@ -61,7 +62,9 @@ class MinistryFigure:
     fiscal_year: str
     amount: Decimal
     paper: str
-    page: int
+    page: int                   # the PDF's page, from 1: the first that holds any of it
+    last_page: int
+    derived: bool = False       # summed here from its demands and printed nowhere, so it is shown labelled "derived"
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,8 @@ def _split(line: str) -> tuple[str, list[Decimal | None]]:
     cut = len(tokens)
     while cut and NUMBER.fullmatch(tokens[cut - 1]):
         cut -= 1
+    if len(tokens) - cut == 5 and re.fullmatch(r"\d", tokens[cut]) and cut and tokens[cut - 1].endswith(")"):
+        cut += 1                # "(Net to Centre) 1", with the footnote's 1 on the same line
     return " ".join(tokens[:cut]), [_value(t) for t in tokens[cut:]]
 
 
@@ -173,23 +178,23 @@ def _find(pages: Iterable[str], wanted: dict[str, tuple[str, ...]], paper: str) 
 # ---------------------------------------------------------------- the four papers
 
 # Budget at a Glance, the summary table: columns Actuals, BE, RE, BE.
-GLANCE_ROWS = {
-    "revenue_receipts": r"(?<!\d)1\. Revenue Receipts$",
-    "net_tax_revenue": r"Tax Revenue \(Net to$",
-    "non_tax_revenue": r"3\. Non[ -]Tax Revenue$",
-    "capital_receipts": r"4\. Capital Receipts$",
-    "recoveries": r"5\. Recovery of Loans$",
-    "other_receipts": r"6\. Other Receipts$",
-    "total_receipts": r"8\. Total Receipts( \(1\+4\))?$",
-    "total_expenditure": r"9\. Total Expenditure$",
-    "revenue_expenditure": r"10\. On Revenue( Account)?$",
-    "interest_payments": r"11\. Interest Payments$",
-    "capital_grants": r"12\. Grants in Aid for( creation of Capital)?$",
-    "capital_expenditure": r"13\. On Capital( Account)?$",
-    "revenue_deficit": r"15\. Revenue Deficit( \(10-1\))?$",
-    "effective_revenue_deficit": r"16\. Effective Revenue$",
-    "fiscal_deficit": r"17\. Fiscal Deficit$",
-    "primary_deficit": r"18\. Primary Deficit$",
+GLANCE_ROWS = {       # a row's number, its name, and whatever of its wrapped tail or formula is on the same line
+    "revenue_receipts": r"\d+\. ?Revenue Receipts$",
+    "net_tax_revenue": r"Tax Revenue \(Net to( Centre\))?( ?\d)?$",
+    "non_tax_revenue": r"\d+\. ?Non[ -]Tax Revenue$",
+    "capital_receipts": r"\d+\. ?Capital Receipts$",
+    "recoveries": r"\d+\. ?Recovery of Loans$",
+    "other_receipts": r"\d+\. ?Other Receipts$",
+    "total_receipts": r"\d+\. ?Total Receipts( \([0-9+]+\))?$",
+    "total_expenditure": r"\d+\. ?Total Expenditure( \([0-9+]+\))?$",
+    "revenue_expenditure": r"\d+\. ?On Revenue( Account)?$",
+    "interest_payments": r"\d+\. ?Interest Payments$",
+    "capital_grants": r"\d+\. ?Grants[ -]in[ -]Aid for( creation of Capital( Assets)?)?$",
+    "capital_expenditure": r"\d+\. ?On Capital( Account)?$",
+    "revenue_deficit": r"\d+\. ?Revenue Deficit( \([0-9-]+\))?$",
+    "effective_revenue_deficit": r"\d+\. ?Effective Revenue( Deficit)?( \([0-9-]+\))?$",
+    "fiscal_deficit": r"\d+\. ?Fiscal Deficit( \[[0-9+()-]+\])?$",
+    "primary_deficit": r"\d+\. ?Primary Deficit( \([0-9-]+\))?$",
 }
 RECEIPT_ROWS = {
     "net_tax_revenue": r"Net Tax Revenue$",
@@ -285,6 +290,8 @@ def read_glance(pages: Iterable[str], year: int) -> _Glance:
             if printed:
                 shares[key] = printed
     borrowing_page, financing = found["financing"]
+    title = next((i for i, line in enumerate(financing) if "Sources of Financing Fiscal Deficit" in line), 0)
+    financing = financing[title:]        # the deficit table above it has its own columns
     _check_columns(financing, year, GLANCE)
     _, values = _row(financing, r"\. ?Market Borrowings$", 4, GLANCE, "market borrowings")
     return _Glance(page, rows, shares, _gdp(lines, year), borrowing_page,
@@ -307,6 +314,7 @@ class _Demand:
     revenue: dict[str, Decimal]
     capital: dict[str, Decimal]
     total: dict[str, Decimal]
+    name: str = ""              # the line under the row: the first line of the demand's name
 
 
 def _triples(values: list[Decimal | None], paper: str, what: str) -> tuple[dict, dict, dict]:
@@ -331,7 +339,7 @@ class _Profile:
 
 def read_profile(pages: Iterable[str], year: int) -> _Profile:
     """Statement 1's total through the Budget, and every demand in statement 3 up to its Grand Total."""
-    one, three, seen = None, False, {}
+    one, seen = None, {}
     for number, text in enumerate(pages, 1):
         flat = " ".join(text.split())
         if one is None and "SUMMARY OF EXPENDITURE" in flat and "Total Expenditure through Budget" in flat:
@@ -343,15 +351,13 @@ def read_profile(pages: Iterable[str], year: int) -> _Profile:
         if "STATEMENT 3" not in flat or "EXPENDITURE OF MINISTRIES AND DEPARTMENTS" not in flat:
             continue
         lines = _lines(text)
-        if not three:
-            _check_columns(lines, year, PROFILE)
-            _require_triples(lines)
-            three = True
-        for line in lines:
-            if not line.startswith(("Demand No", "Grand Total")):
+        _check_columns(lines, year, PROFILE)
+        _require_triples(lines)
+        for i, line in enumerate(lines):
+            if not line.startswith(("Demand No", "DemandNo", "Grand Total")):
                 continue
             # The demand's number is itself a number, so it comes off before the row's values are split out.
-            m = re.match(r"Demand No\. (\d+) (.*)", line)
+            m = re.match(r"Demand ?No\.? ?(\d+) (.*)", line)
             label, values = _split(m.group(2) if m else line)
             what = f"demand {m.group(1)}" if m else "the Grand Total"
             if len(values) != 12 or label != ("" if m else "Grand Total"):
@@ -360,7 +366,8 @@ def read_profile(pages: Iterable[str], year: int) -> _Profile:
             if m:
                 if int(m.group(1)) in seen:
                     raise BudgetError(f"{PROFILE}: {what} appears twice in statement 3")
-                seen[int(m.group(1))] = _Demand(number, revenue, capital, total)
+                seen[int(m.group(1))] = _Demand(number, revenue, capital, total,
+                                                lines[i + 1] if i + 1 < len(lines) else "")
                 continue
             if one is None or not seen:
                 raise BudgetError(f"{PROFILE}: statement 1 or statement 3's demands missing before the Grand Total")
@@ -381,31 +388,44 @@ class _Ministry:
     demands: dict[int, tuple[str, Decimal, Decimal, Decimal]] = field(default_factory=dict)
 
 
+def _demand_year(flat: str, year: int) -> bool:
+    m = re.search(r"for the year (20\d\d) ?- ?(?:20)?\d\d", flat)
+    if not m:
+        return False
+    if int(m.group(1)) < year:
+        raise NotPublished(f"{DEMANDS}: this is an earlier year's Budget")
+    if int(m.group(1)) != year:
+        raise BudgetError(f"{DEMANDS}: not the expected year")
+    return True
+
+
+def _capitals(line: str) -> bool:
+    """A line of a heading: capitals and no small letters. The pages' own titles and column words have small ones."""
+    return bool(re.search(r"[A-Z]{4}", line)) and not re.search(r"[a-z]", line)
+
+
 def read_demands(pages: Iterable[str], year: int) -> tuple[list[_Ministry], Decimal]:
-    """The summary of demands: each ministry's printed total with its demands under it, and the grand total."""
+    """The summary of demands: each ministry's printed total with its demands under it, and the grand total. A line in
+    capitals that belongs to no heading stops the read: it means a ministry's name has come apart."""
     ministries: list[_Ministry] = []
     grand, named_year = None, False
     heading_open = False
     for number, text in enumerate(pages, 1):
-        flat = " ".join(text.split())
-        if not named_year:
-            m = re.search(r"for the year (20\d\d)-(20\d\d)", flat)
-            if not m:
-                raise BudgetError(f"{DEMANDS}: the first page names no year")
-            if int(m.group(1)) < year:
-                raise NotPublished(f"{DEMANDS}: this is an earlier year's Budget")
-            if int(m.group(1)) != year:
-                raise BudgetError(f"{DEMANDS}: not the expected year")
-            named_year = True
+        named_year = named_year or _demand_year(" ".join(text.split()), year)
         for line in _lines(text):
             label, values = _split(re.sub(r" \d+-\d+$", "", line))          # drop the page-number column
             numbered = re.match(r"(\d+)\. ?(.+)", label)
+            if numbered and len(values) == 4 and re.search(r" \d+$", line):
+                values = values[:3]                                         # ... printed as one page, not a range
             if len(values) != 3:
                 if re.match(r"\d+\. ", line):
                     raise BudgetError(f"{DEMANDS}: a demand row on page {number} is not three numbers")
-                if heading_open and re.fullmatch(r"[A-Z][A-Z ,&'()-]+", line) and line != "GRAND TOTAL":
-                    ministries[-1].name += f" {line}"           # a heading that wraps
-                heading_open = False
+                if _capitals(line) and line != "GRAND TOTAL":
+                    if not heading_open:
+                        raise BudgetError(f"{DEMANDS}: part of a heading on page {number} belongs to no ministry")
+                    ministries[-1].name += f" {line}"                       # a heading that wraps
+                else:
+                    heading_open = False
                 continue
             revenue, capital, total = (v if v is not None else Decimal(0) for v in values)
             heading_open = False
@@ -418,11 +438,15 @@ def read_demands(pages: Iterable[str], year: int) -> tuple[list[_Ministry], Deci
                 ministries[-1].demands[key] = (numbered.group(2), revenue, capital, total)
             elif label == "GRAND TOTAL":
                 grand = total
-            elif re.fullmatch(r"[A-Z][A-Z ,&'()-]+", label):
+            elif _capitals(label):
+                if not MINISTRY.match(label):
+                    raise BudgetError(f"{DEMANDS}: a heading on page {number} does not start as a ministry's does")
                 ministries.append(_Ministry(label, number, (revenue, capital, total)))
                 heading_open = True
             else:
                 raise BudgetError(f"{DEMANDS}: an unknown row with three numbers on page {number}")
+    if not named_year:
+        raise BudgetError(f"{DEMANDS}: no page names the year")
     if grand is None or not ministries:
         raise BudgetError(f"{DEMANDS}: no ministries or no grand total")
     return ministries, grand
@@ -511,10 +535,6 @@ def _ministries(out: BudgetRead, year: int, glance: _Glance, profile: _Profile, 
     listed = {k for m in ministries for k in m.demands}
     if listed != set(profile.demands):
         raise BudgetError(f"{DEMANDS} and {PROFILE} don't list the same demands")
-    for m in ministries:
-        for i, part in enumerate(("revenue", "capital", "total")):
-            if abs(sum(d[i + 1] for d in m.demands.values()) - m.printed[i]) > ROUNDED_PARTS:
-                raise BudgetError(f"{DEMANDS}: {m.name}'s demands don't add to its {part}")
     spent = glance.rows["total_expenditure"]
     checks = [("ministries add to the grand total", sum(m.printed[2] for m in ministries), grand),
               ("grand total is total spending", grand, spent["BE"])]
@@ -526,16 +546,38 @@ def _ministries(out: BudgetRead, year: int, glance: _Glance, profile: _Profile, 
         if abs(left - right) > SAME_FIGURE:
             raise BudgetError(f"ministry totals: the check '{name}' fails")
     for m in ministries:
-        # This year's figure is printed in both papers, demand by demand. Last year's revised one is only in the
-        # Profile; its check is that all of them add to total spending, above.
-        if any(abs(profile.demands[k].total["BE"] - d[3]) > ROUNDED_PARTS for k, d in m.demands.items()):
-            out.held.append(Held(m.name, "BE", f"{DEMANDS} and {PROFILE} disagree"))
-        else:
-            out.ministries.append(MinistryFigure(m.name, "BE", fiscal_year(year), m.printed[2], DEMANDS, m.page))
-        first = min(m.demands)
+        reason = _doubt(m, profile)
+        if reason:
+            # Both years: last year's figure rests on the same list of demands as this year's.
+            out.held += [Held(m.name, e, reason) for e in ("BE", "RE")]
+            continue
+        out.ministries.append(MinistryFigure(m.name, "BE", fiscal_year(year), m.printed[2], DEMANDS, m.page, m.page))
+        # Last year's revised figure is only in the Profile, demand by demand; all of them add to total spending (above).
+        on = [profile.demands[k].page for k in m.demands]
         out.ministries.append(MinistryFigure(
             m.name, "RE", fiscal_year(year - 1), sum(profile.demands[k].total["RE"] for k in m.demands), PROFILE,
-            profile.demands[first].page))
+            min(on), max(on), derived=True))
+
+
+def _doubt(m: _Ministry, profile: _Profile) -> str | None:
+    """Why this ministry's figures can't be shown, or None."""
+    if not m.demands:
+        return "no demands listed under it"
+    for i in range(3):
+        if abs(sum(d[i + 1] for d in m.demands.values()) - m.printed[i]) > ROUNDED_PARTS:
+            return f"its demands don't add to its total in the {DEMANDS}"
+    for k, d in m.demands.items():
+        # The same demand in both papers: the same name (the Profile's may wrap) and this year's same figure.
+        theirs = _plain(profile.demands[k].name)
+        if not theirs or not _plain(d[0]).startswith(theirs):
+            return f"a demand is named differently in the {PROFILE}"
+        if abs(profile.demands[k].total["BE"] - d[3]) > ROUNDED_PARTS:
+            return f"{DEMANDS} and {PROFILE} disagree"
+    return None
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"[^a-z]", "", name.lower().replace("&", "and"))
 
 
 # ---------------------------------------------------------------- the whole read

@@ -16,10 +16,10 @@ def blank_pdf() -> bytes:
     return out.getvalue()
 
 
-def run(handler, archive=""):
+def run(handler, archive="", year=""):
     lines: list[str] = []
     http = HttpClient(transport=httpx.MockTransport(handler), sleep=lambda s: None)
-    return probe.probe(http, archive, out=lines.append), lines
+    return probe.probe(http, archive, year, out=lines.append), lines
 
 
 def test_the_budget_site_is_listed():
@@ -65,6 +65,9 @@ def test_an_archive_year_goes_to_its_folder_and_nothing_else_does():
     for bad in ("2025", "2025-27", "../x", "2025-26/../../x"):
         with pytest.raises(ValueError):
             probe.which(bad)
+    assert probe.which(year="2027-28") == (2027, probe.SITE + "doc/")     # Budget day: today's files, the new year
+    with pytest.raises(ValueError):
+        probe.which("2025-26", "2027-28")
 
 
 def test_the_reader_runs_on_the_fetched_papers_and_a_failure_fails_the_probe(monkeypatch):

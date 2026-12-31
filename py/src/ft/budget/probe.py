@@ -5,8 +5,10 @@ No database, no storage, no secret. The log shows, for each paper, the HTTP stat
 SHA-256, its page count and whether its first pages name the Budget year asked for; then what `ft.budget.reader` made
 of the four: how many figures, and which lines it held back. It never prints a figure or any of the paper's text.
 
-BUDGET_ARCHIVE picks an earlier year's papers ("2025-26", the site's archive folder), to try the reader on a layout
-it wasn't written against; empty means the site's current papers. Exit status 1 when a paper can't be fetched or read.
+Which papers: by default the site's current ones, read as the latest Budget known here. BUDGET_YEAR ("2027-28") reads
+the current ones as that year, for Budget day itself. BUDGET_ARCHIVE ("2025-26", the site's archive folder) reads an
+earlier year's, to try the reader on a layout it wasn't written against. Exit status 1 when a paper can't be fetched or
+read.
 """
 from __future__ import annotations
 
@@ -34,14 +36,17 @@ ARCHIVE = re.compile(r"(20\d\d)-(\d\d)")
 YEAR_PAGES = 5
 
 
-def which(archive: str) -> tuple[int, str]:
-    """The Budget's first year and its doc/ folder's address. Only a "2025-26" shaped name reaches the address."""
-    if not archive:
+def which(archive: str = "", year: str = "") -> tuple[int, str]:
+    """The Budget's first year and its doc/ folder's address. Only a "2025-26" shaped name is accepted."""
+    if archive and year:
+        raise ValueError("give BUDGET_ARCHIVE or BUDGET_YEAR, not both")
+    asked = archive or year
+    if not asked:
         return CURRENT_YEAR, f"{SITE}doc/"
-    m = ARCHIVE.fullmatch(archive)
-    if not m or reader.fiscal_year(int(m.group(1))) != archive:
-        raise ValueError("BUDGET_ARCHIVE must be empty or a year such as 2025-26")
-    return int(m.group(1)), f"{SITE}budget{archive}/doc/"
+    m = ARCHIVE.fullmatch(asked)
+    if not m or reader.fiscal_year(int(m.group(1))) != asked:
+        raise ValueError("BUDGET_ARCHIVE and BUDGET_YEAR take a year such as 2025-26")
+    return int(m.group(1)), f"{SITE}budget{archive}/doc/" if archive else f"{SITE}doc/"
 
 
 def year_pattern(year: int) -> re.Pattern:
@@ -77,8 +82,8 @@ def report(files: dict[str, bytes], year: int, out=print) -> bool:
     return True
 
 
-def probe(http: HttpClient, archive: str = "", out=print) -> bool:
-    year, base = which(archive)
+def probe(http: HttpClient, archive: str = "", year: str = "", out=print) -> bool:
+    year, base = which(archive, year)
     counts: Counter = Counter()
     files: dict[str, bytes] = {}
     ok = True
@@ -111,7 +116,8 @@ def probe(http: HttpClient, archive: str = "", out=print) -> bool:
 
 
 def main() -> int:
-    return 0 if probe(HttpClient(), os.environ.get("BUDGET_ARCHIVE", "").strip()) else 1
+    archive, year = (os.environ.get(k, "").strip() for k in ("BUDGET_ARCHIVE", "BUDGET_YEAR"))
+    return 0 if probe(HttpClient(), archive, year) else 1
 
 
 if __name__ == "__main__":

@@ -5,6 +5,10 @@ name: budget-probe
 on:
   workflow_dispatch:
     inputs:
+      year:
+        description: "Read the current papers as this Budget, such as 2027-28 on the day. Leave empty otherwise."
+        required: false
+        default: ""
       archive:
         description: "An earlier year's papers, such as 2025-26. Leave empty for the current Budget."
         required: false
@@ -28,4 +32,5 @@ jobs:
       - name: Probe
         env:
           BUDGET_ARCHIVE: ${{ inputs.archive }}
+          BUDGET_YEAR: ${{ inputs.year }}
         run: uv run --locked python -m ft.budget.probe

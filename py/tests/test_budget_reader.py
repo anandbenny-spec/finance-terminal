@@ -148,12 +148,120 @@ def test_a_share_of_gdp_that_does_not_match_is_dropped_but_the_figure_stays():
     assert figure(read, "fiscal_deficit", "BE").share_of_gdp is None
 
 
-def test_a_demand_the_two_papers_disagree_on_holds_that_ministry_only():
+ALPHA, BETA = "MINISTRY OF ALPHA AND SMALL THINGS", "MINISTRY OF BETA"
+
+
+def only(read, ministry):
+    """The one ministry held, both years; the other shown in full."""
+    assert held(read) == {(ministry, "BE"), (ministry, "RE")}
+    other = BETA if ministry == ALPHA else ALPHA
+    assert [(m.ministry, m.estimate) for m in read.ministries] == [(other, "BE"), (other, "RE")]
+
+
+def test_a_demand_the_two_papers_disagree_on_holds_that_ministry_for_both_years():
     pages = changed("ministries", "1. Department of One 500 150 650", "1. Department of One 501 150 651")
     changed("ministries", "2. Department of Two 180 50 230", "2. Department of Two 179 50 229", pages)
-    read = reader.read_budget(pages, 2026)
-    assert held(read) == {("MINISTRY OF ALPHA AND SMALL THINGS", "BE")}
-    assert [(m.ministry, m.estimate) for m in read.ministries if m.estimate == "BE"] == [("MINISTRY OF BETA", "BE")]
+    only(reader.read_budget(pages, 2026), ALPHA)
+
+
+def test_a_demand_numbered_differently_in_the_profile_holds_its_ministry():
+    """Two demands swapped in one paper would give a ministry another's figure for last year."""
+    only(reader.read_budget(changed("profile", "Department of Two", "Department of Nine"), 2026), ALPHA)
+
+
+def test_a_ministry_whose_demands_do_not_add_to_its_heading_is_held():
+    read = reader.read_budget(changed("ministries", "MINISTRY OF BETA 120 ... 120", "MINISTRY OF BETA 121 ... 121"),
+                              2026)
+    only(read, BETA)
+
+
+def test_a_figure_carries_its_paper_its_pdf_page_and_whether_it_is_summed():
+    read = reader.read_budget(made_up(), 2026)
+    assert (figure(read, "revenue_receipts", "BE").paper, figure(read, "revenue_receipts", "BE").page) == (
+        reader.GLANCE, 1)
+    assert figure(read, "net_market_borrowing", "BE").page == 2
+    assert figure(read, "gross_market_borrowing", "BE").page == 1
+    alpha = {m.estimate: m for m in read.ministries if m.ministry == ALPHA}
+    assert (alpha["BE"].page, alpha["BE"].last_page, alpha["BE"].derived) == (1, 1, False)
+    assert (alpha["RE"].page, alpha["RE"].last_page, alpha["RE"].derived) == (2, 2, True)
+
+
+@pytest.mark.parametrize("paper, old, new, expected", [
+    ("profile", twelve("9. Total Expenditure through Budget (1+5)", (700, 180), (800, 200)),
+     twelve("9. Total Expenditure through Budget (1+5)", (705, 175), (800, 200)),
+     {("capital_expenditure", "RE"), ("revenue_deficit", "RE")}),
+    ("profile", twelve("9. Total Expenditure through Budget (1+5)", (700, 180), (800, 200)),
+     twelve("9. Total Expenditure through Budget (1+5)", (700, 180), (803, 200)),
+     {("total_expenditure", "BE"), ("revenue_deficit", "BE")}),
+    ("receipts", four("Centre's Net Tax Revenue", 450, 500), four("Centre's Net Tax Revenue", 455, 500),
+     {("net_tax_revenue", "RE")}),
+    ("receipts", four("I. Total Revenue Receipts", 540, 600), four("I. Total Revenue Receipts", 540, 605),
+     {("revenue_receipts", "BE"), ("revenue_deficit", "BE")}),
+    ("receipts", four("Total Non Tax Revenue", 90, 100), four("Total Non Tax Revenue", 90, "101.01"),
+     {("non_tax_revenue", "BE")}),
+])
+def test_each_second_source_is_looked_at(paper, old, new, expected):
+    assert held(reader.read_budget(changed(paper, old, new), 2026)) == expected
+
+
+def test_interest_is_checked_against_its_demand():
+    pages = changed("glance", four("11. Interest Payments", 100, 120), four("11. Interest Payments", 110, 120))
+    changed("glance", four("18. Primary Deficit", 200, 230), four("18. Primary Deficit", 190, 230), pages)
+    assert held(reader.read_budget(pages, 2026)) == {("interest_payments", "RE")}
+
+
+def test_last_years_demands_must_add_to_the_grand_total():
+    pages = changed("profile", twelve("Demand No. 1", (450, 130), (500, 150)),
+                    twelve("Demand No. 1", (460, 130), (500, 150)))
+    with pytest.raises(reader.BudgetError, match=re.escape("demands add to the Grand Total (RE)")):
+        reader.read_budget(pages, 2026)
+    changed("profile", twelve("Grand Total", (700, 180), (800, 200)),
+            twelve("Grand Total", (710, 180), (800, 200)), pages)
+    with pytest.raises(reader.BudgetError, match=re.escape("the Grand Total is total spending (RE)")):
+        reader.read_budget(pages, 2026)
+
+
+@pytest.mark.parametrize("paper, old, new, message", [
+    ("profile", "Department of One", "Department of One\n" + twelve("Demand No. 1", (450, 130), (500, 150)),
+     "appears twice in statement 3"),
+    ("ministries", "1. Department of One 500 150 650 1-6",
+     "1. Department of One 500 150 650 1-6\n1. Department of One 500 150 650 1-6", "demand 1 appears twice"),
+    ("ministries", "for the year 2026-2027", "for the year 2027-2028", "not the expected year"),
+    ("ministries", "MINISTRY OF ALPHA AND 680 200 880\nSMALL THINGS",
+     "MINISTRY OF ALPHA AND\nSMALL THINGS 680 200 880", "belongs to no ministry"),
+    ("ministries", "MINISTRY OF BETA 120 ... 120", "BETA 120 ... 120", "does not start as a ministry's does"),
+    ("profile", "180 50 230", "180 50 230.1", "don't add to the total"),
+    ("glance", four("18. Primary Deficit", 200, 230), four("18. Primary Deficit", 200, 233), "primary deficit"),
+])
+def test_each_structural_check_stops_the_read(paper, old, new, message):
+    with pytest.raises(reader.BudgetError, match=re.escape(message)):
+        reader.read_budget(changed(paper, old, new), 2026)
+
+
+@pytest.mark.parametrize("paper, old, new", [
+    ("glance", "3. Non Tax Revenue", "4. Non-Tax Revenue"),
+    ("glance", "2. Tax Revenue (Net to", "2. Tax Revenue (Net to Centre) 1"),
+    ("glance", "16. Effective Revenue", "16. Effective Revenue Deficit"),
+    ("glance", "18. Primary Deficit", "18. Primary Deficit (17-11)"),
+    ("profile", "Demand No. 2", "DemandNo. 2"),
+    ("ministries", "1-6", "6"),
+    ("ministries", "for the year 2026-2027", "for the year 2026-27"),
+    ("receipts", "2025-2026 2025-2026 2026-2027", "2025-26 2025-26 2026-27"),
+])
+def test_a_small_change_of_layout_still_reads(paper, old, new):
+    read = reader.read_budget(changed(paper, old, new), 2026)
+    assert not read.held and len(read.figures) == 20 and len(read.ministries) == 4
+
+
+def test_a_cover_page_before_the_summary_of_demands_is_passed_over():
+    pages = made_up()
+    pages["ministries"] = ["Notes on Demands for Grants", *pages["ministries"]]
+    assert not reader.read_budget(pages, 2026).held
+
+
+def test_a_heading_that_wraps_twice_keeps_all_of_it():
+    read = reader.read_budget(changed("ministries", "SMALL THINGS", "SMALL THINGS\nAND / OTHERS"), 2026)
+    assert read.ministries[0].ministry == f"{ALPHA} AND / OTHERS"
 
 
 @pytest.mark.parametrize("paper, old, new, message", [
@@ -168,7 +276,6 @@ def test_a_demand_the_two_papers_disagree_on_holds_that_ministry_only():
     ("profile", "Revenue Capital Total " * 4, "Capital Revenue Total " * 4, "Revenue, Capital, Total"),
     ("ministries", "1. Department of One 500 150 650", "1. Department of One 500 150", "not three numbers"),
     ("ministries", "GRAND TOTAL 800 200 1000", "GRAND TOTAL 800 200 1010", "ministry totals"),
-    ("ministries", "MINISTRY OF BETA 120 ... 120", "MINISTRY OF BETA 121 ... 121", "don't add to its revenue"),
     ("receipts", "2025-2026 2025-2026 2026-2027", "2025-2026 2026-2027 2025-2026", "expected four years"),
     ("glance", FOUR, "Actuals Revised Budget Budget", "not Actuals, Budget, Revised, Budget"),
 ])
@@ -265,10 +372,10 @@ def test_the_2026_27_papers_read_as_a_person_read_them(papers):
         for e, share in values.items():
             assert got[line, e].share_of_gdp == Decimal(share), f"{line} {e}"
     ministries = {(m.ministry, m.estimate): m.amount for m in read.ministries}
-    assert len({name for name, _ in ministries}) > 50
+    assert set(ministries) == {(name, e) for name, v in want["ministries"].items() for e in v}
     for name, values in want["ministries"].items():
         for e, amount in values.items():
-            assert abs(ministries[name, e] - amount) <= 1, f"{name} {e}"
+            assert abs(ministries[name, e] - Decimal(str(amount))) <= 1, f"{name} {e}"
 
 
 def bumped(page: str, label: str) -> str:
