@@ -48,7 +48,9 @@ from ft.equity import xbrl
 
 # Bump it when a change alters what a filing parses to: the task re-parses older filings. 2 (31 Oct 2026, #114): shares
 # held instead of failing the filing; year-to-date-only files fail as `ytd_only`; L&T's PBT before exceptional items.
-PARSER_VERSION = 2
+# 3 (31 Dec 2026): an NBFC's `Loans` is read as its advances, its investments and borrowing lines as the unsplit
+# totals.
+PARSER_VERSION = 3
 TAGS = json.loads((Path(__file__).resolve().parents[3] / "config" / "equity" / "xbrl_tags.json").read_text("utf-8"))
 LAKH = Decimal(100_000)
 TIE = Decimal("0.001")      # 0.1%
@@ -70,6 +72,7 @@ COLUMNS = (
     "interest_earned", "interest_expended", "operating_profit", "provisions", "gnpa_ratio", "nnpa_ratio", "roa_filed",
     "cet1_ratio", "at1_ratio", "segment_assets_total", "deposits", "advances",
     "gross_premium", "net_premium", "assets_net", "current_liabilities_provisions", "solvency_ratio",
+    "borrowings_total", "investments_total",
 )
 DURATION_KINDS = ("quarter", "half_year", "nine_months", "year")
 
@@ -105,6 +108,7 @@ class Row:
 class Parsed:
     rows: list[Row]
     note: str                   # what the parse did, for the filing's parse note
+    off: tuple[str, ...] = ()   # balance-sheet lines the instant row lacks or differs from (`lines_off`)
 
 
 def section(fmt: str) -> dict:
@@ -117,7 +121,7 @@ def section(fmt: str) -> dict:
     sec = TAGS["ind_as"]
     if fmt == "nbfc":
         sec = {**sec, "duration": {**sec["duration"], **TAGS["nbfc"]["duration"]},
-               "instant": {**sec["instant"], **TAGS["nbfc"]["instant"]}}
+               "instant": {**sec["instant"], **TAGS["nbfc"]["instant"]}, "instant_sum": TAGS["nbfc"]["instant_sum"]}
     return sec
 
 
@@ -243,7 +247,44 @@ def parse_filing(body: bytes, filing: Filing, *, face_value: Decimal | None = No
     _check(rows, per, sec, filing)
     notes += hold_misfiled_profit(rows, filing.format)
     kinds = ", ".join(f"{r.period_kind}" for r in rows)
-    return Parsed(rows, "; ".join([f"{len(rows)} rows ({kinds})", _dating_note(dating), *notes]))
+    return Parsed(rows, "; ".join([f"{len(rows)} rows ({kinds})", _dating_note(dating), *notes]),
+                  lines_off(inst, rows, filing.format))
+
+
+# The balance sheet's cash, debt and advances elements, named here apart from the column map, so a line the map stops
+# reading is seen (`lines_off`). Banks' borrowings aren't stored (no bank page has a debt line), so only their cash and
+# advances are compared.
+SPLIT_DEBT = ("BorrowingsCurrent", "BorrowingsNoncurrent")
+UNSPLIT_DEBT = ("Borrowings", "DebtSecurities", "SubordinatedLiabilities")
+DEBT_COLUMNS = ("borrowings_current", "borrowings_noncurrent", "borrowings_total")
+
+
+def lines_off(inst: xbrl.Instance, rows: list[Row], fmt: str) -> tuple[str, ...]:
+    """What the filing's balance sheet has that the instant row lacks or has differently (the load check)."""
+    row = next((r for r in rows if r.period_kind == "instant"), None)
+    if row is None or fmt in INSURERS:
+        return ()
+    filed = {f.name: f.value for f in inst.facts if f.context == "OneI" and f.value is not None}
+    out = []
+
+    def compare(name: str, want: Decimal | None, have: list[Decimal | None]) -> None:
+        got = [v for v in have if v is not None]
+        if want is None or (not got and want == 0):
+            return
+        if not got:
+            out.append(f"{name} is blank")
+        elif sum(got) != want:
+            out.append(f"{name} differs from the balance sheet")
+
+    if fmt in ("ind_as", "nbfc"):
+        debt = [filed[n] for n in SPLIT_DEBT if n in filed] or [filed[n] for n in UNSPLIT_DEBT if n in filed]
+        compare("debt", sum(debt) if debt else None, [row.values.get(c) for c in DEBT_COLUMNS])
+        compare("cash", filed.get("CashAndCashEquivalents"), [row.values.get("cash")])
+    if fmt == "nbfc":
+        compare("advances", filed.get("Loans"), [row.values.get("advances")])
+    if fmt == "bank":
+        compare("advances", filed.get("Advances"), [row.values.get("advances")])
+    return tuple(out)
 
 
 def _dating_note(d: xbrl.Dating) -> str:
@@ -294,6 +335,7 @@ def _rows(per: _Periods, sec: dict, filing: Filing, face_value: Decimal | None) 
         out.append(r)
     inst_row = Row("instant", None, q[1])
     _read(inst_row, per, "instant", sec["instant"])
+    _add_lines(inst_row, per, sec.get("instant_sum", {}))
     if fmt == "bank" and "segment_assets_total" not in inst_row.values:
         _read(inst_row, per, "quarter", {"segment_assets_total": sec["instant"]["segment_assets_total"]},
               note=" (as at the quarter end, filed in the quarter's duration context)")
@@ -391,6 +433,15 @@ def _sum(r: Row, per: _Periods, col: str, first: str, second_names: list[str]) -
         return
     r.values[col] = r.values[first] + got[1]
     r.tags[col] = f"{r.tags[first]} + {got[0].name}"
+
+
+def _add_lines(r: Row, per: _Periods, mapping: dict[str, list[str]]) -> None:
+    """Each column as the filed lines among its names added (an NBFC's borrowings, filed as up to three lines)."""
+    for col, names in mapping.items():
+        got = [g for n in names if (g := _instant(per, [n], col)) is not None]
+        if got:
+            r.values[col] = sum(v for _, v in got)
+            r.tags[col] = "+".join(f.name for f, _ in got) + (" (the sum of the filed lines)" if len(got) > 1 else "")
 
 
 def _shareholders_funds(r: Row, per: _Periods, sec: dict) -> None:

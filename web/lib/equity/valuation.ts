@@ -381,7 +381,7 @@ function erpNote(d: Json): string | null {
 /** What the weights' debt is, by market: India's results filings carry no lease liabilities; a US filing does, and the US
  * model doesn't count them (py/src/ft/equity/us_inputs.py, Spec 02A.1 §5.4). */
 const WEIGHTS_NOTE: Record<Market, string> = {
-  IN: "Market capitalisation and borrowings; borrowings exclude lease liabilities (not in results filings)",
+  IN: "Market capitalisation and borrowings; borrowings exclude lease liabilities",
   US: "Market capitalisation and debt as filed; lease liabilities aren't counted",
 };
 

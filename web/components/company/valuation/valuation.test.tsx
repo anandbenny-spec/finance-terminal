@@ -220,7 +220,7 @@ describe("the Valuation tab", () => {
       expect(t).toContain("Cost of capital (WACC) 11.67%");
       expect(t).toContain("Terminal growth 5.31%");
       expect(t).toContain("Shares outstanding today 3,60,00,00,000");
-      expect(t).toContain("borrowings exclude lease liabilities (not in results filings)");
+      expect(t).toContain("borrowings exclude lease liabilities");
     });
     it("marks the derived figures", () => {
       expect(t).toContain("derived Derived by the model from the filings");

@@ -53,6 +53,7 @@ class Co:
     slug: str
     family: str
     industry: str | None
+    lends: bool = False       # a `mixed` company filing a finance company's balance sheet (`mx.lends`)
 
 
 @dataclass
@@ -82,11 +83,12 @@ class EquityBeta(Task):
         db = ctx.fetcher.db
         out = Fetched()
         out.tax, tax_source = bt.tax_rate()
-        for eid, slug, family, industry in db.execute(
-                """select c.entity_id, e.slug, c.valuation_family, g.damodaran_industry
+        for eid, slug, family, industry, formats in db.execute(
+                """select c.entity_id, e.slug, c.valuation_family, g.damodaran_industry,
+                          array(select distinct f.format from equity.filing f where f.entity_id = c.entity_id)
                      from equity.company c join core.entity e on e.id = c.entity_id
                      left join equity.peer_group g on g.key = c.peer_group_key where e.market = 'IN' order by e.slug""").fetchall():
-            out.companies[eid] = Co(eid, slug, family, industry)
+            out.companies[eid] = Co(eid, slug, family, industry, mx.lends(family, formats))
         edition = db.execute("select max(edition) from equity.industry_benchmark where market = 'IN'").fetchone()[0]
         out.edition = edition
         if edition is not None:
@@ -157,6 +159,8 @@ class EquityBeta(Task):
             return mx.Value("beta_bottom_up", "none", "market", cap[0] if cap else when, levered, None,
                             {**base, "method": "the industry's levered beta, not relevered (debt is a lender's raw "
                              "material)", "levered_beta": str(levered), "valuation_family": co.family})
+        if co.lends:                       # its borrowings fund loans, so they aren't leverage to relever at
+            return held(mx.LENDING_REASON, **base)
         if unlevered is None:
             return held("Damodaran gives no cash-corrected unlevered beta for the industry.", **base)
         if cap is None or cap[1] is None:

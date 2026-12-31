@@ -166,7 +166,7 @@ describe("the Financials tab", () => {
     expect(t).toContain("Held: Held back until its checks pass.");
     expect(out).toContain('href="https://example.test/filing/2026-06-30"');
     expect(t).toContain("Filed 30 Jun 2026");
-    expect(t).toContain("Borrowings exclude lease liabilities (not in results filings).");
+    expect(t).toContain("Borrowings exclude lease liabilities.");
   });
   // Regression (Grok's figures check, 30 Dec 2026): a bank's filed profit for the period (17,312) read as its net profit,
   // beside the 16,333 attributable to owners that the bank reports.

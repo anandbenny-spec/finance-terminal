@@ -45,7 +45,7 @@ MARKET, CURRENCY = "IN", "INR"
 MARKET_KEYS = ("shares_today", "market_cap", "beta_bottom_up", "ev", "pb")
 YEAR_KEYS = ("revenue_cagr_3y", "revenue_cagr_5y", "roe")
 FILINGS = "results filings (NSE)"
-LEASE_MATERIAL = ("This company's lease payments are material against its EBIT, and results filings don't report "
+LEASE_MATERIAL = ("This company's lease payments are material against its EBIT, and its borrowings figure excludes "
                   "lease liabilities, so the model would understate its debt.")
 CLOSE_SOURCE = "the latest close (Source: NSE; equity.metrics)"
 

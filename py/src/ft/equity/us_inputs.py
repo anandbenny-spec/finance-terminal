@@ -73,6 +73,9 @@ HELD = {
     "shares_outstanding": "The cover page lists share classes whose conversion rates aren't curated yet, so the share "
                           "count isn't shown.",
 }
+# A line on the balance sheet that wasn't read (ft/equity/face.py): the figure exists, so never "not reported"
+UNREAD = "balance sheet"
+UNREAD_HELD = "A line of this balance sheet wasn't read, so the figure isn't shown."
 # The adapter's words for a tag on a company whose statement has no such line, and the visitor's sentence for it (a
 # column held for another reason keeps the plain sentence)
 NO_LINE = "income statement has no such line"
@@ -81,7 +84,7 @@ NO_LINE_HELD = "The company's income statement has no operating income line, so 
 LINES = {**mx.LINES, "revenue": "revenue", "operating_income": "operating income", "pat_owners": "net income",
          "pat": "net income including non-controlling interests", "finance_cost": "interest expense",
          "pbt": "income before income taxes", "borrowings_current": "current debt",
-         "borrowings_noncurrent": "long-term debt", "total_equity": "total equity",
+         "borrowings_noncurrent": "long-term debt", "borrowings_total": "debt", "total_equity": "total equity",
          "equity_owners": "stockholders' equity", "cash": "cash and cash equivalents"}
 NO_OPERATING_INCOME = "N/A: The company's income statement has no operating income line."
 
@@ -98,7 +101,7 @@ class UsCalc(mx.Calc):
         tag = str(f.tags.get(col) or "")
         if tag.startswith("held"):
             self.extra.setdefault("held_lines", {})[col] = tag
-            raise mx.Held((NO_LINE_HELD if NO_LINE in tag else HELD.get(col)) or f"The filing's {LINES.get(col, col)} is held back.")
+            raise mx.Held((NO_LINE_HELD if NO_LINE in tag else UNREAD_HELD if UNREAD in tag else HELD.get(col)) or f"The filing's {LINES.get(col, col)} is held back.")
         if col == "nci":
             self._record(f, col, ZERO, "not filed: taken as none")
             return ZERO
@@ -116,9 +119,9 @@ def _filed_or_held(f: mx.Fin, col: str) -> bool:
 
 def debt(c: mx.Calc, f: mx.Fin) -> Decimal:
     """Current and long-term borrowings as filed (either may be absent; a held one holds the sum)."""
-    has = [k for k in ("borrowings_current", "borrowings_noncurrent") if _filed_or_held(f, k)]
+    has = [k for k in mx.BORROWINGS if _filed_or_held(f, k)]
     if not has:
-        raise mx.Held("The balance sheet doesn't report borrowings.")
+        raise mx.Held("No borrowings line was read from this balance sheet, so debt isn't shown.")
     total = sum((c.take(f, k) for k in has), ZERO)
     c.extra["label"] = DEBT_LABEL
     return total
