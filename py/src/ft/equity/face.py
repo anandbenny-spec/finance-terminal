@@ -78,12 +78,12 @@ def _value(cell, scale: Decimal) -> Decimal | None:
     text = text.replace("$", "").replace(",", "").strip()
     negative = text.startswith("(") and text.endswith(")")
     text = text.strip("()").strip()
-    if not text:
+    if not text.strip("\u2014\u2013-"):                    # an empty cell, or a dash for nil
         return None
     try:
         v = Decimal(text)
     except InvalidOperation:
-        return None
+        raise FaceError("a figure on the sheet isn't a number") from None
     return (-v if negative else v) * scale
 
 
@@ -114,8 +114,14 @@ def parse(body: bytes) -> Face:
             continue
         # footnote columns are classed "th" (beside the caption) or "fn" (beside a value)
         cells = [td for td in tds[1:] if not {"fn", "th"} & set((td.get("class") or "").split())]
-        value = _value(cells[0], scale) if cells else None
         caption = " ".join(tds[0].text_content().split())
+        try:
+            value = _value(cells[0], scale) if cells else None
+        except FaceError:
+            # only a cash or debt line that can't be read matters here; anything else stays blank
+            if "cash" in f"{tag} {caption}".lower() or DEBT_WORDS.search(caption):
+                raise FaceError("a cash or debt line's figure couldn't be read") from None
+            value = None
         lines.append(Line(taxonomy, tag, members, caption, value, axis if members else ""))
     if not lines:
         raise FaceError("the balance sheet table has no tagged lines")
@@ -127,8 +133,8 @@ DEBT = ("borrowings_current", "borrowings_noncurrent", "borrowings_total")
 # the axes a sheet splits a caption by business on (Caterpillar uses ProductOrServiceAxis)
 SEGMENTS = ("StatementBusinessSegmentsAxis", "ProductOrServiceAxis")
 NOTES = re.compile(r"\([^()]*(\([^()]*\))*[^()]*\)")           # a caption's parentheses, one level of nesting
-DEBT_WORDS = re.compile(r"\b(debt|debentures|borrowings?|(senior|convertible) notes|notes? payable|loans? payable|"
-                        r"loans and notes payable|commercial paper)\b", re.IGNORECASE)
+DEBT_WORDS = re.compile(r"\b(debt|debentures?|borrowings?|(senior|convertible|subordinated)( (un)?secured| subordinated)*"
+                        r" notes|notes? payable|loans? payable|loans and notes payable|commercial paper)\b", re.IGNORECASE)
 NOT_DEBT = re.compile(r"\b(securities|receivables?|reserve|lease|discount|issuance|investments?|benefit|deferred|"
                       r"held for|collateralized|due from)\b", re.IGNORECASE)
 CASH_CAPTION = re.compile(r"^(total )?cash( and (cash )?equivalents| and due from banks and cash equivalents)?$", re.IGNORECASE)
@@ -249,6 +255,11 @@ def debt(sheet: Face, rules: Rules, ticker: str) -> dict[str, Figure]:
     return out
 
 
+def has_cash_line(sheet: Face) -> bool:
+    """Whether the rendered sheet shows any line for cash, under any section."""
+    return any("Cash" in ln.tag or "cash" in ln.caption.lower() for ln in sheet.lines)
+
+
 def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
     """The balance sheet's cash. `filed` is the figure the loader read from company facts: where the sheet has no one
     cash line (a bank's), it stands only if it is the sheet's cash lines added."""
@@ -270,7 +281,7 @@ def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
         return Figure(filed, key(same))
     # a rendered sheet with no cash line at all (Procter & Gamble's for June 2020) doesn't speak for cash: the filed
     # figure stands, as a note's debt does
-    if not parts and not any("Cash" in ln.tag or "cash" in ln.caption.lower() for ln in whole):
+    if not parts and not has_cash_line(sheet):
         return None
     return Figure(None, "held: the balance sheet's cash line wasn't read")
 
@@ -301,12 +312,15 @@ BANK_CASH = re.compile(r"^(cash and due from banks|deposits with banks|interest-
 
 
 def _without_totals(debts: list[Line]) -> list[Line]:
-    """The debt lines, less any "Total ..." that is two or more of the others added (it would count them twice)."""
-    def is_total(ln: Line) -> bool:
-        others = [x.value for x in debts if x is not ln]
-        return plain_caption(ln.caption).lower().startswith("total") and any(
-            sum(c) == ln.value for n in range(2, len(others) + 1) for c in combinations(others, n))
-    return [ln for ln in debts if not is_total(ln)]
+    """The debt lines, less any total of the others (it would count them twice): a line that is two or more of them
+    added, or one captioned "Total ..." that equals another."""
+    out = list(debts)
+    for ln in debts:
+        others = [x.value for x in out if x is not ln]
+        least = 1 if plain_caption(ln.caption).lower().startswith("total") else 2
+        if any(sum(c) == ln.value for n in range(least, len(others) + 1) for c in combinations(others, n)):
+            out = [x for x in out if x is not ln]
+    return out
 
 
 def check(sheet: Face, stored: dict) -> list[str]:

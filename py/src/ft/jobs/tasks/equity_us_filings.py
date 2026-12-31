@@ -145,6 +145,7 @@ class Company:
     sheets: dict[str, face.Face] = field(default_factory=dict)        # accession -> the balance sheet read this run
     unrendered: list[str] = field(default_factory=list)               # filings SEC renders no pages for
     unreadable: list[str] = field(default_factory=list)               # balance sheets that couldn't be read, and why
+    uncompared: dict[str, str] = field(default_factory=dict)          # accession -> period whose sheet shows no cash line
 
 
 @dataclass
@@ -276,6 +277,8 @@ class UsFilings(Task):
                 continue
             face.apply(row.values, row.tags, sheet, rules, x.c.ticker)
             x.sheets[b.filing.accn] = sheet
+            if "cash" in row.values and not face.has_cash_line(sheet):
+                x.uncompared[b.filing.accn] = f"{x.c.ticker} {b.period_end}"
 
     @staticmethod
     def _no_shares(f, document_id: int) -> bool:
@@ -394,7 +397,9 @@ class UsFilings(Task):
         return (f"v{self.version}: {fl.form} filed {fl.filed.isoformat()}"
                 + ("" if self._accepted(x, fl.accn) else " (its acceptance time isn't in SEC's recent filings list)")
                 + f"; {len(b.rows)} rows from company facts (CIK {fl.cik})"
-                + (", cash and debt from the balance sheet" if b.rows and fl.accn in x.sheets else "")
+                + ((", debt from the balance sheet; cash from company facts (the sheet shows no cash line)"
+                    if fl.accn in x.uncompared else ", cash and debt from the balance sheet")
+                   if b.rows and fl.accn in x.sheets else "")
                 + (f"; {'; '.join(b.notes)}" if b.notes else ""))
 
     @staticmethod
@@ -525,6 +530,7 @@ class UsFilings(Task):
         wrong, unread, n = [], [], 0
         unrendered = [u for x in ok for u in x.unrendered]
         unreadable = [u for x in ok for u in x.unreadable]
+        uncompared = [u for x in ok for u in x.uncompared.values()]
         for x in ok:
             if not x.sheets:
                 continue
@@ -545,10 +551,12 @@ class UsFilings(Task):
                         wrong.append(f"{x.c.ticker} {end}: {problem}")
         return [Check("balance_sheet_lines", not wrong, _names(wrong, 40) if wrong else
                       f"cash and debt of {n} balance sheets agree with their filed lines"),
-                Check("balance_sheet_unread", not (unread or unrendered or unreadable),
+                Check("balance_sheet_unread", not (unread or unrendered or unreadable or uncompared),
                       "; ".join(([("held: " + _names(unread))] if unread else [])
                                 + ([("balance sheet not read, so cash and debt are held: " + _names(unreadable))]
                                    if unreadable else [])
+                                + ([("no cash line on the sheet, so cash is as company facts give it: "
+                                     + _names(uncompared))] if uncompared else [])
                                 + ([("SEC renders no balance sheet, so kept as company facts give them: "
                                      + _names(unrendered))] if unrendered else []))
                       or "every cash and debt line was read", blocking=False)]

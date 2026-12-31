@@ -230,9 +230,14 @@ def test_a_total_beside_its_own_lines_isnt_counted_twice():
                              ("us-gaap_LongTermDebtNoncurrent", "Long-term debt, less current portion", 45)]))
     got = face.debt(three, RULES, "XYZ")
     assert (got["borrowings_current"].value, got["borrowings_noncurrent"].value) == (M(5), M(45))
+    assert face.check(three, {c: f.value for c, f in got.items()}) == []
+    one_line = face.parse(page([("us-gaap_LongTermDebtNoncurrent", "Long-term debt", 20),
+                                ("zz_TotalDebt", "Total debt", 20)]))
+    assert face.check(one_line, {"borrowings_noncurrent": M(20)}) == []
 
 
-@pytest.mark.parametrize("caption", ["Senior notes", "Debentures", "Convertible notes"])
+@pytest.mark.parametrize("caption", ["Senior notes", "Debentures", "Convertible notes", "Subordinated notes",
+                                     "Senior secured notes, net", "Senior unsecured notes", "Debenture"])
 def test_notes_and_debentures_the_lists_dont_name_hold_the_debt(caption):
     got = face.debt(face.parse(page([("zz_Other", caption, 7)])), RULES, "XYZ")
     assert got["borrowings_noncurrent"].value is None and got["borrowings_noncurrent"].how.startswith("held: ")
@@ -250,8 +255,29 @@ def test_the_loader_names_a_balance_sheet_it_couldnt_read():
     values, tags = {"cash": M(1), "total_assets": M(9)}, {}
     built = SimpleNamespace(period_end=END, filing=SimpleNamespace(cik=1, accn="0000000001-26-000001"),
                             rows=[SimpleNamespace(period_kind="instant", values=values, tags=tags)])
-    x = SimpleNamespace(c=SimpleNamespace(ticker="XYZ"), sheets={}, unrendered=[], unreadable=[])
+    x = SimpleNamespace(c=SimpleNamespace(ticker="XYZ"), sheets={}, unrendered=[], unreadable=[], uncompared={})
     f = SimpleNamespace(get=lambda url, **kw: SimpleNamespace(status=200, body=b"<FilingSummary/>"))
     UsFilings()._sheets(f, "ua", x, [built])
     assert x.unreadable == ["XYZ 2026-09-30: FilingSummary.xml lists no balance sheet statement"]
     assert "cash" not in values and tags["cash"].startswith("held: ")
+
+
+def test_a_cash_or_debt_figure_that_cant_be_read_is_not_taken_for_a_blank():
+    for row in (("us-gaap_CashAndCashEquivalentsAtCarryingValue", "Cash and cash equivalents", 777),
+                ("us-gaap_DebtCurrent", "Short-term debt", 777)):
+        with pytest.raises(face.FaceError, match="cash or debt line"):
+            face.parse(page([row]).replace(b"$ 777", b"$ 777 [a]"))
+    other = face.parse(page([("us-gaap_Goodwill", "Goodwill", 777)]).replace(b"$ 777", b"n/a"))
+    assert other.lines[0].value is None
+
+
+def test_a_held_debt_column_makes_a_debt_disagreement_a_warning():
+    sheet = face.parse(page([("us-gaap_DebtCurrent", "Short-term debt", 5)]))
+    stored = (None, None, None, None)                            # cash and the three debt columns
+    tags = {"borrowings_noncurrent": "held: the balance sheet's cash line wasn't read"}
+    tx = SimpleNamespace(execute=lambda *a: SimpleNamespace(fetchall=lambda: [("a", END, *stored, tags)]))
+    x = SimpleNamespace(c=SimpleNamespace(ticker="XYZ"), entity_id=1, sheets={"a": sheet}, unrendered=[],
+                        unreadable=[], uncompared={"b": "XYZ 2020-06-30"})
+    lines, unread = UsFilings._balance_sheet_lines(tx, [x])
+    assert lines.passed and not unread.passed
+    assert "held: XYZ 2026-09-30" in unread.detail and "company facts give it: XYZ 2020-06-30" in unread.detail
