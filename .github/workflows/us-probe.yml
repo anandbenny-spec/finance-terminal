@@ -27,7 +27,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: py/uv.lock
       - run: uv sync --locked --extra jobs
-      - name: Probe
-        run: uv run --locked python -m ft.equity.us_probe --tickers "$INPUT_TICKERS"
+      - name: Balance sheets
+        run: uv run --locked python -m ft.equity.face_probe --tickers "$INPUT_TICKERS"
         env:
           INPUT_TICKERS: ${{ inputs.tickers }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
