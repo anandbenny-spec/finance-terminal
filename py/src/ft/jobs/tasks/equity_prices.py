@@ -23,7 +23,11 @@ Checks, B blocking, W warning:
 - (B) `continuity`: PREV_CLOSE on a day equals the stored close of the previous session (± 0.01); more than half of a
   day's rows failing means a missed session;
 - (W) `continuity_rows`: single rows failing, named;
-- (W) `no_gaps`: a listed universe company without a row on a session (a suspension), named.
+- (W) `no_gaps`: a listed universe company without a row on a session (a suspension), named;
+- (W) `nse_vs_bse_close`: the second source for NSE's closes (#675; Anand, 31 Dec 2026). For the latest NSE session
+  this run loads, BSE's bhavcopy of that day is fetched too and each company's close compared: more than 2% apart is
+  named, and so is a file that couldn't be fetched. BSE's prices are never stored in `equity.price_daily` (only the raw
+  file is kept), so nothing shown changes and the two exchanges are never mixed. Skipped while BSE is suppressed.
 """
 from __future__ import annotations
 
@@ -37,6 +41,7 @@ from ft.equity import bhavcopy as bh
 from ft.equity import universe as u
 from ft.equity.guard import equity_due
 from ft.jobs.due import Due
+from ft.jobs.fetch import FetchError
 from ft.jobs.runner import Check, Context, Task
 from ft.jobs.tasks import register
 
@@ -46,6 +51,9 @@ FLOOR = date(2019, 1, 1)                # the backfill's start (Spec 02A §5.1)
 PUBLISH_LAG = timedelta(hours=3)        # NSE posts a day's file in the evening: close 15:30 + 3 h
 TOLERANCE = Decimal("0.01")
 SHOWN = 12                              # names listed in a check's detail
+# The two exchanges' closes are each their own last half hour's average, so they differ a little: on the saved files
+# (7 sessions, 323 pairs) 1 pair was more than 1% apart and none more than 2% (31 Dec 2026, #675).
+EXCHANGE_GAP = Decimal("0.02")
 
 
 def last_closed_session(now: datetime) -> date:
@@ -81,6 +89,15 @@ class DayFile:
 
 
 @dataclass
+class Cross:
+    """BSE's file for the latest NSE session loaded, to set against NSE's closes."""
+    day: date
+    bse: DayFile | None
+    why_not: str = ""
+    switched_off: bool = False
+
+
+@dataclass
 class Fetched:
     windows: dict[str, tuple[date, date]]              # exchange -> first and last session asked for
     days: list[DayFile]
@@ -89,6 +106,7 @@ class Fetched:
     holiday_files: dict[str, list[date]]               # exchange -> holidays NSE/BSE published a file for
     companies: dict[int, Company]
     note: str = ""
+    cross: Cross | None = None
 
 
 def _previous_session(d: date) -> date | None:
@@ -167,7 +185,25 @@ class EquityPrices(Task):
                     if bhav is not None:
                         holiday_files[ex].append(d)
                 d += timedelta(days=1)
-        return Fetched(windows, days, missing, probed, holiday_files, companies, note.strip())
+        cross = self._cross(f, db, days, companies, by_isin, by_code, symbols)
+        return Fetched(windows, days, missing, probed, holiday_files, companies, note.strip(), cross)
+
+    def _cross(self, f, db, days, companies, by_isin, by_code, symbols) -> Cross | None:
+        """BSE's file for the latest NSE session in this run: one file, and never a reason for the load to fail."""
+        nse = [x for x in days if x.exchange == "NSE" and x.rows]
+        if not nse:
+            return None
+        d = max(x.day for x in nse)
+        if db.execute("select is_suppressed from core.source where key = 'bse'").fetchone()[0]:
+            return Cross(d, None, "BSE is switched off", switched_off=True)
+        try:
+            bhav, raw_id, reason = self._file(f, "BSE", d)
+        except FetchError as e:
+            return Cross(d, None, str(e))
+        if bhav is None:
+            return Cross(d, None, reason)
+        mine = {eid for eid, c in companies.items() if c.exchange == "NSE"}
+        return Cross(d, self._match("BSE", d, raw_id, bhav, mine, by_isin, by_code, symbols))
 
     @staticmethod
     def _file(f, ex: str, d: date) -> tuple[bh.Bhav | None, int | None, str]:
@@ -325,7 +361,25 @@ class EquityPrices(Task):
                 for s, ds in sorted(gaps.items())]
         out.append(Check("no_gaps", not gaps, ("no row for: " + _names(text)) if gaps
                          else "every listed universe company has a row on every session", blocking=False))
+        if f.cross is not None:
+            out.append(self._nse_vs_bse(f, slug))
         return out
+
+    @staticmethod
+    def _nse_vs_bse(f: Fetched, slug: dict[int, str]) -> Check:
+        name, c = "nse_vs_bse_close", f.cross
+        if c.bse is None:
+            return Check(name, c.switched_off, f"{c.day} not compared: {c.why_not}", blocking=False)
+        nse = next(x for x in f.days if x.exchange == "NSE" and x.day == c.day)
+        both = sorted((eid for eid in nse.rows if eid in c.bse.rows), key=slug.get)
+        apart = [f"{slug[eid]} (NSE {nse.rows[eid].close}, BSE {c.bse.rows[eid].close})" for eid in both
+                 if c.bse.rows[eid].close <= 0 or abs(nse.rows[eid].close / c.bse.rows[eid].close - 1) > EXCHANGE_GAP]
+        absent = sorted(slug[eid] for eid in nse.rows if eid not in c.bse.rows)
+        unread = f"; not compared: {_names(absent)}" if absent else ""
+        if apart:
+            return Check(name, False, f"{c.day}: {len(apart)} of {len(both)} closes more than 2% apart: "
+                                      f"{_names(apart)}{unread}", blocking=False)
+        return Check(name, bool(both), f"{c.day}: {len(both)} closes within 2%{unread}", blocking=False)
 
 
 def _fmt(vals: tuple) -> str:
