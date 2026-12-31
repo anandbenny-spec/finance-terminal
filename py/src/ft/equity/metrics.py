@@ -315,6 +315,33 @@ class Book:
         return None
 
 
+YTD_QUARTERS = {"half_year": 2, "nine_months": 3}
+
+
+def unrecorded_changes(book: Book) -> list[tuple[str, str, date]]:
+    """(basis, kind, end) of each half-year or nine-month revenue that isn't the sum of its quarters as filed, where
+    no `new_footing` row covers that financial year (the follow-up to #751). Such a gap means the company recast earlier
+    quarters inside the year, so the year's end is the wrong place to divide old from new: Merck's June 2021 quarter and
+    Shriram Finance's December 2022 one were published against the old business. A year already filed that equals its
+    four quarters wasn't re-presented and isn't named; one not yet filed is, so the change is seen as it arrives."""
+    def apart(basis: str, kind: str, end: date, quarters: int) -> bool | None:
+        total = book.get(basis, kind, end)
+        parts = [book.get(basis, "quarter", month_end(end, -3 * i)) for i in range(quarters)]
+        values = [None if r is None else r.values.get("revenue") for r in (total, *parts)]
+        return None if None in values else years_apart(values[0], values[1:], GROWTH_SHARE)
+
+    out = []
+    for basis, kind, end in sorted(book.rows):
+        n = YTD_QUARTERS.get(kind)
+        if n is None or not apart(basis, kind, end, n):
+            continue
+        year_end = month_end(end, 12 - 3 * n)
+        recorded = any(month_end(year_end, -12) < d <= year_end for d in book.new_from)
+        if not recorded and apart(basis, "year", year_end, 4) is not False:
+            out.append((basis, kind, end))
+    return out
+
+
 def carries(fmt: str, col: str) -> bool:
     """Whether the format's element map has a line for the column (the parser can fill it)."""
     sec = st.section(fmt)

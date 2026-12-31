@@ -927,7 +927,10 @@ def test_a_refresh_writes_every_company_s_metrics_and_a_rerun_writes_nothing(s3)
     assert {n: (x["passed"], x["blocking"]) for n, x in c.items()} == {
         "ttm_sums": (True, True), "ebit_inputs": (True, True), "keys": (True, True), "roa_scale": (False, False),
         "ebit_margin": (True, False), "companies": (True, False), "shares_unchecked": (True, False),
-        "cap_on_results_count": (False, False), "dividends_paid": (True, False), "computed": (True, False)}
+        "cap_on_results_count": (False, False), "dividends_paid": (True, False), "footing_unrecorded": (False, False),
+        "computed": (True, False)}
+    # Reliance's six and nine months to Sep and Dec 2023 (standalone) aren't their quarters' sum: a real recast, named
+    assert "zm-reliance standalone half_year to 2023-09-30" in c["footing_unrecorded"]["detail"]
     # no shareholding filing is stored here, so every market cap falls back to the results count and is named (#679)
     assert "zm-reliance" in c["cap_on_results_count"]["detail"]
     n = q("select count(*) from equity.metric_value where entity_id in (select id from core.entity where slug like 'zm-%%')")
@@ -1062,7 +1065,8 @@ def test_a_recorded_first_new_quarter_divides_old_from_new():
 def test_the_recorded_first_new_quarters_are_the_reviewed_ones():
     assert mx.load_new_footing() == {"tmpv": (D(2025, 9, 30),), "hindunilvr": (D(2025, 12, 31),),
                                      "itc": (D(2024, 12, 31),), "us-mmm": (D(2024, 6, 30),),
-                                     "us-jnj": (D(2023, 9, 30),)}
+                                     "us-jnj": (D(2023, 9, 30),), "us-mrk": (D(2021, 6, 30),),
+                                     "shriramfin": (D(2022, 12, 31),)}
 
 
 def test_3m_s_quarter_filed_after_its_spin_off_is_still_old():

@@ -19,7 +19,7 @@ breaks:
 # The first quarter on the new footing where a change fell inside a financial year (#675, #751), read by
 # `load_new_footing`. Only for a year whose revenue isn't its four quarters' sum; without a row, the year's end divides
 # old from new. Each end is the month end the metrics use (J&J's quarter to 1 Oct 2023 is 2023-09-30). Curated from the stored filings' figures (31 Dec 2026): the gap between the year and its quarters is
-# what the earlier quarters carry. Filing dates don't settle it, so none is used.
+# what the earlier quarters carry. A change with no row is named by the metrics runs' `footing_unrecorded` warning. Filing dates don't settle it, so none is used.
 new_footing:
   - company: tmpv
     first_quarter_end: 2025-09-30
@@ -36,3 +36,9 @@ new_footing:
   - company: us-jnj
     first_quarter_end: 2023-09-30
     evidence: "Revenue falls from $25,530 mn (Jul 2023) to $21,351 mn (Oct 2023); FY2023 is $7,863 mn below its quarters, two quarters of consumer health."
+  - company: us-mrk
+    first_quarter_end: 2021-06-30
+    evidence: "Organon left on 2 Jun 2021. The quarter to Mar 2021 was filed with it ($12,080 mn); the quarter to Jun 2021 without it ($11,402 mn, against a recast $9,353 mn a year before). FY2021 ($48,704 mn) is $1,453 mn below its quarters."
+  - company: shriramfin
+    first_quarter_end: 2022-12-31
+    evidence: "Shriram City Union and Shriram Capital were merged from 1 Apr 2022, first filed with the quarter to Dec 2022. The Jun and Sep 2022 quarters are Shriram Transport alone, so the nine months (₹22,524 cr) are 23% above the three quarters as filed."
