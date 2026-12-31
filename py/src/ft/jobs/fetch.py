@@ -105,6 +105,9 @@ SITES: tuple[Site, ...] = (
     # NSE Indices (niftyindices.com): the Nifty IPO index history, one JSON post a calendar year (Spec 03 §5.1; Data
     # Audit 03 T7, read in full from 2019 on 20 Oct 2026 with a plain client). About 1 s apart, as the audit kit. IPO-04.
     Site("niftyindices", ("niftyindices.com",), 1.0, 1.0),
+    # The Union Budget's own papers (indiabudget.gov.in), for the Budget analyzer (Anand, 1 Jan 2027: build it on this
+    # site's figures, knowing its policy asks for the Finance Ministry's permission to reproduce them). About 2-3 s apart.
+    Site("indiabudget", ("indiabudget.gov.in",), 2.0, 1.0),
 )
 
 # Earnings-call transcripts the companies host themselves, reached only from a link in their own exchange filing or a
