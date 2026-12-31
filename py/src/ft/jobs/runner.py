@@ -152,11 +152,13 @@ class Task:
     min_interval = timedelta(hours=20)
     run_after: tuple[str, ...] = ()
     uses_nse = False
+    full_weekly = False               # its weekly pass reads more than its daily one, so a daily never stands in for it
     label = ""
 
     def due(self, db, workflow: str, now: datetime | None = None) -> Due:
         if self.rules and workflow in self.rules:
-            return due_rules.evaluate(db, self.key, self.rules[workflow], now or due_rules.utcnow(), workflow)
+            return due_rules.evaluate(db, self.key, self.rules[workflow], now or due_rules.utcnow(), workflow,
+                                      full_weekly=self.full_weekly)
         # A task built without config (the runner's own tests): every min_interval, on the database's clock.
         last = db.execute("select max(finished_at) from ops.task_run where task_key=%s and status='success'",
                           (self.key,)).fetchone()[0]
@@ -265,6 +267,7 @@ class JobRun:
         left alone: a catch-up gets the run's first pass and no more."""
         self.db.ensure()                                           # idle between watch polls: reconnect if dropped
         out: list[tuple[str, str]] = []
+        failed: dict[str, str] = {}      # task -> the blocking checks it failed, by name only (the run log is public)
         for t in _order(tasks):
             if only:
                 if t.key != only: continue
@@ -321,6 +324,7 @@ class JobRun:
                 status, err = "failed", str(e)
             except ChecksFailed:
                 status, err = "checks_failed", "; ".join(c.name for c in checks if c.blocking and not c.passed)
+                failed[t.key] = err
             except Exception:  # noqa: BLE001 - one task's failure must never stop the run
                 status, err = "failed", traceback.format_exc(limit=3)
             finally:
@@ -328,7 +332,7 @@ class JobRun:
             self.db.ensure()                                       # a long load can idle the control connection too
             self._record(t, tr, status, err, checks, rows, fetch_stats)
             out.append((t.key, status))
-        for k, s in out: print(f"  {k}: {s}")
+        for k, s in out: print(f"  {k}: {s}" + (f" ({failed[k]})" if k in failed else ""))
         self.outcomes += out
         return out
 

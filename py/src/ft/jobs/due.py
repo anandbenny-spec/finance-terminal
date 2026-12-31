@@ -6,7 +6,9 @@
   what it would have done without it (issue #386, the skip trap). No such success means due ("never succeeded in a
   scheduled run"). Asked by any other workflow (a `refresh` keeping an NSE task's minimum interval, run.py's
   `refresh_force`) or by no workflow, it counts a success in any run, as before: every fetch counts against that
-  interval. On dev, where nothing is scheduled, every manual `daily` or `weekly` therefore finds its interval tasks due.
+  interval. A task whose weekly pass reads more than its daily one (`Task.full_weekly`) counts, in the `weekly`
+  workflow, only the weekly's own scheduled successes: a daily success never stands in for the full read (T62, 1 Jan
+  2027: `ipo.issues`' weekly would have been skipped every week that a daily had run). On dev, where nothing is scheduled, every manual `daily` or `weekly` therefore finds its interval tasks due.
 - `every <interval> or <catch-up>` (daily): that, or the named catch-up below applies. A catch-up that makes a daily
   task due carries no meeting: the daily runs its normal pass, which already takes any statement or resolution of the
   last 60 days that isn't stored.
@@ -197,15 +199,18 @@ def _after_decision_document(db, task_key: str, now: datetime) -> Due:
     return Due(False, "; ".join(reasons) or "not a decision day")
 
 
-def evaluate(db, task_key: str, rule: str, now: datetime, workflow: str | None = None) -> Due:
+def evaluate(db, task_key: str, rule: str, now: datetime, workflow: str | None = None, *,
+             full_weekly: bool = False) -> Due:
     """Is the task due under `rule` at `now` (aware)? `db` is the runner's control connection; `workflow` is the
-    workflow asking (Task.due names it): in a scheduled one an `every` rule counts only scheduled successes."""
+    workflow asking (Task.due names it): in a scheduled one an `every` rule counts only scheduled successes. With
+    `full_weekly` (Task.full_weekly) the weekly counts only weekly ones: its pass reads more than the daily's."""
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     if (interval := every_interval(rule)) is not None:
         _, extra = split_rule(rule)
         scheduled = workflow in SCHEDULED
-        last = _last_success(db, task_key, scheduled=True) if scheduled else _last_success(db, task_key)
+        own = "weekly" if full_weekly and workflow == "weekly" else None
+        last = _last_success(db, task_key, own, scheduled=True) if scheduled else _last_success(db, task_key)
         if last is None:
             return Due(True, "never succeeded in a scheduled run" if scheduled else "never succeeded")
         age, what = now - last, "last scheduled success" if scheduled else "last success"
