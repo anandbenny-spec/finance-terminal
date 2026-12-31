@@ -364,7 +364,9 @@ def test_a_january_2019_window_loads_four_companies_and_publishes_them(s3):
     assert {n: (c["passed"], c["blocking"]) for n, c in checks(tr).items()} == {
         "sessions_present": (True, True), "calendar_proven": (True, True), "rows_matched": (True, True),
         "sane_prices": (True, True), "unchanged": (True, True), "continuity": (True, True),
-        "continuity_rows": (True, False), "no_gaps": (True, False)}
+        "continuity_rows": (True, False), "no_gaps": (True, False), "nse_vs_bse_close": (False, False)}
+    # the fixtures hold no BSE file for 31 Jan 2019, and the check says so rather than pass
+    assert checks(tr)["nse_vs_bse_close"]["detail"] == "2019-01-31 not compared: no such file"
     sessions = calendars.sessions("xnse", JAN["since"], JAN["until"])
     assert len(sessions) == 22 and tr[1] == 22 * 4 + 4                 # rows, plus the four companies published
     assert published() == ["zp-hdfcbank", "zp-infy", "zp-itc", "zp-reliance"]
@@ -397,8 +399,11 @@ def test_the_old_format_files_are_asked_for_with_the_nse_referer_and_nothing_goe
     make_companies()
     ex = Exchange()
     go(ex, **JAN)
-    assert {r.url.host for r in ex.seen} == {"nsearchives.nseindia.com"}
-    assert all(r.headers["referer"] == "https://www.nseindia.com/" for r in ex.seen)
+    # BSE is asked for one file only, the last session's, to check NSE's closes against (#675)
+    nse = [r for r in ex.seen if r.url.host == "nsearchives.nseindia.com"]
+    bse = [r for r in ex.seen if r.url.host != "nsearchives.nseindia.com"]
+    assert [r.url.path for r in bse] == [httpx.URL(bh.url_for("BSE", JAN["until"])[1]).path]
+    assert all(r.headers["referer"] == "https://www.nseindia.com/" for r in nse)
     assert ex.seen[0].url.path.endswith("/EQUITIES/2019/JAN/cm02JAN2019bhav.csv.zip")
 
 
@@ -467,7 +472,8 @@ def test_the_run_s_own_year_is_not_probed_and_a_weekly_run_continues_after_the_l
     assert code == 0 and tr[0] == "success", tr
     assert sorted({r[1] for r in prices()})[-5:] == calendars.sessions("xnse", D(2019, 1, 14), D(2019, 1, 18))
     assert "no weekday holiday of an earlier year" in checks(tr)["calendar_proven"]["detail"]   # 2019 is the run's year
-    assert len(ex.seen) == 5                                             # 14-18 Jan, and nothing else
+    # 14-18 Jan from NSE, then 18 Jan from BSE to check the closes (#675), and nothing else
+    assert [r.url.host for r in ex.seen] == ["nsearchives.nseindia.com"] * 5 + ["www.bseindia.com"]
     assert checks(tr)["continuity"]["detail"].startswith("20 rows agree")         # 5 days x 4, 14 Jan against the 11th
 
 
@@ -692,3 +698,88 @@ def test_old_format_trade_dates_in_other_spellings_still_read_as_the_same_day(te
 def test_an_unreadable_trade_date_is_refused_and_the_error_shows_the_cell():
     with pytest.raises(bh.BhavError, match=r"readable trade date.*'INFY'"):
         bh.parse_bhavcopy(OLD.format(d="n/a").encode())
+
+
+# ---------------------------------------------------------------------------------------------- BSE as the second source
+def bse_scaled(d: date, code: str, factor: str) -> bytes:
+    """BSE's saved UDiFF file for `d` with one scrip's close multiplied by `factor`."""
+    path = next((BHAV / "bse").glob(f"*/bse_{d:%Y%m%d}.*"))
+    lines = path.read_text("utf-8-sig").splitlines()
+    head = lines[0].split(",")
+    i, j = head.index("FinInstrmId"), head.index("ClsPric")
+    out, hits = [lines[0]], 0
+    for line in lines[1:]:
+        cells = line.split(",")
+        if cells[i].strip() == code:
+            cells[j] = str((Decimal(cells[j]) * Decimal(factor)).quantize(Decimal("0.01")))
+            hits += 1
+        out.append(",".join(cells))
+    assert hits == 1
+    return "\n".join(out).encode()
+
+
+BSE_DAY = D(2026, 10, 14)
+ONE_DAY = {"since": BSE_DAY, "until": BSE_DAY}
+
+
+@pytest.mark.db
+@needs_fixtures
+def test_nse_closes_are_compared_with_bse_s_and_bse_s_are_not_stored(s3):
+    make_companies()
+    ex = Exchange()
+    code, tr = go(ex, **ONE_DAY)
+    assert code == 0 and tr[0] == "success", tr
+    c = checks(tr)["nse_vs_bse_close"]
+    assert c["passed"] and not c["blocking"] and c["detail"] == f"{BSE_DAY}: {len(CO)} closes within 2%", c
+    assert q("""select distinct exchange from equity.price_daily p join core.entity e on e.id = p.entity_id
+                 where e.slug like 'zp-%%'""") == [("NSE",)]
+
+
+@pytest.mark.db
+@needs_fixtures
+def test_a_close_more_than_2_percent_from_bse_s_is_named_and_the_load_still_stands(s3):
+    make_companies()
+    ex = Exchange()
+    ex.put("BSE", BSE_DAY, bse_scaled(BSE_DAY, CO["RELIANCE"][1], "1.05"))
+    code, tr = go(ex, **ONE_DAY)
+    assert code == 0 and tr[0] == "success" and tr[1] > 0, tr
+    c = checks(tr)["nse_vs_bse_close"]
+    assert not c["passed"] and not c["blocking"], c
+    assert "1 of" in c["detail"] and "zp-reliance (NSE " in c["detail"] and "zp-hdfcbank" not in c["detail"]
+
+
+@pytest.mark.db
+@needs_fixtures
+@pytest.mark.parametrize("answer", ["no such file", "refused", "a page"])
+def test_a_bse_file_that_cant_be_had_warns_and_never_fails_the_load(s3, answer):
+    make_companies()
+
+    class Refusing(Exchange):
+        def __call__(self, request):
+            if answer == "refused" and request.url.host == "www.bseindia.com":
+                return httpx.Response(403)
+            return super().__call__(request)
+
+    ex = Refusing()
+    if answer != "refused":
+        ex.put("BSE", BSE_DAY, None if answer == "no such file" else b"<html>not found</html>")
+    code, tr = go(ex, **ONE_DAY)
+    assert code == 0 and tr[0] == "success" and tr[1] > 0, tr
+    c = checks(tr)["nse_vs_bse_close"]
+    assert not c["passed"] and not c["blocking"] and c["detail"].startswith(f"{BSE_DAY} not compared: "), c
+
+
+@pytest.mark.db
+@needs_fixtures
+def test_bse_is_not_asked_while_it_is_suppressed(s3):
+    make_companies()
+    ex = Exchange()
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("update core.source set is_suppressed = true where key = 'bse'")
+    try:
+        _code, tr = go(ex, **ONE_DAY)
+    finally:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("update core.source set is_suppressed = false where key = 'bse'")
+    assert {r.url.host for r in ex.seen} == {"nsearchives.nseindia.com"}
+    assert checks(tr)["nse_vs_bse_close"]["passed"]
