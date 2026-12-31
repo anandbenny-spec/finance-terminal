@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections import Counter
 
 from ft.equity import edgar, face
@@ -17,7 +18,11 @@ def main() -> int:
     ua, http, counts = us.sec_user_agent(), HttpClient(), Counter()
 
     def get(url):
-        r = http.get(url, headers={"User-Agent": ua}, stats=counts)
+        for wait in (5, 20, 60, 0):
+            r = http.get(url, headers={"User-Agent": ua}, stats=counts)
+            if r.status < 500:
+                break
+            time.sleep(wait)
         if r.status == 404:
             raise face.FaceError("HTTP 404")
         if r.status != 200:
@@ -50,6 +55,9 @@ def main() -> int:
             for k in held:
                 total["held"] += 1
                 print(f"HELD {c.ticker} {fl.period_end} {fl.form} {k}: {re.sub(r'[0-9]{3,}', '#', row.tags[k])[:200]}")
+                if k == "cash":
+                    print("   cashlines " + " | ".join(f"{face.key(ln)} [{ln.axis}] '{re.sub(r'[0-9]+', '#', ln.caption)[:70]}'"
+                          for ln in sheet.lines if ln.value is not None and re.search("cash", ln.caption + ln.tag, re.IGNORECASE))[:500])
             for problem in face.check(sheet, row.values):
                 column = "cash" if problem.startswith("cash") else "borrowings_current"
                 if str(row.tags.get(column) or "").startswith("held"):
