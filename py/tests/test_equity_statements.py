@@ -248,6 +248,49 @@ def test_an_nbfc_s_loans_are_its_advances(symbol, name, loans):
 
 
 @needs_fixtures
+@pytest.mark.parametrize("symbol, name, borrowings, investments", [
+    # borrowings + debt securities + subordinated liabilities, as filed (₹ crore: 186,672.39 + 244,830.95 + 724.82)
+    ("BAJFINANCE", "INTEGRATED_FILING_NBFC_INDAS_1742040_19102026075918_WEB.xml", 4_322_281_600_000, 317_440_300_000),
+    # 170,642.53 + 186,264.24 + 2,805.31
+    ("BAJAJFINSV", "INTEGRATED_FILING_NBFC_INDAS_1662721_30042026110827_WEB.xml", 3_597_120_800_000, 1_944_135_400_000),
+])
+def test_an_nbfc_s_unsplit_borrowings_and_investments(symbol, name, borrowings, investments):
+    i = by_kind(parse(symbol, name))["instant"]
+    assert i.values["borrowings_total"] == Decimal(borrowings)
+    assert i.tags["borrowings_total"] == "Borrowings+DebtSecurities+SubordinatedLiabilities (the sum of the filed lines)"
+    assert i.values["investments_total"] == Decimal(investments)
+    assert "borrowings_current" not in i.values and "current_investments" not in i.values
+
+
+@needs_fixtures
+def test_the_balance_sheet_check_fails_without_the_nbfc_lines_and_passes_with_them():
+    name = "INTEGRATED_FILING_NBFC_INDAS_1742040_19102026075918_WEB.xml"
+    p = parse("BAJFINANCE", name)
+    assert p.off == ()
+    row = by_kind(p)["instant"]
+    for column in ("borrowings_total", "advances"):
+        row.values.pop(column)
+    inst = xbrl.parse(raw("BAJFINANCE", name))
+    xbrl.date_columns(inst, date(2026, 9, 30), date(2026, 4, 1))
+    assert st.lines_off(inst, p.rows, "nbfc") == ("debt is blank", "advances is blank")
+
+
+@needs_fixtures
+def test_every_saved_filing_s_balance_sheet_lines_agree():
+    """The check over every saved results filing that parses: it must not stop a load on a sound filing."""
+    off, n = [], 0
+    for path in sorted(XBRL.glob("*/*.gz")):
+        symbol, name = path.parent.name, path.name.removesuffix(".gz")
+        try:
+            p = parse(symbol, name)
+        except (st.StatementError, xbrl.XbrlError, KeyError, ValueError):
+            continue
+        n += 1
+        off += [f"{symbol} {name}: {x}" for x in p.off]
+    assert n > 500 and off == []
+
+
+@needs_fixtures
 def test_a_life_insurer_s_gross_assets_equity_tax_and_face_value():
     r = by_kind(parse("SBILIFE", "INTEGRATED_FILING_LI_1657299_22042026060213_WEB.xml"))
     i, y = r["instant"], r["year"]

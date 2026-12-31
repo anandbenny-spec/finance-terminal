@@ -13,6 +13,8 @@ noted in the row's tags.
 Checks, B blocking, W warning:
 - (W) `filings_failed`: every filing that failed, named with its reason;
 - (B) `failed_share`: no more than 5% of the run's filings failed;
+- (B) `balance_sheet_lines`: every parsed balance sheet's cash, debt and advances agree with its filed lines, named
+  apart from the column map (`statements.lines_off`);
 - (B) `latest_quarters`: no universe company's latest quarter failed. A file that failed `ytd_only` isn't counted: it
   has no quarter column, so it isn't a quarter that failed (Anand, 31 Oct 2026, #114: Coal India's 30 Sep 2026 pair
   carries only the half-year; it still fails, and `filings_failed` names it);
@@ -225,6 +227,10 @@ class EquityStatements(Task):
                          f"{len(failed)} of {len(items)} filings failed ({share:.1%}; at most 5%)" if items
                          else "no filing to parse"))
         out.append(self._latest_quarters(tx, failed))
+        off = [f"{it.slug} {it.filing.period_end.isoformat()} {it.filing.basis}: {', '.join(it.parsed.off)}"
+               for it in items if it.parsed is not None and it.parsed.off]
+        out.append(Check("balance_sheet_lines", not off, ("cash, debt or advances wrong: " + _names(off)) if off else
+                         "every parsed balance sheet's cash, debt and advances agree with its filed lines"))
         out.append(self._reference(tx))
         out.append(self._year_quarters(tx, items))
         out.append(self._year_quarter_lines(tx, items))

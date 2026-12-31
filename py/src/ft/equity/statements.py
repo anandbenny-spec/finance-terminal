@@ -108,6 +108,7 @@ class Row:
 class Parsed:
     rows: list[Row]
     note: str                   # what the parse did, for the filing's parse note
+    off: tuple[str, ...] = ()   # balance-sheet lines the instant row lacks or differs from (`lines_off`)
 
 
 def section(fmt: str) -> dict:
@@ -246,7 +247,44 @@ def parse_filing(body: bytes, filing: Filing, *, face_value: Decimal | None = No
     _check(rows, per, sec, filing)
     notes += hold_misfiled_profit(rows, filing.format)
     kinds = ", ".join(f"{r.period_kind}" for r in rows)
-    return Parsed(rows, "; ".join([f"{len(rows)} rows ({kinds})", _dating_note(dating), *notes]))
+    return Parsed(rows, "; ".join([f"{len(rows)} rows ({kinds})", _dating_note(dating), *notes]),
+                  lines_off(inst, rows, filing.format))
+
+
+# The balance sheet's cash, debt and advances elements, named here apart from the column map, so a line the map stops
+# reading is seen (`lines_off`). Banks' borrowings aren't stored (no bank page has a debt line), so only their cash and
+# advances are compared.
+SPLIT_DEBT = ("BorrowingsCurrent", "BorrowingsNoncurrent")
+UNSPLIT_DEBT = ("Borrowings", "DebtSecurities", "SubordinatedLiabilities")
+DEBT_COLUMNS = ("borrowings_current", "borrowings_noncurrent", "borrowings_total")
+
+
+def lines_off(inst: xbrl.Instance, rows: list[Row], fmt: str) -> tuple[str, ...]:
+    """What the filing's balance sheet has that the instant row lacks or has differently (the load check)."""
+    row = next((r for r in rows if r.period_kind == "instant"), None)
+    if row is None or fmt in INSURERS:
+        return ()
+    filed = {f.name: f.value for f in inst.facts if f.context == "OneI" and f.value is not None}
+    out = []
+
+    def compare(name: str, want: Decimal | None, have: list[Decimal | None]) -> None:
+        got = [v for v in have if v is not None]
+        if want is None or (not got and want == 0):
+            return
+        if not got:
+            out.append(f"{name} is blank")
+        elif sum(got) != want:
+            out.append(f"{name} differs from the balance sheet")
+
+    if fmt in ("ind_as", "nbfc"):
+        debt = [filed[n] for n in SPLIT_DEBT if n in filed] or [filed[n] for n in UNSPLIT_DEBT if n in filed]
+        compare("debt", sum(debt) if debt else None, [row.values.get(c) for c in DEBT_COLUMNS])
+        compare("cash", filed.get("CashAndCashEquivalents"), [row.values.get("cash")])
+    if fmt == "nbfc":
+        compare("advances", filed.get("Loans"), [row.values.get("advances")])
+    if fmt == "bank":
+        compare("advances", filed.get("Advances"), [row.values.get("advances")])
+    return tuple(out)
 
 
 def _dating_note(d: xbrl.Dating) -> str:
