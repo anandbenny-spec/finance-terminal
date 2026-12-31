@@ -1,9 +1,14 @@
-# Can GitHub's runners fetch the Union Budget papers from indiabudget.gov.in (ft.budget.probe)? Manual only. No
-# database, no storage, no secret; the log shows status, size, fingerprint and yes/no answers only, never the paper's
-# text (this repository is public).
+# Can GitHub's runners fetch the Union Budget papers from indiabudget.gov.in, and can the reader read them
+# (ft.budget.probe)? Manual only. No database, no storage, no secret; the log shows status, size, fingerprint, counts and
+# line names only, never a figure or the paper's text (this repository is public).
 name: budget-probe
 on:
   workflow_dispatch:
+    inputs:
+      archive:
+        description: "An earlier year's papers, such as 2025-26. Leave empty for the current Budget."
+        required: false
+        default: ""
 permissions:
   contents: read
 defaults:
@@ -21,4 +26,6 @@ jobs:
           cache-dependency-glob: py/uv.lock
       - run: uv sync --locked --extra jobs
       - name: Probe
+        env:
+          BUDGET_ARCHIVE: ${{ inputs.archive }}
         run: uv run --locked python -m ft.budget.probe
