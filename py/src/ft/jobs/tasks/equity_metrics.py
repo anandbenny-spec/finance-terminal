@@ -24,6 +24,8 @@ Checks, B blocking, W warning:
   leaves out an employee trust's shares, named (#679);
 - (W) `dividends_paid`: the latest year's dividends a share × shares against the cash flow's dividends paid, 25% or
   more apart, named (#675);
+- (W) `footing_unrecorded`: a half-year or nine-month revenue that isn't the sum of its quarters as filed, with no
+  `new_footing` row for that year in `structural_breaks.yaml`, so growth across the change may be published; named;
 - (W) `computed`: values and held reasons by key, always passing.
 """
 from __future__ import annotations
@@ -57,6 +59,7 @@ class Fetched:
     catalogue: set[str] = field(default_factory=set)
     lease_reads: int = 0
     dividends: dict[int, tuple[date, Decimal]] = field(default_factory=dict)
+    unrecorded: dict[int, list[tuple[str, str, date]]] = field(default_factory=dict)     # `mx.unrecorded_changes`
 
 
 def _json(inputs: dict) -> dict:
@@ -139,6 +142,7 @@ class EquityMetrics(Task):
                     except st.StatementError:
                         data.leases[row.document_id] = mx.Lease(None, unreadable=True)
             out.values[eid] = mx.compute(data, rules)
+            out.unrecorded[eid] = mx.unrecorded_changes(mx.Book(fins[eid], mx.load_new_footing().get(comp.slug, ())))
             if (got := mx.dividends_against_cash(data)) is not None:
                 out.dividends[eid] = got
         return out
@@ -221,6 +225,15 @@ class EquityMetrics(Task):
             f"declared dividends × shares more than 25% from the cash flow's dividends paid ({len(apart)} of "
             f"{len(f.dividends)}): " + _names(apart)) if apart
             else f"{len(f.dividends)} companies' declared dividends are within 25% of the cash paid", blocking=False))
+        # Every one is named, newest first: a cut list would hide the next case behind the older ones already there.
+        gaps = sorted((slug[eid], basis, kind, end) for eid, found in f.unrecorded.items() for basis, kind, end in found)
+        new = [f"{s} {basis} {kind} to {end.isoformat()}"
+               for s, basis, kind, end in sorted(gaps, key=lambda g: g[3], reverse=True)]
+        out.append(Check("footing_unrecorded", not new, (
+            "revenue isn't its quarters' sum and no new_footing row divides old figures from new (check the filing, "
+            f"then add one to structural_breaks.yaml) ({len(new)}): " + "; ".join(new)) if new
+            else "every half-year and nine-month revenue that isn't its quarters' sum has a new_footing row",
+            blocking=False))
         counts: dict[str, list[int]] = {}
         reasons: dict[str, int] = {}
         for _, v in every:

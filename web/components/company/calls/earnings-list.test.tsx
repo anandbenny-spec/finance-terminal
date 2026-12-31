@@ -134,6 +134,11 @@ describe("the read", () => {
 
 // #620: a company that has left the Nifty 50 stays in the list, so nothing calls each row a Nifty 50 company.
 describe("the list's wording", () => {
+  it("promises no AI summary or figures, which the table doesn't show and most calls don't have yet (#672)", async () => {
+    const description = (await import("@/app/earnings/page")).metadata.description ?? "";
+    for (const said of [EARNINGS_DESCRIPTION, description]) expect(said).not.toMatch(/summary|figures/i);
+  });
+
   it("says each Indian company covered here, in its question, its description and its table's caption", async () => {
     const out = html(ok(rows));
     expect(EARNINGS_DESCRIPTION).toContain("of each Indian company covered here, with");

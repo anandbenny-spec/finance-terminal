@@ -23,6 +23,7 @@ import {
   NO_FILTERS,
   peerGroups,
   rangeFiltersFor,
+  offeredIndexes,
   type FilterKey,
   type Filters,
 } from "@/lib/equity/screener";
@@ -96,6 +97,7 @@ export function ScreenerView({
   const boxes = rangeFiltersFor(market);
   const universe = UNIVERSE[market];
   const groups = useMemo(() => peerGroups(rows), [rows]);
+  const chips = useMemo(() => offeredIndexes(indexes, rows), [indexes, rows]);
   const shown = useMemo(() => applyFilters(rows, filters, boxes), [rows, filters, boxes]);
   const snapshot = rows.map((r) => r.snapshot_date).sort().at(-1) ?? null;
 
@@ -192,10 +194,10 @@ export function ScreenerView({
     <div className="flex flex-col gap-4">
       <Panel title="Filters" titleId="screener-filters" subtitle="Narrow the list; a company with no figure for a filtered column is left out.">
         <div className="flex flex-col gap-3">
-          {indexes.length > 0 && (
+          {chips.length > 0 && (
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Index">
               <span className="text-meta text-ink-2">Index</span>
-              {indexes.map((ix) => (
+              {chips.map((ix) => (
                 <button
                   key={ix.slug}
                   type="button"

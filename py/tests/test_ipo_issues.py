@@ -300,6 +300,58 @@ def test_a_size_below_its_book_is_told_apart_from_rounding():
     assert not ii.below_book(None, DEC("1"), DEC("1")) and not ii.below_book(DEC("1"), None, DEC("1"))
 
 
+@pytest.mark.parametrize("part", ["Offer for Sale", "Fresh Issue"])
+@pytest.mark.parametrize("price", [DEC("50"), None])       # priced and off, or not yet priced and so not comparable
+def test_a_total_that_disagrees_with_its_only_part_leaves_the_split_unstated(part, price):
+    """Review of #755: the stated-total hold blanked the size but left `ofs_only`, so the page said "Fresh issue:
+    None" although the total says there is more than the one part named."""
+    size = dt.parse_issue_size(f"Public issue of Rs. 500 million plus {part} of 4,000,000 equity shares")
+    assert size.kind in ("ofs_only", "fresh_only")
+    got = ii.size_columns(size, price)
+    assert got["split_kind"] == "not_stated"
+    assert [got[c] for c in ("fresh_shares", "fresh_rupees", "ofs_shares", "ofs_rupees")] == [None] * 4
+
+
+def test_a_total_that_agrees_with_its_only_part_keeps_the_split():
+    size = dt.parse_issue_size("Public issue of Rs. 200 million comprising Offer for Sale of 4,000,000 equity shares")
+    got = ii.size_columns(size, DEC("50"))
+    assert (got["split_kind"], got["ofs_shares"]) == ("ofs_only", DEC("4000000"))
+
+
+@pytest.mark.db
+def test_a_refresh_stores_and_names_a_split_the_total_contradicts(s3):
+    src = Source()
+    _, tr = go(src, **YEAR)
+    assert tr[0] == "success", tr[3] or tr[2]
+    q("""update ipo.issue set size_text = 'Public issue of Rs. 500 million plus Offer for Sale of 4,000,000 equity shares'
+          where symbol = 'ZQALPHA'""")
+    _, tr = go(src, **YEAR)
+    assert tr[0] == "success", tr[3] or tr[2]
+    a = issues()["ZQALPHA"]
+    assert (a["split_kind"], a["ofs_shares"], a["fresh_shares"], a["issue_rupees"]) == ("not_stated", None, None, None)
+    assert "ZQALPHA" in checks(tr)["size_fits_book"]["detail"]
+
+
+def test_an_issue_with_no_final_price_has_its_split_stored_unstated_and_named():
+    """The load restores a listed price before the resize, so the unpriced case is tried on the resize itself."""
+    text = "Public issue of Rs. 500 million plus Offer for Sale of 4,000,000 equity shares"
+    stored = (7, "ZQNEW", text, None, None, None,      # no final price, no price band, no book
+              "ofs_only", None, None, DEC("4000000"), None, None, DEC("500000000"), None)
+    updates = []
+
+    class Tx:
+        def execute(self, sql, params=None):
+            if params is not None:
+                updates.append(params)
+            return type("Rows", (), {"fetchall": lambda self: [stored]})()
+
+    task = IpoIssues()
+    task.result = {"held_sizes": []}
+    assert task._resize(Tx()) == 1
+    assert updates == [["not_stated", None, None, None, None, None, DEC("500000000"), None, 7]]
+    assert task.result["held_sizes"] == ["ZQNEW: split not stated, its total can't be compared with its only part"]
+
+
 def test_a_size_far_from_its_book_and_anchor_shares_is_held_either_way():
     text = "Offer for Sale of 1,66,67,000 Equity Shares (Including Anchor portion of 50,00,100 Equity Shares)"
     anchor = dt.anchor_shares(text)

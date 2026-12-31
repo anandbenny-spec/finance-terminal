@@ -69,6 +69,12 @@ export function isActive(filters: Filters, boxes: readonly RangeFilter[] = RANGE
   );
 }
 
+/** The index chips worth offering: the first, and each later one that would narrow the list. A broader index that every
+ * company is in (Nifty 100 and 200, while the screener holds the Nifty 50) changes nothing when pressed (#672). */
+export function offeredIndexes(indexes: readonly ScreenerIndex[], rows: readonly ScreenerRow[]): ScreenerIndex[] {
+  return indexes.filter((ix, i) => i === 0 || !rows.every((row) => row.index_slugs?.includes(ix.slug)));
+}
+
 export function applyFilters(rows: readonly ScreenerRow[], filters: Filters, boxes: readonly RangeFilter[] = RANGE_FILTERS): ScreenerRow[] {
   return rows.filter((row) => {
     if (filters.indexes.length > 0 && !filters.indexes.some((slug) => row.index_slugs?.includes(slug))) return false;

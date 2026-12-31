@@ -53,13 +53,15 @@ AI writes short summaries and extracts structured facts from documents. It is ne
   from the stored text, never taken from the model's own words.
 - **Numbers only from the source.** AI text may contain only numbers that appear in its cited passages or in the
   rows the database returned.
-- **Gates before anything is shown.** Model outputs are measured against hand-checked sets, with the pass rule fixed
-  before any run. A field produced by a model stays hidden by default (a field with no published policy is hidden)
+- **Gates before anything is shown.** Model outputs are measured against check sets, with the pass rule fixed before
+  any run. Not every set was labelled by a person: the tone set was labelled by a separate AI model, as the site's
+  Methodology page says. A field produced by a model stays hidden by default (a field with no published policy is hidden)
   and appears only after a person has looked and the check it was held back for has passed. A feature that is still
   waiting for that look is therefore not showing yet.
 - **Human oversight.** A named person decides what is published; the owner is accountable for it.
-- **It degrades, it doesn't break.** The AI work is precomputed in batches and stored, and the site makes no live AI
-  call for a visitor. With no key or no credit left, the AI steps skip with a recorded reason, nothing is lost, and the
+- **It degrades, it doesn't break.** Summaries and extracted facts are precomputed in batches and stored. The one
+  live use of AI is the command bar, which calls a model when a visitor asks it a question, if that spending is
+  switched on. With no key or no credit left, the AI steps skip with a recorded reason, nothing is lost, and the
   pages show labelled states such as "Summary not generated yet".
 - **Spend is capped.** One wrapper makes every model call, with a monthly budget switch and no repeated requests for an
   unchanged input.
@@ -108,8 +110,8 @@ only to the site and to the database's public `api` views, never to a data sourc
 Fed documents come from the Federal Reserve Board; RBI documents from the Reserve Bank of India (named by document, date
 and press-release number rather than linked); rates and exchange rates from the Treasury, the Federal Reserve Board and
 OECD via FRED; index levels from their index owners via Yahoo Finance, end-of-day only; Nifty 50 prices and company
-data from NSE (every NSE-derived figure says "Source: NSE") and company filings. The full list, with each source line,
-is on the site's **About and privacy** page. This is a non-commercial student project: NSE closing prices and
+data from NSE (every NSE-derived figure says "Source: NSE") and company filings. The policy tracker's sources, with their source lines, are listed on the
+site's **About and privacy** page; every figure elsewhere carries its own source line. This is a non-commercial student project: NSE closing prices and
 corporate actions are fetched daily and other NSE data weekly at most; it is cached, never exported, and removed at
 once if NSE objects.
 

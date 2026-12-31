@@ -15,6 +15,7 @@ Checks, B blocking, W warning:
 - (B) `keys`: every key written is in the `equity.metric` catalogue;
 - (W) `ebit_margin`: an operating margin beyond ±100%, named;
 - (W) `companies`: a US company with no value at all, named;
+- (W) `footing_unrecorded`: India's check, on the US filings (Merck's Organon spin-off was the first it would have caught);
 - (W) `computed`: values and held reasons by key, always passing.
 """
 from __future__ import annotations
@@ -69,6 +70,7 @@ class UsMetrics(EquityMetrics):
         for eid, comp in out.companies.items():
             data = mx.Data(comp, fins[eid], prices[eid], actions[eid], um.breaks(actions[eid]))
             out.values[eid] = um.compute(data)
+            out.unrecorded[eid] = mx.unrecorded_changes(mx.Book(fins[eid], mx.load_new_footing().get(comp.slug, ())))
         return out
 
     def load(self, tx, f: Fetched, task_run_id) -> int:
