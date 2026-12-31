@@ -28,7 +28,7 @@ SAME_FIGURE = Decimal(1)        # two papers' print of one figure: one rounds to
 ROUNDED_SUM = Decimal(2)        # an identity over three or four figures each rounded to the crore
 ROUNDED_PARTS = Decimal("0.05")  # parts and their total, both printed to two decimals
 
-NUMBER = re.compile(r"-?\d+(?:\.\d+)?|\(-\)\d+(?:\.\d+)?|\.\.\.?")
+NUMBER = re.compile(r"(?:-|\(-\))?\d+(?:,\d+)*(?:\.\d+)?|\.\.\.?")     # some years group digits by commas
 YEARS = re.compile(r"\b(20\d\d)-(20\d\d)\b")
 COLUMNS = re.compile(r"Actuals.*Budget.*Revised.*Budget")
 TRIPLES = re.compile(r"(?:Revenue Capital Total ?){4}")
@@ -106,7 +106,7 @@ def _lines(text: str) -> list[str]:
 def _value(token: str) -> Decimal | None:
     if token.startswith(".."):
         return None             # printed as nil
-    return Decimal(token.replace("(-)", "-"))
+    return Decimal(token.replace("(-)", "-").replace(",", ""))
 
 
 def _split(line: str) -> tuple[str, list[Decimal | None]]:
@@ -199,7 +199,7 @@ RECEIPT_ROWS = {
     "market_buyback": r"Market Loans for Buyback$",
     "market_switching": r"Market Loans for Switching$",
     "market_switching_payments": r"Less Payments for Switching$",
-    "market_gross": r"Market Loans \(Gross\)( \(1\+2\))?$",
+    "market_gross": r"Market Loans \(Gross\)[ ()0-9+*]*$",        # the formula after it differs by year
     "debt_receipts": r"Total Debt Receipts( \([0-9+]+\))?$",
     "cash_drawdown": r"Draw-?[ ]?Down of Cash Balance$",
 }

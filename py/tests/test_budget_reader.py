@@ -184,6 +184,13 @@ def test_the_labels_of_the_2025_26_papers_read_too():
     assert not reader.read_budget(pages, 2026).held
 
 
+def test_numbers_grouped_by_commas_and_another_gross_formula_read_too():
+    pages = changed("receipts", four("6. Market Loans (Gross) (1+2)", 300, 330),
+                    "6. Market Loans (Gross) (1+2+3) + (4+5)* 1,00,000.00 2 300.00 330.00")
+    changed("receipts", four("Total Non Tax Revenue", 90, 100), "Total Non-Tax Revenue 1,11,222.33 2 90.00 100.00", pages)
+    assert not reader.read_budget(pages, 2026).held
+
+
 def test_every_row_that_moved_is_named_at_once():
     pages = changed("glance", "5. Recovery of Loans", "5. Loans recovered")
     changed("glance", "6. Other Receipts", "6. Everything else", pages)
