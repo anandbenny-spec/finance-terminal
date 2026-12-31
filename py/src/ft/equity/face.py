@@ -10,14 +10,19 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
+import yaml
 from lxml import etree, html
 
+TAGS_FILE = Path(__file__).resolve().parents[3] / "config" / "equity" / "us_tags.yaml"
 BALANCE_NAMES = re.compile(r"balance sheet|financial condition|financial position", re.I)
 NOT_FACE = re.compile(r"parenthetical|\(details|supplement", re.I)
 DEFREF = re.compile(r"defref_([A-Za-z0-9\-]+)_([A-Za-z0-9]+)((?:=[A-Za-z0-9\-]+_[A-Za-z0-9]+)*)")
 MEMBER = re.compile(r"=([A-Za-z0-9\-]+)_([A-Za-z0-9]+)")
-SCALES = (("in billions", Decimal(10) ** 9), ("in millions", Decimal(10) ** 6), ("in thousands", Decimal(10) ** 3))
+# the money scale follows the "$": a title can give the share scale first ("shares in Millions, $ in Millions")
+MONEY_SCALE = re.compile(r"\$ in (billions|millions|thousands)", re.I)
+SCALES = {"billions": Decimal(10) ** 9, "millions": Decimal(10) ** 6, "thousands": Decimal(10) ** 3}
 
 
 class FaceError(ValueError):
@@ -31,6 +36,7 @@ class Line:
     members: tuple[str, ...]            # the section's dimension members (local names), empty on the whole company's
     caption: str
     value: Decimal | None               # the latest column's, in full units; None where the cell is blank
+    axis: str = ""                      # the members' axis (StatementBusinessSegmentsAxis, say)
 
 
 @dataclass(frozen=True)
@@ -89,11 +95,12 @@ def parse(body: bytes) -> Face:
     table = tables[0]
     header = table.xpath(".//tr[th]")
     title = header[0].xpath("./th[1]")[0].text_content().lower() if header else ""
-    money = title.split("shares")[0] if "$" in title else title
-    scale = next((s for words, s in SCALES if words in money), Decimal(1))
+    m_scale = MONEY_SCALE.search(title)
+    scale = SCALES[m_scale.group(1).lower()] if m_scale else Decimal(1)
     end = next((d for tr in header for th in tr.xpath("./th")[0:] if (d := _date(th.text_content()))), None)
     lines: list[Line] = []
     members: tuple[str, ...] = ()
+    axis = ""
     for tr in table.xpath(".//tr[td]"):
         tds = tr.xpath("./td")
         link = tds[0].xpath(".//a[@onclick]")
@@ -102,12 +109,144 @@ def parse(body: bytes) -> Face:
             continue
         taxonomy, tag, extra = m.group(1), m.group(2), m.group(3)
         if "Axis" in tag:               # a section header: its member applies to the lines under it
-            members = tuple(x.group(2) for x in MEMBER.finditer(extra))
+            axis, members = tag, tuple(x.group(2) for x in MEMBER.finditer(extra))
             continue
-        cells = [td for td in tds[1:] if "fn" not in (td.get("class") or "").split()]
+        # footnote columns are classed "th" (beside the caption) or "fn" (beside a value)
+        cells = [td for td in tds[1:] if not {"fn", "th"} & set((td.get("class") or "").split())]
         value = _value(cells[0], scale) if cells else None
         caption = " ".join(tds[0].text_content().split())
-        lines.append(Line(taxonomy, tag, members, caption, value))
+        lines.append(Line(taxonomy, tag, members, caption, value, axis if members else ""))
     if not lines:
         raise FaceError("the balance sheet table has no tagged lines")
     return Face(end, tuple(lines))
+
+
+# ------------------------------------------------------------------------------------------------ cash and debt
+DEBT = ("borrowings_current", "borrowings_noncurrent", "borrowings_total")
+SEGMENTS = "StatementBusinessSegmentsAxis"
+NOTES = re.compile(r"\([^()]*(\([^()]*\))*[^()]*\)")           # a caption's parentheses, one level of nesting
+DEBT_WORDS = re.compile(r"\b(debt|borrowings?|notes? payable|loans? payable|loans and notes payable|commercial paper)\b",
+                        re.I)
+NOT_DEBT = re.compile(r"\b(securities|receivables?|reserve|lease|discount|issuance|investments?|benefit|deferred|"
+                      r"held for|collateralized|due from)\b", re.I)
+CASH_CAPTION = re.compile(r"^(total )?cash( and (cash )?equivalents| and due from banks and cash equivalents)?$", re.I)
+
+
+@dataclass(frozen=True)
+class Rules:
+    """us_tags.yaml's `face` block: which elements of a balance sheet are debt, and on which side."""
+    current: tuple[str, ...]
+    noncurrent: tuple[str, ...]
+    total: tuple[str, ...]
+    includes_current: tuple[str, ...]           # long-term elements that hold the part due within a year too
+    not_debt: tuple[str, ...]                   # read, and not borrowings (a caption that reads like debt)
+    cash_parts: tuple[str, ...]                 # a bank's cash, filed as separate lines with no total
+    segment_sum: tuple[str, ...]                # companies whose balance sheet splits debt by segment with no total
+
+
+@dataclass(frozen=True)
+class Figure:
+    value: Decimal | None
+    how: str                                    # starts "held" where the line is on the sheet and wasn't read
+
+
+def load_rules(path: Path | None = None) -> Rules:
+    raw = yaml.safe_load((path or TAGS_FILE).read_text("utf-8")).get("face")
+    if not isinstance(raw, dict):
+        raise TypeError("us_tags.yaml: no `face` block")
+    return Rules(**{k: tuple(raw.get(k) or ()) for k in Rules.__dataclass_fields__})
+
+
+def key(line: Line) -> str:
+    return line.tag if line.taxonomy == "us-gaap" else f"{line.taxonomy}:{line.tag}"
+
+
+def plain_caption(caption: str) -> str:
+    return " ".join(NOTES.sub("", caption).replace("*", "").split()).strip(" :")
+
+
+def _element(lines: list[Line], k: str, segments: bool) -> Figure | None:
+    """One element's figure: its whole-company line, else (for a company in `segment_sum`) its segment lines added."""
+    whole = {ln.value for ln in lines if not ln.members}
+    if whole:
+        if len(whole) > 1:
+            return Figure(None, f"held: {k} is on the balance sheet twice with different figures")
+        return Figure(next(iter(whole)), k)
+    seg = {ln.members: ln.value for ln in lines if ln.axis == SEGMENTS}
+    if not seg:
+        return None                             # an "of which" under another axis: part of a line read elsewhere
+    if not segments:
+        return Figure(None, f"held: {k} is filed only by segment")
+    names = " + ".join(m[0].removesuffix("Member") for m in seg)
+    return Figure(sum(seg.values(), Decimal(0)), f"{k} ({names}: the sum of the filed segment lines)")
+
+
+def _side(found: dict[str, Figure]) -> Figure | None:
+    """One side's lines added; a line that is the others' subtotal stands alone."""
+    if not found:
+        return None
+    if held := next((f for f in found.values() if f.value is None), None):
+        return held
+    if len(found) > 2:
+        for f in found.values():
+            if f.value and sum(x.value for x in found.values()) == 2 * f.value:
+                return f
+    if len(found) == 1:
+        return next(iter(found.values()))
+    return Figure(sum((f.value for f in found.values()), Decimal(0)),
+                  "+".join(f.how for f in found.values()) + " (the sum of the balance sheet's lines)")
+
+
+def debt(sheet: Face, rules: Rules, ticker: str) -> dict[str, Figure]:
+    """The debt columns the balance sheet speaks for; a column left out isn't on it (the notes' figure may stand)."""
+    lines: dict[str, list[Line]] = {}
+    for ln in sheet.lines:
+        if ln.value is not None:
+            lines.setdefault(key(ln), []).append(ln)
+    listed = set(rules.current) | set(rules.noncurrent) | set(rules.total)
+    for k, got in lines.items():
+        if k in listed or k in rules.not_debt:
+            continue
+        for ln in got:
+            text = plain_caption(ln.caption)
+            if ln.value and DEBT_WORDS.search(text) and not NOT_DEBT.search(text):
+                why = f"held: the balance sheet's {k} line isn't one the loader reads"
+                return {c: Figure(None, why) for c in DEBT}
+
+    def side(tags: tuple[str, ...]) -> dict[str, Figure]:
+        got = {k: _element(lines[k], k, ticker in rules.segment_sum) for k in tags if k in lines}
+        return {k: f for k, f in got.items() if f is not None}
+
+    current, noncurrent, total = side(rules.current), side(rules.noncurrent), side(rules.total)
+    out: dict[str, Figure] = {}
+    if total and not current and not noncurrent:
+        whole = _side(total)
+        out["borrowings_total"] = whole
+        how = whole.how if whole.value is None else "in borrowings_total: filed as one line"
+        out["borrowings_current"] = out["borrowings_noncurrent"] = Figure(None, how)
+        return out
+    if (f := _side(current)) is not None:
+        out["borrowings_current"] = f
+    if (f := _side(noncurrent)) is not None:
+        out["borrowings_noncurrent"] = f
+        if not current and any(k in rules.includes_current for k in noncurrent):
+            out["borrowings_current"] = Figure(None, "in borrowings_noncurrent: the balance sheet files one line")
+    return out
+
+
+def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
+    """The balance sheet's cash. `filed` is the figure the loader read from company facts: where the sheet has no one
+    cash line (a bank's), it stands only if it is the sheet's cash lines added."""
+    whole = [ln for ln in sheet.lines if ln.value is not None and not ln.members]
+    named = [ln for ln in whole if CASH_CAPTION.match(plain_caption(ln.caption))]
+    named = [ln for ln in named if plain_caption(ln.caption).lower().startswith("total")] or named
+    if named:
+        if len({ln.value for ln in named}) > 1:
+            return Figure(None, "held: the balance sheet has two cash lines with different figures")
+        return Figure(named[0].value, key(named[0]))
+    parts = {key(ln): ln.value for ln in whole if key(ln) in rules.cash_parts}
+    if parts and filed is not None and sum(parts.values()) == filed:
+        return Figure(filed, "+".join(parts) + " (the balance sheet's cash lines added)")
+    if filed is None and not parts:
+        return None
+    return Figure(None, "held: the balance sheet's cash line wasn't read")

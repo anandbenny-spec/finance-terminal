@@ -118,7 +118,7 @@ def debt(c: mx.Calc, f: mx.Fin) -> Decimal:
     """Current and long-term borrowings as filed (either may be absent; a held one holds the sum)."""
     has = [k for k in ("borrowings_current", "borrowings_noncurrent") if _filed_or_held(f, k)]
     if not has:
-        raise mx.Held("The balance sheet doesn't report borrowings.")
+        raise mx.Held("No borrowings line was read from this balance sheet, so debt isn't shown.")
     total = sum((c.take(f, k) for k in has), ZERO)
     c.extra["label"] = DEBT_LABEL
     return total

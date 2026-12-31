@@ -57,28 +57,30 @@ def main(argv: list[str] | None = None) -> int:
             print(f"== {c.ticker}: FAILED {type(e).__name__}: {str(e)[:150]}")
             continue
         print(f"== {c.ticker} {meta.form} {meta.report_date} {accn} {name} sheet date {sheet.end}")
-        if c.ticker in ("CVX", "JPM", "HON", "UNH", "WMT"):          # how the page is laid out: classes, no text
-            from lxml import html as lh
-            t = lh.fromstring(get(base + name)).xpath("//table[contains(@class,'report')]")[0]
-            print("   title:", re.sub(r"[0-9]+", "#", t.xpath(".//tr[th]")[0].xpath("./th[1]")[0].text_content())[:120])
-            for tr in t.xpath(".//tr[td]"):
-                if any(w in tr.text_content() for w in ("Cash and", "Long-term debt", "Long-Term Debt", "Long-term Debt")):
-                    print("   row classes:", [(td.get("class"), bool(td.text_content().strip()),
-                                               len(td.xpath(".//table"))) for td in tr.xpath("./td")])
-        have = {k: row.values.get(k) for k in COLUMNS}
-        for k in COLUMNS:
-            how = str(row.tags.get(k) or "")
-            print(f"   built {k}: {'blank' if have[k] is None else 'has a value'}; tag: {re.sub(r'[0-9]{2,}', '#', how)}")
+        rules = face.load_rules()
         for ln in sheet.lines:
-            if not (WORDS.search(ln.tag) or WORDS.search(ln.caption)) or ln.value is None:
+            if ln.value is None or not (WORDS.search(ln.tag) or WORDS.search(ln.caption)):
                 continue
-            cols = [k for k, v in have.items() if v == ln.value] or ["-"]
-            hit = [i for i, x in enumerate(EXPECT.get(c.ticker, ())) if Decimal(x) * 10**6 == ln.value]
-            print(f"   {ln.taxonomy}:{ln.tag} [{','.join(ln.members)}] '{re.sub(r'[0-9]+', '#', ln.caption)[:90]}'"
-                  f" in={','.join(cols)}{f' expected#{hit}' if hit else ''}{' zero' if ln.value == 0 else ''}")
-        found = {ln.value for ln in sheet.lines if ln.value is not None}
+            print(f"   {face.key(ln)} [{','.join(ln.members)}] '{re.sub(r'[0-9]+', '#', ln.caption)[:80]}'"
+                  f"{' zero' if ln.value == 0 else ''}")
+        got = face.debt(sheet, rules, c.ticker)
+        if (f := face.cash(sheet, rules, row.values.get("cash"))) is not None:
+            got["cash"] = f
+        for k, f in got.items():
+            before = row.values.get(k)
+            verdict = ("same" if before == f.value else "was blank" if before is None else
+                       "now blank" if f.value is None else "DIFFERS")
+            print(f"   > {k}: {verdict}; {re.sub(r'[0-9]{3,}', '#', f.how)[:200]}")
         for i, x in enumerate(EXPECT.get(c.ticker, ())):
-            print(f"   expected#{i} on the face: {'yes' if Decimal(x) * 10**6 in found else 'NO'}")
+            have = [f.value for f in got.values()]
+            seg = Decimal(x) * 10**6 in have or Decimal(x) * 10**6 in [ln.value for ln in sheet.lines]
+            print(f"   expected#{i}: {'yes' if seg else 'NO'}")
+        for k in ("borrowings_current", "borrowings_noncurrent", "borrowings_total", "cash"):
+            if k in got:
+                sums = {4855 + 8180: "current", 32166: "noncurrent"} if c.ticker == "CAT" else {}
+                for v, side in sums.items():
+                    if k.endswith(side.replace("current", "current")) and got[k].value == Decimal(v) * 10**6:
+                        print(f"   {k}: equals the expected sum")
     return 1 if failed else 0
 
 

@@ -234,6 +234,20 @@ def test_an_nbfc_files_in_the_ind_as_layout_with_its_interest_and_deposits():
 
 
 @needs_fixtures
+@pytest.mark.parametrize("symbol, name, loans", [
+    ("BAJFINANCE", "INTEGRATED_FILING_NBFC_INDAS_1742040_19102026075918_WEB.xml", 5_741_744_400_000),
+    ("JIOFIN", "INTEGRATED_FILING_NBFC_INDAS_1739400_15102026080724_WEB.xml", 374_934_100_000),
+    ("SHRIRAMFIN", "INTEGRATED_FILING_NBFC_INDAS_1658606_24042026060140_WEB.xml", 2_824_524_400_000),
+])
+def test_an_nbfc_s_loans_are_its_advances(symbol, name, loans):
+    """Three NBFC pages showed advances blank: their filings call the line `Loans`, which only a bank's `Advances` was
+    read for (31 Dec 2026)."""
+    i = by_kind(parse(symbol, name))["instant"]
+    assert i.values["advances"] == Decimal(loans)
+    assert i.tags["advances"] == "Loans"
+
+
+@needs_fixtures
 def test_a_life_insurer_s_gross_assets_equity_tax_and_face_value():
     r = by_kind(parse("SBILIFE", "INTEGRATED_FILING_LI_1657299_22042026060213_WEB.xml"))
     i, y = r["instant"], r["year"]

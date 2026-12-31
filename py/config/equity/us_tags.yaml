@@ -152,6 +152,23 @@ columns:
   # LongTermDebt is left out: it includes the part due within a year
   borrowings_noncurrent: {kind: instant, chain: [LongTermDebtNoncurrent, LongTermDebtAndCapitalLeaseObligations]}
 
+# The balance sheet itself (ft/equity/face.py; 31 Dec 2026). Cash and debt are read from the filing's rendered balance
+# sheet, which company facts can't replace: facts leave out segment lines and a company's own elements, and don't say
+# which captions the sheet has (Caterpillar, Goldman Sachs, JPMorgan, American Express, Travelers, Chevron and
+# Coca-Cola were blank or wrong). A borrowing line on the sheet that no list here names holds the debt, never "none".
+face:
+  current: [DebtCurrent, ShortTermBorrowings, CommercialPaper, LongTermDebtCurrent,
+            LongTermDebtAndCapitalLeaseObligationsCurrent, ConvertibleDebtCurrent, NotesAndLoansPayable,
+            OtherShortTermBorrowings, "gs:UnsecuredShortTermBorrowingsIncludingCurrentPortionOfUnsecuredLongTermBorrowings"]
+  noncurrent: [LongTermDebtNoncurrent, LongTermDebtAndCapitalLeaseObligations, LongTermDebt, UnsecuredLongTermDebt,
+               LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities, ConvertibleDebtNoncurrent]
+  total: [DebtLongtermAndShorttermCombinedAmount]
+  includes_current: [LongTermDebt, LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities]
+  not_debt: [OtherSecuredFinancings]
+  cash_parts: [CashAndDueFromBanks, InterestBearingDepositsInBanks]
+  # Anand, 31 Dec 2026: Caterpillar's balance sheet files each debt line by segment with no total; the two are added
+  segment_sum: [CAT]
+
 # The year-end check (B): total assets = total liabilities + temporary equity + total equity, within the tolerance. A
 # filer with no total-liabilities line (Walmart) is checked against its filed balance sheet total instead, and the
 # check says so. Temporary equity: the total if filed, else the sum of the parts filed.

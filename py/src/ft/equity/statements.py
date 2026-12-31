@@ -48,7 +48,8 @@ from ft.equity import xbrl
 
 # Bump it when a change alters what a filing parses to: the task re-parses older filings. 2 (31 Oct 2026, #114): shares
 # held instead of failing the filing; year-to-date-only files fail as `ytd_only`; L&T's PBT before exceptional items.
-PARSER_VERSION = 2
+# 3 (31 Dec 2026): an NBFC's `Loans` is read as its advances.
+PARSER_VERSION = 3
 TAGS = json.loads((Path(__file__).resolve().parents[3] / "config" / "equity" / "xbrl_tags.json").read_text("utf-8"))
 LAKH = Decimal(100_000)
 TIE = Decimal("0.001")      # 0.1%

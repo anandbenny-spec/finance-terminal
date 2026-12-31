@@ -303,7 +303,7 @@ def _figure(r: Reader, f: mx.Fin, name: str) -> list[dict]:
     if name == "net_debt":
         has = [c for c in BORROWINGS if f.values.get(c) is not None]
         if not has:
-            raise mx.Held("The balance sheet doesn't report borrowings.")
+            raise mx.Held("No borrowings line was read from this balance sheet, so debt isn't shown.")
         return [t for c in has for t in r.term(f, c, 1)] + [t for c in CASH for t in r.term(f, c, -1)]
     return [t for col, s in FIGURES[name] for t in r.term(f, col, s)]
 

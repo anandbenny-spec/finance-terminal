@@ -63,12 +63,13 @@
     }
   },
   "nbfc": {
-    "_comment": "NBFCs file in the Ind AS layout ('ind_as' applies) plus the interest they earn and, for deposit-taking ones, the deposits they hold, stored as filed in the bank columns of the same name.",
+    "_comment": "NBFCs file in the Ind AS layout ('ind_as' applies) plus the interest they earn, for deposit-taking ones the deposits they hold, and their loan book (the balance sheet's 'Loans' line, stored as advances), stored as filed in the bank columns.",
     "duration": {
       "interest_earned": ["InterestEarned"]
     },
     "instant": {
-      "deposits": ["Deposits"]
+      "deposits": ["Deposits"],
+      "advances": ["Loans"]
     }
   },
   "bank": {

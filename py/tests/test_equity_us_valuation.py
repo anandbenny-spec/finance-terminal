@@ -189,7 +189,7 @@ def test_debt_and_cash_are_as_filed_with_their_labels():
     assert ui.invested(c, f) == 260 and c.inputs()["label"] == f"{ui.DEBT_LABEL}; {ui.CASH_LABEL}"
     only_long = fin("instant", D(2026, 6, 30), borrowings_noncurrent=70)
     assert ui.debt(ui.UsCalc(), only_long) == 70                        # no current line: India's rule, the sum filed
-    with pytest.raises(mx.Held, match="doesn't report borrowings"):
+    with pytest.raises(mx.Held, match="No borrowings line was read"):
         ui.debt(ui.UsCalc(), fin("instant", D(2026, 6, 30), cash=1))
 
 

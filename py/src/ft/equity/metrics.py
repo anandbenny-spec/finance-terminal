@@ -641,7 +641,7 @@ def _roe(c: Calc, book: Book, basis: str, fy: Fin, opening: date) -> Decimal:
 def _debt(c: Calc, f: Fin) -> Decimal:
     has = [k for k in ("borrowings_current", "borrowings_noncurrent") if f.values.get(k) is not None]
     if not has:
-        raise Held("The balance sheet doesn't report borrowings.")
+        raise Held("No borrowings line was read from this balance sheet, so debt isn't shown.")
     c.extra["label"] = LEASE_LABEL
     return sum((c.take(f, k) for k in has), ZERO)
 
