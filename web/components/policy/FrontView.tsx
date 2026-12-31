@@ -1,5 +1,6 @@
 // The front page (/, #152; Design 01 §1.17; Brief §10): leads with what sets the site apart. In order: the one-line
-// positioning with three lines on how the site works and the way into the tracker; What changed at the latest FOMC
+// positioning with three lines on how the site works and the way into the tracker; the
+// links to the features (components/company/FeatureLinks.tsx; Anand, 31 Dec 2026); What changed at the latest FOMC
 // and MPC (the bank's own words, compared sentence by sentence, with the first three Key changes); the company research
 // boxes (components/company/CompanyResearch.tsx; Anand, 29 Dec 2026); how the members voted; how much each statement changed since 2019 (ChangeStrip); and where rates stand. The first version of
 // "Start here". Every figure and sentence is a row the database returned (lib/queries/front.ts); the three hero lines
@@ -13,6 +14,7 @@ import { DecisionLine } from "@/components/ai/DecisionLine";
 import { KeyChanges } from "@/components/ai/KeyChanges";
 import { NumbersChanged } from "@/components/ai/NumbersChanged";
 import { CompanyResearch } from "@/components/company/CompanyResearch";
+import { FeatureLinks } from "@/components/company/FeatureLinks";
 import { Gated } from "@/components/data/Gated";
 import { Panel, PanelGrid } from "@/components/data/Panel";
 import { Section } from "@/components/data/SectionHeading";
@@ -215,6 +217,8 @@ export function FrontView({ front }: { front: Front }) {
   return (
     <>
       <Hero year={POLICY_START.slice(0, 4)} />
+
+      <FeatureLinks research={front.research} />
 
       <Section id="front-what-changed" tour="front-what-changed" title="What changed in the latest statements" note="The bank's own words, compared sentence by sentence.">
         <PanelGrid>
