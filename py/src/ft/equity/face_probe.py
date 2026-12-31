@@ -30,7 +30,7 @@ def main() -> int:
         return r.body
 
     total = Counter()
-    for c in (c for c in cfg.companies if c.ticker in ("CAT", "PG")):
+    for c in (c for c in cfg.companies if c.ticker == "PG"):
         docs = [(k, json.loads(get(companyfacts_url(k)))) for k in (c.cik, *c.predecessor_ciks)]
         stmts = edgar.Statements(docs, tags, c.ticker)
         for fl in sorted(stmts.filings.values(), key=lambda f_: (f_.filed, f_.accn)):
@@ -50,6 +50,13 @@ def main() -> int:
                 total["unread sheet"] += 1
                 print(f"UNREAD {c.ticker} {fl.period_end} {fl.form}: {e}")
                 continue
+            if c.ticker == "PG" and str(fl.period_end) == "2020-06-30":
+                name = face.balance_report(get(base + "FilingSummary.xml"))
+                body = get(base + name).decode("utf-8", "replace")
+                print("PGPAGE", base + name, "filed cash present", row.values.get("cash") is not None,
+                      "cash refs", sorted(set(re.findall(r"defref_([A-Za-z0-9-]+_[A-Za-z0-9]*Cash[A-Za-z0-9]*)", body))),
+                      "captions", body.count("Cash and cash equivalents"), "rows", body.count("<tr"),
+                      "tables", body.count("<table"))
             face.apply(row.values, row.tags, sheet, rules, c.ticker)
             held = [k for k in ("cash", *face.DEBT) if str(row.tags.get(k) or "").startswith("held")]
             for k in held:
