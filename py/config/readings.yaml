@@ -10,4 +10,9 @@
 dev_tasks:
   - guidance_extraction
   - call_tone
-production_tasks: []
+# Both listed with Anand's yes of 31 Dec 2026, 14:02 IST, after each trial passed: call_tone 27 of 30 with no reversals;
+# guidance_extraction's third trial (T44), larger than the mark above, 110 of 120 targets and 57 of 60 stated figures with
+# none that wasn't management's own.
+production_tasks:
+  - guidance_extraction
+  - call_tone
