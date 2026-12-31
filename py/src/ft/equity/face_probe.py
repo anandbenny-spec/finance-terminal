@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         for ln in sheet.lines:
             if ln.value is None or not (WORDS.search(ln.tag) or WORDS.search(ln.caption)):
                 continue
-            print(f"   {face.key(ln)} [{','.join(ln.members)}] '{re.sub(r'[0-9]+', '#', ln.caption)[:80]}'"
+            print(f"   {face.key(ln)} [{ln.axis}:{','.join(ln.members)}] '{re.sub(r'[0-9]+', '#', ln.caption)[:80]}'"
                   f"{' zero' if ln.value == 0 else ''}")
         got = face.debt(sheet, rules, c.ticker)
         if (f := face.cash(sheet, rules, row.values.get("cash"))) is not None:
