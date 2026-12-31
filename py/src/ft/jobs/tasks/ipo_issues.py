@@ -31,7 +31,7 @@ Join, for each issue:
   and holds `issue_rupees` when it is below the issue's final subscription book at the band's low end, when it is
   outside 0.89 to 1.12 of (book + anchor shares named in the text) x final price, or when it differs by more than 1%
   from a total the text states beside its only named part (or can't be compared with it). A held size takes its parts
-  and total with it.
+  and total with it. Where that total differs or can't be compared, sized or not, the split reads `not_stated`.
 
 Store. One row per (symbol, opened). A re-run changes nothing (raw file ids are refreshed only with a real change).
 Withdrawn issues are not inserted; a stored one is marked withdrawn. A postponed issue updates its unlisted row of the
@@ -374,6 +374,11 @@ def size_columns(size: dt.IssueSize, price: Decimal | None) -> dict:
         amount = getattr(size, name)
         out[f"{name}_shares"] = None if amount is None else amount.shares
         out[f"{name}_rupees"] = None if amount is None else amount.rupees
+    if off_total(size, price):
+        # The total says there is more than the one part named, so the split isn't stated: left as fresh_only or
+        # ofs_only, the page would say the other part is "None" (review of #755).
+        out["split_kind"] = "not_stated"
+        out.update({f"{name}_{unit}": None for name in ("fresh", "ofs") for unit in ("shares", "rupees")})
     return out
 
 
@@ -820,6 +825,9 @@ class IpoIssues(Task):
             if why:
                 self.result["held_sizes"].append(f"{symbol}: size {want['issue_rupees']:f} {why}")
                 want.update({c: None for c in cols if c != "split_kind"})     # nor the parts it was built from
+            elif off_total(size, price):                # no final price yet: no size to hold, only the split
+                self.result["held_sizes"].append(f"{symbol}: split not stated, its total can't be compared with its "
+                                                 "only part")
             if [want[c] for c in cols] == old:
                 continue
             tx.execute(f"update ipo.issue set {', '.join(f'{c} = %s' for c in cols)} where id = %s",
