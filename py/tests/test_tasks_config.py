@@ -100,8 +100,11 @@ def test_sync_updates_the_public_stale_window():
     with psycopg.connect(JOB, autocommit=True) as c:
         config.sync(c, tasks)
     with psycopg.connect(ADMIN, autocommit=True) as c:
-        c.execute("""update core.task_freshness set stale_after = interval '10 days', status = 'ok',
-                     last_success_at = now() - interval '40 days' where task_key = 'equity.kpi_tables'""")
+        # The row as the pilot's one hand run left it (a fresh database has none: the task never ran there).
+        c.execute("""insert into core.task_freshness (task_key, label, status, last_success_at, stale_after)
+                     values ('equity.kpi_tables', 'KPI pilot', 'ok', now() - interval '40 days', interval '10 days')
+                     on conflict (task_key) do update set status = excluded.status,
+                       last_success_at = excluded.last_success_at, stale_after = excluded.stale_after""")
     with psycopg.connect(JOB, autocommit=True) as c:
         config.sync(c, tasks)
     with psycopg.connect(ADMIN) as c:
