@@ -191,8 +191,7 @@ def test_the_load_check_catches_a_row_that_is_broken(change, problem):
 def test_an_older_cash_caption_is_still_the_balance_sheet_s_cash():
     cat = face.parse(page([("us-gaap_CashCashEquivalentsAndShortTermInvestments", "Cash and short-term investments", 8)]))
     assert face.cash(cat, RULES, M(8)).value == M(8)
-    assert face.cash(cat, RULES, M(9)).value is None              # more than the combined line: held
-    assert face.cash(cat, RULES, M(7)) is None                    # cash alone, inside the combined line: it stands
+    assert face.cash(cat, RULES, M(9)).value is None              # another figure isn't that line: held
     pg = face.parse(page([("us-gaap_CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
                            "Cash, Cash Equivalents, Restricted Cash and Restricted Cash Equivalents", 7)]))
     assert face.cash(pg, RULES, M(7)).value == M(7)
@@ -242,7 +241,9 @@ def test_notes_and_debentures_the_lists_dont_name_hold_the_debt(caption):
 def test_a_cash_line_under_an_unknown_caption_is_held_not_absent():
     sheet = face.parse(page([("us-gaap_CashAndDueFromBanks", "Cash on hand", 4)]))
     assert face.cash(sheet, face.Rules(*[()] * len(face.Rules.__dataclass_fields__)), None).value is None
-    assert face.cash(face.parse(page([("us-gaap_DebtCurrent", "Debt", 1)])), RULES, None) is None
+    no_cash_line = face.parse(page([("us-gaap_DebtCurrent", "Debt", 1)]))
+    assert face.cash(no_cash_line, RULES, None) is None
+    assert face.cash(no_cash_line, RULES, M(3)) is None           # the filed figure stands
 
 
 def test_the_loader_names_a_balance_sheet_it_couldnt_read():
