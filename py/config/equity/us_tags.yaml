@@ -167,7 +167,8 @@ face:
   total: [DebtLongtermAndShorttermCombinedAmount]
   includes_current: [LongTermDebt, LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities]
   not_debt: [OtherSecuredFinancings]
-  cash: [CashAndCashEquivalentsAtCarryingValue]
+  # the second is Procter & Gamble's one cash line before 2024, captioned with the restricted cash it includes
+  cash: [CashAndCashEquivalentsAtCarryingValue, CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents]
   cash_parts: [CashAndDueFromBanks, InterestBearingDepositsInBanks]
   # Anand, 31 Dec 2026: Caterpillar's balance sheet files each debt line by segment with no total; the two are added
   segment_sum: [CAT]

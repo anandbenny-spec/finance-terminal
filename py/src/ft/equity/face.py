@@ -258,6 +258,10 @@ def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
     parts = {key(ln): ln.value for ln in whole if key(ln) in rules.cash_parts}
     if parts and filed is not None and sum(parts.values()) == filed:
         return Figure(filed, "+".join(parts) + " (the balance sheet's cash lines added)")
+    # a cash line under another caption (Caterpillar's "Cash and short-term investments" before 2024) stands where the
+    # figure the loader had is that line's
+    if filed is not None and (same := next((ln for ln in whole if ln.value == filed and "Cash" in ln.tag), None)):
+        return Figure(filed, key(same))
     if filed is None and not parts:
         return None
     return Figure(None, "held: the balance sheet's cash line wasn't read")

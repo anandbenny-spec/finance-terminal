@@ -143,6 +143,7 @@ class Company:
     fill_shares: tuple[str, int, tuple] | None = None                 # (accn, document id, (value, how))
     error: str | None = None
     sheets: dict[str, face.Face] = field(default_factory=dict)        # accession -> the balance sheet read this run
+    unrendered: list[str] = field(default_factory=list)               # filings SEC renders no pages for
 
 
 @dataclass
@@ -256,8 +257,9 @@ class UsFilings(Task):
             base = document_url(b.filing.cik, b.filing.accn, "")
             try:
                 summary = self._get(f, base + "FilingSummary.xml", ua, "text/xml", "xml", allow=(404,))
-                if summary.status == 404:       # a few old filings have no rendered pages (Salesforce)
-                    raise face.FaceError("SEC has no FilingSummary.xml for this filing")
+                if summary.status == 404:       # no rendered pages (Salesforce's 10-K for FY2021): nothing to compare
+                    x.unrendered.append(f"{x.c.ticker} {b.period_end}")
+                    continue
                 sheet = face.parse(self._get(f, base + face.balance_report(summary.body), ua, "text/html", "htm").body)
                 if sheet.end != b.period_end:
                     raise face.FaceError(f"the sheet's latest column is {sheet.end}")
@@ -504,6 +506,7 @@ class UsFilings(Task):
         """The stored cash and debt against the balance sheet they came from, read a second way (`face.check`)."""
         columns = ("cash", *face.DEBT)
         wrong, unread, n = [], [], 0
+        unrendered = [u for x in ok for u in x.unrendered]
         for x in ok:
             if not x.sheets:
                 continue
@@ -524,8 +527,11 @@ class UsFilings(Task):
                         wrong.append(f"{x.c.ticker} {end}: {problem}")
         return [Check("balance_sheet_lines", not wrong, _names(wrong, 40) if wrong else
                       f"cash and debt of {n} balance sheets agree with their filed lines"),
-                Check("balance_sheet_unread", not unread, ("held: " + _names(unread)) if unread else
-                      "every cash and debt line was read", blocking=False)]
+                Check("balance_sheet_unread", not (unread or unrendered),
+                      "; ".join(([("held: " + _names(unread))] if unread else [])
+                                + ([("SEC renders no balance sheet, so kept as company facts give them: "
+                                     + _names(unrendered))] if unrendered else []))
+                      or "every cash and debt line was read", blocking=False)]
 
     @staticmethod
     def _debt_held(f: Fetched, ok: list[Company]) -> Check:
