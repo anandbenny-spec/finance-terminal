@@ -25,8 +25,9 @@ def M(n):
 def page(rows, title="Consolidated Balance Sheet - USD ($) $ in Millions", footnotes=False, end="Sep. 30, 2026") -> bytes:
     """An R page: `rows` of (element "taxonomy_Name", caption, figure or None), or ("axis", axis, member) headers."""
     note = '<td class="th"><sup></sup></td>' if footnotes else ""
-    out = [f'<table class="report"><tr><th class="tl"><div><strong>{title}</strong></div></th>'
-           f'<th class="th"><div>{end}</div></th><th class="th"><div>Dec. 31, 2025</div></th></tr>']
+    head = (f'<table class="report"><tr><th class="tl"><div><strong>{title}</strong></div></th>'
+            f'<th class="th"><div>{end}</div></th><th class="th"><div>Dec. 31, 2025</div></th></tr>')
+    out = [head]
     for row in rows:
         if row[0] == "axis":
             _, axis, member = row

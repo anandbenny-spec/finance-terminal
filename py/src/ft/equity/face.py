@@ -16,12 +16,12 @@ import yaml
 from lxml import etree, html
 
 TAGS_FILE = Path(__file__).resolve().parents[3] / "config" / "equity" / "us_tags.yaml"
-BALANCE_NAMES = re.compile(r"balance sheet|financial condition|financial position", re.I)
-NOT_FACE = re.compile(r"parenthetical|\(details|supplement", re.I)
+BALANCE_NAMES = re.compile(r"balance sheet|financial condition|financial position", re.IGNORECASE)
+NOT_FACE = re.compile(r"parenthetical|\(details|supplement", re.IGNORECASE)
 DEFREF = re.compile(r"defref_([A-Za-z0-9\-]+)_([A-Za-z0-9]+)((?:=[A-Za-z0-9\-]+_[A-Za-z0-9]+)*)")
 MEMBER = re.compile(r"=([A-Za-z0-9\-]+)_([A-Za-z0-9]+)")
 # the money scale follows the "$": a title can give the share scale first ("shares in Millions, $ in Millions")
-MONEY_SCALE = re.compile(r"\$ in (billions|millions|thousands)", re.I)
+MONEY_SCALE = re.compile(r"\$ in (billions|millions|thousands)", re.IGNORECASE)
 SCALES = {"billions": Decimal(10) ** 9, "millions": Decimal(10) ** 6, "thousands": Decimal(10) ** 3}
 
 
@@ -127,10 +127,10 @@ DEBT = ("borrowings_current", "borrowings_noncurrent", "borrowings_total")
 SEGMENTS = ("StatementBusinessSegmentsAxis", "ProductOrServiceAxis")
 NOTES = re.compile(r"\([^()]*(\([^()]*\))*[^()]*\)")           # a caption's parentheses, one level of nesting
 DEBT_WORDS = re.compile(r"\b(debt|borrowings?|notes? payable|loans? payable|loans and notes payable|commercial paper)\b",
-                        re.I)
+                        re.IGNORECASE)
 NOT_DEBT = re.compile(r"\b(securities|receivables?|reserve|lease|discount|issuance|investments?|benefit|deferred|"
-                      r"held for|collateralized|due from)\b", re.I)
-CASH_CAPTION = re.compile(r"^(total )?cash( and (cash )?equivalents| and due from banks and cash equivalents)?$", re.I)
+                      r"held for|collateralized|due from)\b", re.IGNORECASE)
+CASH_CAPTION = re.compile(r"^(total )?cash( and (cash )?equivalents| and due from banks and cash equivalents)?$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -279,7 +279,7 @@ def unread(values: dict, tags: dict) -> None:
 
 # ------------------------------------------------------------------------------------------------ the load check
 BANK_CASH = re.compile(r"^(cash and due from banks|deposits with banks|interest-bearing deposits (in|with)( other)? banks)$",
-                       re.I)
+                       re.IGNORECASE)
 
 
 def check(sheet: Face, stored: dict) -> list[str]:
