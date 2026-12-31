@@ -193,8 +193,9 @@ class UsFilings(Task):
                 x.error = str(e)
         return out
 
-    def _get(self, f, url: str, ua: str, media_type: str, ext: str):
-        return f.get(url, source="sec", headers={"User-Agent": ua}, media_type=media_type, ext=ext, conditional=False)
+    def _get(self, f, url: str, ua: str, media_type: str, ext: str, allow: tuple[int, ...] = ()):
+        return f.get(url, source="sec", headers={"User-Agent": ua}, media_type=media_type, ext=ext, conditional=False,
+                     allow=allow)
 
     def _company(self, f, ua: str, x: Company, tags: edgar.TagConfig, start: date, stored: dict) -> None:
         c = x.c
@@ -254,7 +255,9 @@ class UsFilings(Task):
                 continue                        # a cover-only row: no balance sheet in this filing
             base = document_url(b.filing.cik, b.filing.accn, "")
             try:
-                summary = self._get(f, base + "FilingSummary.xml", ua, "text/xml", "xml")
+                summary = self._get(f, base + "FilingSummary.xml", ua, "text/xml", "xml", allow=(404,))
+                if summary.status == 404:       # a few old filings have no rendered pages (Salesforce)
+                    raise face.FaceError("SEC has no FilingSummary.xml for this filing")
                 sheet = face.parse(self._get(f, base + face.balance_report(summary.body), ua, "text/html", "htm").body)
                 if sheet.end != b.period_end:
                     raise face.FaceError(f"the sheet's latest column is {sheet.end}")

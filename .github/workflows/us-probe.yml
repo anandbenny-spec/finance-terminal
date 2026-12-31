@@ -19,7 +19,7 @@ defaults:
 jobs:
   probe:
     runs-on: ubuntu-24.04   # pinned like the job workflows: the audit's G1/S1 reached Yahoo from 24.04
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1, pinned by SHA
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884   # v10.3.0, pinned by SHA (setup-uv publishes no v8+ major tags)
@@ -27,7 +27,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: py/uv.lock
       - run: uv sync --locked --extra jobs
-      - name: Probe
-        run: uv run --locked python -m ft.equity.us_probe --tickers "$INPUT_TICKERS"
+      - name: Balance sheets
+        run: uv run --locked python -m ft.equity.face_probe
         env:
-          INPUT_TICKERS: ${{ inputs.tickers }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}

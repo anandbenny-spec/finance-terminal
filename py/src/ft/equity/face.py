@@ -139,7 +139,9 @@ class Rules:
     current: tuple[str, ...]
     noncurrent: tuple[str, ...]
     total: tuple[str, ...]
-    includes_current: tuple[str, ...]           # long-term elements that hold the part due within a year too
+    includes_current: tuple[str, ...]           # long-term elements that, on a sheet with no current section, hold the
+    #                                             part due within a year too
+    cash: tuple[str, ...]                       # the cash line's elements, where no caption names it
     not_debt: tuple[str, ...]                   # read, and not borrowings (a caption that reads like debt)
     cash_parts: tuple[str, ...]                 # a bank's cash, filed as separate lines with no total
     segment_sum: tuple[str, ...]                # companies whose balance sheet splits debt by segment with no total
@@ -234,7 +236,9 @@ def debt(sheet: Face, rules: Rules, ticker: str) -> dict[str, Figure]:
         out["borrowings_current"] = f
     if (f := _side(noncurrent)) is not None:
         out["borrowings_noncurrent"] = f
-        if not current and any(k in rules.includes_current for k in noncurrent):
+        # a sheet with a current section keeps the part due within a year there, so only an unclassified one holds it here
+        classified = any(ln.tag == "LiabilitiesCurrent" for ln in sheet.lines)
+        if not current and not classified and any(k in rules.includes_current for k in noncurrent):
             out["borrowings_current"] = Figure(None, "in borrowings_noncurrent: the balance sheet files one line")
     return out
 
@@ -245,6 +249,8 @@ def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
     whole = [ln for ln in sheet.lines if ln.value is not None and not ln.members]
     named = [ln for ln in whole if CASH_CAPTION.match(plain_caption(ln.caption))]
     named = [ln for ln in named if plain_caption(ln.caption).lower().startswith("total")] or named
+    for element in rules.cash:                  # Caterpillar's "Cash and short-term investments"
+        named = named or [ln for ln in whole if key(ln) == element]
     if named:
         if len({ln.value for ln in named}) > 1:
             return Figure(None, "held: the balance sheet has two cash lines with different figures")

@@ -159,12 +159,15 @@ columns:
 face:
   current: [DebtCurrent, ShortTermBorrowings, CommercialPaper, LongTermDebtCurrent,
             LongTermDebtAndCapitalLeaseObligationsCurrent, ConvertibleDebtCurrent, NotesAndLoansPayable,
-            OtherShortTermBorrowings, "gs:UnsecuredShortTermBorrowingsIncludingCurrentPortionOfUnsecuredLongTermBorrowings"]
+            OtherShortTermBorrowings, NotesAndLoansPayableCurrent,
+            "gs:UnsecuredShortTermBorrowingsIncludingCurrentPortionOfUnsecuredLongTermBorrowings",
+            "mmm:ShortTermBorrowingsAndCurrentPortionOfLongTermDebt"]
   noncurrent: [LongTermDebtNoncurrent, LongTermDebtAndCapitalLeaseObligations, LongTermDebt, UnsecuredLongTermDebt,
                LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities, ConvertibleDebtNoncurrent]
   total: [DebtLongtermAndShorttermCombinedAmount]
   includes_current: [LongTermDebt, LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities]
   not_debt: [OtherSecuredFinancings]
+  cash: [CashAndCashEquivalentsAtCarryingValue]
   cash_parts: [CashAndDueFromBanks, InterestBearingDepositsInBanks]
   # Anand, 31 Dec 2026: Caterpillar's balance sheet files each debt line by segment with no total; the two are added
   segment_sum: [CAT]
