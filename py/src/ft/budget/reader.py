@@ -175,34 +175,48 @@ def _find(pages: Iterable[str], wanted: dict[str, tuple[str, ...]], paper: str) 
 GLANCE_ROWS = {
     "revenue_receipts": r"(?<!\d)1\. Revenue Receipts$",
     "net_tax_revenue": r"Tax Revenue \(Net to$",
-    "non_tax_revenue": r"3\. Non Tax Revenue$",
+    "non_tax_revenue": r"3\. Non[ -]Tax Revenue$",
     "capital_receipts": r"4\. Capital Receipts$",
     "recoveries": r"5\. Recovery of Loans$",
     "other_receipts": r"6\. Other Receipts$",
-    "total_receipts": r"8\. Total Receipts \(1\+4\)$",
+    "total_receipts": r"8\. Total Receipts( \(1\+4\))?$",
     "total_expenditure": r"9\. Total Expenditure$",
-    "revenue_expenditure": r"10\. On Revenue Account$",
+    "revenue_expenditure": r"10\. On Revenue( Account)?$",
     "interest_payments": r"11\. Interest Payments$",
-    "capital_grants": r"12\. Grants in Aid for creation of Capital$",
-    "capital_expenditure": r"13\. On Capital Account$",
-    "revenue_deficit": r"15\. Revenue Deficit \(10-1\)$",
+    "capital_grants": r"12\. Grants in Aid for( creation of Capital)?$",
+    "capital_expenditure": r"13\. On Capital( Account)?$",
+    "revenue_deficit": r"15\. Revenue Deficit( \(10-1\))?$",
     "effective_revenue_deficit": r"16\. Effective Revenue$",
     "fiscal_deficit": r"17\. Fiscal Deficit$",
     "primary_deficit": r"18\. Primary Deficit$",
 }
 RECEIPT_ROWS = {
     "net_tax_revenue": r"Net Tax Revenue$",
-    "non_tax_revenue": r"Total Non Tax Revenue$",
+    "non_tax_revenue": r"Total Non[ -]Tax Revenue$",
     "revenue_receipts": r"I\. Total Revenue Receipts$",
     "market_net": r"Market Loans \(Net\)$",
     "market_repayments": r"Market Loans for Repayments$",
     "market_buyback": r"Market Loans for Buyback$",
     "market_switching": r"Market Loans for Switching$",
     "market_switching_payments": r"Less Payments for Switching$",
-    "market_gross": r"Market Loans \(Gross\) \(1\+2\)$",
-    "debt_receipts": r"Total Debt Receipts \([0-9+]+\)$",
-    "cash_drawdown": r"Draw-Down of Cash Balance$",
+    "market_gross": r"Market Loans \(Gross\)( \(1\+2\))?$",
+    "debt_receipts": r"Total Debt Receipts( \([0-9+]+\))?$",
+    "cash_drawdown": r"Draw-?[ ]?Down of Cash Balance$",
 }
+
+
+def _rows(lines: list[str], patterns: dict[str, str], paper: str) -> dict[str, tuple[int, list[Decimal | None]]]:
+    """Every four-column row of a table. All the rows it can't find are named together: on Budget day one run has to
+    show the whole of what changed."""
+    found, missing = {}, []
+    for key, pattern in patterns.items():
+        try:
+            found[key] = _row(lines, pattern, 4, paper, key)
+        except BudgetError:
+            missing.append(key)
+    if missing:
+        raise BudgetError(f"{paper}: expected one row each, not found once: {', '.join(missing)}")
+    return found
 
 
 def _columns(values: list[Decimal | None]) -> dict[str, Decimal | None]:
@@ -253,8 +267,7 @@ def read_glance(pages: Iterable[str], year: int) -> _Glance:
     page, lines = found["summary"]
     _check_columns(lines, year, GLANCE)
     rows, shares = {}, {}
-    for key, pattern in GLANCE_ROWS.items():
-        at, values = _row(lines, pattern, 4, GLANCE, key)
+    for key, (at, values) in _rows(lines, GLANCE_ROWS, GLANCE).items():
         rows[key] = _required(_columns(values), GLANCE, key)
         if key in ("fiscal_deficit", "revenue_deficit"):
             printed = _shares(lines, at)
@@ -272,8 +285,7 @@ def read_receipts(pages: Iterable[str], year: int) -> tuple[int, dict[str, dict[
     page, lines = _find(pages, {"abstract": ("ABSTRACT OF RECEIPTS", "Total Debt Receipts")}, RECEIPTS)["abstract"]
     _check_columns(lines, year, RECEIPTS)
     rows = {}
-    for key, pattern in RECEIPT_ROWS.items():
-        _, values = _row(lines, pattern, 4, RECEIPTS, key)
+    for key, (_, values) in _rows(lines, RECEIPT_ROWS, RECEIPTS).items():
         rows[key] = {e: v if v is not None else Decimal(0) for e, v in _columns(values).items()}
     return page, rows
 

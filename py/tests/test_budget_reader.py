@@ -159,8 +159,8 @@ def test_a_demand_the_two_papers_disagree_on_holds_that_ministry_only():
 @pytest.mark.parametrize("paper, old, new, message", [
     ("glance", four("9. Total Expenditure", 880, 1000), four("9. Total Expenditure", 880, 1100), "spending adds up"),
     ("glance", four("18. Primary Deficit", 200, 230), four("18. Primary Deficit", 200, 260), "primary deficit"),
-    ("glance", four("6. Other Receipts", 32, 40), "", "found 0"),
-    ("receipts", four("Total Non Tax Revenue", 90, 100), "Total Non Tax Revenue 1 2 90", "found 0"),
+    ("glance", four("6. Other Receipts", 32, 40), "", "not found once: other_receipts"),
+    ("receipts", four("Total Non Tax Revenue", 90, 100), "Total Non Tax Revenue 1 2 90", "not found once: non_tax_revenue"),
     ("profile", twelve("Demand No. 2", (150, 50), (180, 50)), "", "same demands"),
     ("profile", "Demand No. 2 1 1 2", "Demand No. 2 1 2", "not twelve numbers"),
     ("profile", "180 50 230", "180 50 239", "don't add to the total"),
@@ -176,6 +176,19 @@ def test_anything_that_does_not_add_up_stops_the_whole_read(paper, old, new, mes
         reader.read_budget(changed(paper, old, new), 2026)
     assert not isinstance(raised.value, reader.NotPublished)
     assert not re.search(r"\b(880|1000|1100|650|230|1010)\b", str(raised.value))       # the log is public
+
+
+def test_the_labels_of_the_2025_26_papers_read_too():
+    pages = changed("glance", "3. Non Tax Revenue", "3. Non-Tax Revenue")
+    changed("glance", "15. Revenue Deficit (10-1)", "15. Revenue Deficit", pages)
+    assert not reader.read_budget(pages, 2026).held
+
+
+def test_every_row_that_moved_is_named_at_once():
+    pages = changed("glance", "5. Recovery of Loans", "5. Loans recovered")
+    changed("glance", "6. Other Receipts", "6. Everything else", pages)
+    with pytest.raises(reader.BudgetError, match="not found once: recoveries, other_receipts"):
+        reader.read_budget(pages, 2026)
 
 
 def test_last_years_papers_mean_not_published_yet():
