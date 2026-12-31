@@ -25,7 +25,10 @@ CATCH_UPS = {                                     # `<every rule> or <name>`: th
     "mpc_catch_up": "mpc_decision_day",
     "ai_catch_up": "after_decision_document",
 }
-KEYS = {"description", "workflows", "run_after", "overdue_after", "uses_nse", "visitor_refreshable", "enabled"}
+KEYS = {"description", "workflows", "run_after", "overdue_after", "uses_nse", "visitor_refreshable", "enabled", "hand_run"}
+# A hand-run task has no schedule to fall behind, so its stale window is the data's own cadence (quarterly figures),
+# never a job's: 10 days read "Update delayed" on the KPI pilot from 24 Nov 2026 with nothing late.
+HAND_RUN_MIN_OVERDUE = timedelta(days=100)
 _KEY = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")    # ops.task.key check
 _INTERVAL = re.compile(r"^(\d+) (minute|hour|day)s?$")
 
@@ -63,6 +66,7 @@ class TaskConfig:
     uses_nse: bool = False
     visitor_refreshable: bool = False
     enabled: bool = True
+    hand_run: bool = False                # no scheduled workflow runs it: started by hand only
 
     @property
     def module(self) -> str:
@@ -102,7 +106,8 @@ def _task(key: str, raw: object) -> TaskConfig:
     if not any(every_interval(r) for r in rules.values()):
         raise ConfigError(f"{key}: needs at least one `every <interval>` rule (its minimum interval)")
     flags = {}
-    for flag, default in (("uses_nse", False), ("visitor_refreshable", False), ("enabled", True)):
+    for flag, default in (("uses_nse", False), ("visitor_refreshable", False), ("enabled", True),
+                          ("hand_run", False)):
         flags[flag] = raw.get(flag, default)
         if not isinstance(flags[flag], bool):
             raise ConfigError(f"{key}: {flag} must be true or false")
@@ -114,8 +119,11 @@ def _task(key: str, raw: object) -> TaskConfig:
     run_after = raw.get("run_after", [])
     if not isinstance(run_after, list) or not all(isinstance(k, str) for k in run_after):
         raise ConfigError(f"{key}: run_after must be a list of task keys")
+    overdue_after = parse_interval(raw.get("overdue_after", ""))
+    if flags["hand_run"] and overdue_after < HAND_RUN_MIN_OVERDUE:
+        raise ConfigError(f"{key}: a hand-run task needs overdue_after of at least {HAND_RUN_MIN_OVERDUE.days} days")
     return TaskConfig(key=key, description=description.strip(), rules=dict(rules), run_after=tuple(run_after),
-                      overdue_after=parse_interval(raw.get("overdue_after", "")), **flags)
+                      overdue_after=overdue_after, **flags)
 
 
 def load(path: str | Path = CONFIG) -> dict[str, TaskConfig]:
@@ -145,3 +153,8 @@ def sync(conn, tasks: dict[str, TaskConfig]) -> None:
                      enabled = excluded.enabled, synced_at = excluded.synced_at""",
                 (t.key, t.module, t.description, list(t.workflows), json.dumps(t.rules), list(t.run_after),
                  t.min_interval, t.overdue_after, t.uses_nse, t.visitor_refreshable, t.enabled))
+        # The public row copies the window when its task runs; a task that doesn't run again (hand-run) would keep
+        # the old one, so a changed window reaches visitors on the next run of any job.
+        conn.execute("""update core.task_freshness f set stale_after = t.overdue_after from ops.task t
+                         where t.key = f.task_key and t.key = any(%s) and f.stale_after is distinct from t.overdue_after""",
+                     (list(tasks),))

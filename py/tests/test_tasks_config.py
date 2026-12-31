@@ -1,4 +1,5 @@
 """config/tasks.yaml loading and its sync into ops.task, and the run CLI's argument rules (Prompt 01 A2)."""
+import contextlib
 from datetime import timedelta
 
 import psycopg
@@ -8,6 +9,7 @@ from conftest import dsn
 from ft.jobs import config
 from ft.jobs.run import build_tasks, main, project_ref, refresh_force, resolve_trigger
 from ft.jobs.runner import Task
+from ft.jobs.tasks import registry
 
 JOB, ADMIN = dsn("job_writer"), dsn("postgres")
 
@@ -67,6 +69,48 @@ def test_bad_config_is_refused(tmp_path, body, message):
     f.write_text(body)
     with pytest.raises(config.ConfigError, match=message):
         config.load(f)
+
+
+def test_a_task_the_schedule_never_runs_is_marked_hand_run():
+    """A task whose due() refuses a scheduled workflow outright would read "Update delayed" once its window passes,
+    with nothing late, unless its config says it is hand-run (which sets the window to the data's cadence)."""
+    configs = config.load()
+    refused = set()
+    for task in build_tasks(configs, registry())[0]:
+        for wf in configs[task.key].workflows:
+            refuses = False                       # a due() that reads the database doesn't refuse by rule
+            with contextlib.suppress(AttributeError):
+                refuses = not task.due(None, wf).due   # no database: only a refusal by rule answers without one
+            if refuses:
+                refused.add(task.key)
+    assert refused == {k for k, t in configs.items() if t.hand_run} == {"equity.kpi_tables"}
+
+
+def test_a_hand_run_task_needs_a_long_window(tmp_path):
+    f = tmp_path / "tasks.yaml"
+    f.write_text("a.b: {description: x, workflows: {weekly: every 6 days}, overdue_after: 10 days, hand_run: true}")
+    with pytest.raises(config.ConfigError, match="hand-run task needs"):
+        config.load(f)
+
+
+@pytest.mark.db
+def test_sync_updates_the_public_stale_window():
+    """The row visitors read takes a changed window without its task running again."""
+    tasks = config.load()
+    with psycopg.connect(JOB, autocommit=True) as c:
+        config.sync(c, tasks)
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        # The row as the pilot's one hand run left it (a fresh database has none: the task never ran there).
+        c.execute("""insert into core.task_freshness (task_key, label, status, last_success_at, stale_after)
+                     values ('equity.kpi_tables', 'KPI pilot', 'ok', now() - interval '40 days', interval '10 days')
+                     on conflict (task_key) do update set status = excluded.status,
+                       last_success_at = excluded.last_success_at, stale_after = excluded.stale_after""")
+    with psycopg.connect(JOB, autocommit=True) as c:
+        config.sync(c, tasks)
+    with psycopg.connect(ADMIN) as c:
+        row = c.execute("""select f.stale_after, v.status from core.task_freshness f
+                           join api.task_freshness v using (task_key) where task_key = 'equity.kpi_tables'""").fetchone()
+    assert row == (timedelta(days=100), "ok")
 
 
 @pytest.mark.db
