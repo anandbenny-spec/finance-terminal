@@ -1,7 +1,7 @@
 # Reading new company calls in a Claude session
 
-For the calls the phone alert says are waiting. No money is spent. Nothing here reaches production until
-`../readings.yaml` lists the task (its trial must pass first).
+For the calls the phone alert says are waiting. No money is spent. A production run loads only the tasks
+`../readings.yaml` lists (a task's trial must pass first), from files a second session has checked.
 
 1. **Which calls.** On dev (the read-only Supabase connector), after a dev run that fetched them with AI off:
 

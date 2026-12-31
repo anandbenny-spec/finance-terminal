@@ -23,7 +23,9 @@ The issue-size sentence is cut at the first word starting "includ" or at the wor
 together with an "and" or brackets directly before it. Face value is removed before amounts are read: an optional
 "face value", an optional "of", then a currency amount, an optional "/-", and "each", "per share" or "per equity
 share". "fresh issue", "offer for sale", "offer of sale" and the word "ofs" then split what remains. A repeated mark
-keeps the first part that has an amount. "[.]" is not a number. Units are million, millions and mn (1000000),
+keeps the first part that has an amount. "and" or "&" inside a part starts another lot (not before "aggregating",
+and a lot that names a reservation is left out); an amount joined by "and" to the only mark is the other part.
+"[.]" is not a number. Units are million, millions and mn (1000000),
 billion and billions (1000000000), crore, crores and cr (10000000), and lakh, lakhs, lac and lacs (100000). A
 currency sign before a number with a unit makes it rupees, even when "equity shares" follows the unit. A currency
 sign, a number with no unit, and then "shares" or "equity shares" is a share count: the sign is a slip. A number
@@ -110,6 +112,9 @@ _CUT = re.compile(
     r"(?:[\(\[]+\s*(?=(?:includ|anchor\b))|(?<![a-z])(?:includ|anchor\b))"
 )
 _MARK = re.compile(r"fresh issue|offer for sale|offer of sale|\bofs\b")
+# "and" or "&" starts another lot of shares or money, unless what follows only totals the one before it.
+_JOIN = re.compile(r"(?:\band\b|&)(?!\s*aggregating\b)")
+_JOINED = re.compile(r"(?:\band|&)\s*(?:an?\b\s*)?(?:additional\b\s*)?$")
 _CUR_AMT = re.compile(rf"{_CURRENCY}(\d[\d,]*(?:\.\d+)?)", re.IGNORECASE)
 _PRICE_BAND = re.compile(
     r"(?P<low>\d[\d,]*(?:\.\d+)?)[^\d]*\bto\b[^\d]*(?P<high>\d[\d,]*(?:\.\d+)?)",
@@ -131,6 +136,10 @@ _DATE_TOKEN = re.compile(
     r"|[A-Za-z]+\s+\d{1,2},\s*\d{4}"
 )
 _LOT = re.compile(r"(?<![\d,.])(\d[\d,]*)(?![\d,.])")
+# The share count after the word "anchor": the first figure of five digits or more (or comma grouped) that only words
+# separate from it, and that isn't money.
+_ANCHOR = re.compile(r"anchor[a-z\s]{0,60}?(\d{1,3}(?:,\d{2,3})+|\d{5,})(?![\d.]*\s*(?:million|lakh|lac|crore))",
+                     re.IGNORECASE)
 
 _TITLES = {
     "issue period": "period", "issue size": "size", "price range": "price", "face value": "face",
@@ -148,11 +157,13 @@ class Amount:
 
 @dataclass(frozen=True)
 class IssueSize:
-    """kind is both, fresh_only, ofs_only, not_stated or no_text. A part with no amount is None."""
+    """kind is both, fresh_only, ofs_only, not_stated or no_text. A part with no amount is None. `lots` is filled
+    only when a part (or the total) is made of more than one lot: they add up to the issue, and that part is None."""
     kind: str
     fresh: Amount | None
     ofs: Amount | None
     total: Amount | None
+    lots: tuple[Amount, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -520,34 +531,56 @@ def _prepare_size(text: str) -> str | None:
     return cooked
 
 
+def _lots(part: str) -> list[Amount]:
+    """The amounts in one part, one for each lot joined by "and". A reservation is a slice of the issue, not a lot."""
+    found = (_part_amount(piece) for piece in _JOIN.split(part) if "reservation" not in piece)
+    return [amount for amount in found if amount is not None]
+
+
 def parse_issue_size(text: str | None) -> IssueSize:
     """The fresh issue, the offer for sale ("offer of sale" included) and the total named before either mark.
-    No text is no_text; text with no mark is not_stated and the whole sentence is the total."""
+    No text is no_text; text with no mark is not_stated and the whole sentence is the total.
+
+    An issue is a fresh issue, an offer for sale or both, so an amount joined by "and" to the only part the text
+    names ("... Rs 2,150 million and Offer for Sale of ...") is the other part, never the total. Several lots that
+    can't be told apart, or that make up one part, are kept in `lots`."""
     if not isinstance(text, str):
         return IssueSize("no_text", None, None, None)
     cooked = _prepare_size(text)
     if cooked is None:
         return IssueSize("no_text", None, None, None)
     marks = list(_MARK.finditer(cooked))
-    seen = {"fresh": False, "ofs": False}
-    found: dict[str, Amount | None] = {"fresh": None, "ofs": None}
+    if not marks:
+        lots = _lots(cooked)
+        if len(lots) > 1:
+            return IssueSize("not_stated", None, None, None, tuple(lots))
+        return IssueSize("not_stated", None, None, _part_amount(cooked))
+    found: dict[str, list[Amount]] = {}
     for index, mark in enumerate(marks):
         kind = "fresh" if mark.group().startswith("fresh") else "ofs"
-        seen[kind] = True
         end = marks[index + 1].start() if index + 1 < len(marks) else len(cooked)
-        if found[kind] is None:
-            amount = _part_amount(cooked[mark.end():end])
-            if amount is not None:
-                found[kind] = amount
-    if not marks:
-        return IssueSize("not_stated", None, None, _part_amount(cooked))
-    if seen["fresh"] and seen["ofs"]:
-        kind_name = "both"
-    elif seen["fresh"]:
-        kind_name = "fresh_only"
-    else:
-        kind_name = "ofs_only"
-    return IssueSize(kind_name, found["fresh"], found["ofs"], _part_amount(cooked[:marks[0].start()]))
+        lots = found.setdefault(kind, [])
+        if not lots:                        # a repeated mark keeps the first part that has an amount
+            lots.extend(_lots(cooked[mark.end():end]))
+    before = cooked[:marks[0].start()].rstrip()
+    total = _part_amount(before)
+    joined = _JOINED.search(before)
+    if joined and len(found) == 1 and (unnamed := _lots(before[:joined.start()])):
+        found["ofs" if "fresh" in found else "fresh"] = unnamed
+        total = None
+    fresh, ofs = found.get("fresh"), found.get("ofs")
+    kind_name = "both" if fresh is not None and ofs is not None else "fresh_only" if fresh is not None else "ofs_only"
+    lots: tuple[Amount, ...] = ()
+    if any(len(part) > 1 for part in found.values()) and all(found.values()):
+        lots = tuple(amount for part in found.values() for amount in part)
+    one = {name: part[0] if len(part) == 1 else None for name, part in found.items()}
+    return IssueSize(kind_name, one.get("fresh"), one.get("ofs"), total, lots)
+
+
+def anchor_shares(text: str | None) -> Decimal | None:
+    """The anchor investors' shares as the issue-size text states them, or None."""
+    match = _ANCHOR.search(text or "")
+    return None if match is None else Decimal(match.group(1).replace(",", ""))
 
 
 def _one_date(token: str) -> date | None:

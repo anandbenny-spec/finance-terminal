@@ -57,7 +57,9 @@ def test_every_committed_reading_holds_no_text():
 
 
 def test_nothing_reaches_production_until_a_task_is_listed_and_a_second_session_checked_it(tmp_path):
-    assert readings.allowed_tasks("production") == frozenset()           # the trial hasn't run: config/readings.yaml
+    # Both trials passed and Anand said yes (31 Dec 2026): these two and no other task.
+    assert readings.allowed_tasks("production") == {"guidance_extraction", "call_tone"}
+    assert readings.allowed_tasks("production", tmp_path / "none.yaml") == frozenset()
     assert readings.allowed_tasks("dev", tmp_path / "none.yaml") == frozenset()
     (tmp_path / "a.json").write_text(json.dumps(readings.pack(CLEAR)), encoding="utf-8")
     assert [f["file"] for f in readings.load("dev", tmp_path)[0]] == ["a.json"]

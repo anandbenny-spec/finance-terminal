@@ -27,6 +27,11 @@ Join, for each issue:
 - SEBI's T+3 dates (§6) for issues closed from 1 Dec 2023: allotment the next working day, refund and demat the one
   after. They show while an issue awaits listing and are cleared once it lists on any other day than T+3 (#678).
 - `issue_rupees` (§5.3): the parts, or the total, with shares valued at the final price; null if anything is missing.
+- Every run then reads each stored size text again (`_resize`), so a fix to the reader reaches listed issues too,
+  and holds `issue_rupees` when it is below the issue's final subscription book at the band's low end, when it is
+  outside 0.89 to 1.12 of (book + anchor shares named in the text) x final price, or when it differs by more than 1%
+  from a total the text states beside its only named part (or can't be compared with it). A held size takes its parts
+  and total with it.
 
 Store. One row per (symbol, opened). A re-run changes nothing (raw file ids are refreshed only with a real change).
 Withdrawn issues are not inserted; a stored one is marked withdrawn. A postponed issue updates its unlisted row of the
@@ -41,6 +46,7 @@ to IPO-04, Anand, 26 Dec 2026, 22:15 IST):
 - (B) `gaps_not_grown`: no such year's gap larger than the one accepted at its first load (config `accepted_gaps`);
   a year not in the file yet is a first load, and its gap is reported in `gaps_first_load` (W);
 - (B) `bse_listings_2017_2018`: ours minus BSE's listings is 2 in 2017 (CDSL, BSE) and 0 in 2018 (§3 item 10);
+- (W) `size_fits_book`: the sizes held for not fitting their own book, anchor shares or stated total, named;
 - (W) `current_year_gap`: this year's gap, named;
 - (W) `held`: what was left out or held, named (unreadable rows, unused facts, detail records held, issues that
   couldn't be placed, missing ISINs).
@@ -77,6 +83,10 @@ DAILY_SOON = timedelta(days=7)
 BSE_MATCH_DAYS = 3
 COUNT_TOLERANCE = Decimal("0.02")
 ISIN_SHARE = Decimal("0.98")
+SIZE_TOLERANCE = Decimal("0.001")       # rounding of a size written to two decimals of a million
+# A size against (book + anchor shares) x final price. Fitted to the 485 issues that have all three on 31 Dec 2026
+# (PR #754's review): every correct one lay in 0.903 to 1.105, and the 13 wrong ones outside 0.89 to 1.12.
+ANCHOR_RANGE = (Decimal("0.89"), Decimal("1.12"))
 SHOWN = 15
 CALENDAR = "xnse"
 
@@ -332,8 +342,8 @@ def timetable(closed: date, status: str, listed_on: date | None) -> tuple[date |
 
 
 def issue_rupees(size: dt.IssueSize, price: Decimal | None) -> Decimal | None:
-    """Spec 03 §5.3: the parts, or the total with no split, shares valued at the final price; None if anything is
-    missing."""
+    """Spec 03 §5.3: the lots, the parts, or the total with no split, shares valued at the final price; None if
+    anything is missing."""
     def value(a: dt.Amount | None) -> Decimal | None:
         if a is None:
             return None
@@ -342,6 +352,9 @@ def issue_rupees(size: dt.IssueSize, price: Decimal | None) -> Decimal | None:
         if a.shares is not None and price is not None:
             return a.shares * price
         return None
+    if size.lots:
+        each = [value(a) for a in size.lots]
+        return sum(each) if all(v is not None for v in each) else None
     if size.kind == "both":
         f, o = value(size.fresh), value(size.ofs)
         return f + o if f is not None and o is not None else None
@@ -352,6 +365,49 @@ def issue_rupees(size: dt.IssueSize, price: Decimal | None) -> Decimal | None:
     if size.kind == "not_stated":
         return value(size.total)
     return None
+
+
+def size_columns(size: dt.IssueSize, price: Decimal | None) -> dict:
+    """Every stored column that the size text decides."""
+    out = {"split_kind": size.kind, "issue_rupees": issue_rupees(size, price)}
+    for name in ("fresh", "ofs", "total"):
+        amount = getattr(size, name)
+        out[f"{name}_shares"] = None if amount is None else amount.shares
+        out[f"{name}_rupees"] = None if amount is None else amount.rupees
+    return out
+
+
+def below_book(rupees: Decimal | None, offered: Decimal | None, price: Decimal | None) -> bool:
+    """True when the size is less than the shares in the subscription book at `price`. The book leaves the anchor
+    investors out, so an issue is never smaller than it. Pass the band's low end: a size fixed in rupees has its
+    book counted at that price."""
+    if rupees is None or offered is None or price is None:
+        return False
+    return offered * price > rupees * (1 + SIZE_TOLERANCE)
+
+
+def off_anchor(rupees: Decimal | None, offered: Decimal | None, anchor: Decimal | None,
+               price: Decimal | None) -> bool:
+    """True when the size is far from the book plus the anchor shares at the final price: too small or too large."""
+    if rupees is None or not offered or anchor is None or not price:
+        return False
+    ratio = rupees / ((offered + anchor) * price)
+    return not ANCHOR_RANGE[0] <= ratio <= ANCHOR_RANGE[1]
+
+
+def off_total(size: dt.IssueSize, price: Decimal | None) -> bool:
+    """True when the text names a total and only one part, and the two differ by more than 1% or can't be compared.
+    Like figures are compared as written; rupees against shares, with the shares valued at the final price."""
+    part = size.fresh if size.kind == "fresh_only" else size.ofs if size.kind == "ofs_only" else None
+    total = size.total
+    if part is None or total is None:
+        return False
+    if part.shares is not None and total.shares is not None:
+        a, b = part.shares, total.shares
+    else:
+        a, b = (x.rupees if x.rupees is not None else None if price is None or x.shares is None else x.shares * price
+                for x in (part, total))
+    return a is None or b is None or abs(a - b) > b / 100
 
 
 def overlaps(a: tuple[date, date | None], b: tuple[date | None, date | None]) -> bool:
@@ -734,9 +790,48 @@ class IpoIssues(Task):
             return abs((e.listing_date - row.listed_on).days) <= 30
         return True
 
+    def _resize(self, tx) -> int:
+        """Read every stored size text again, so a better reader also reaches the issues whose detail record isn't
+        fetched again, and hold any size that doesn't fit the issue's own figures (size and parts N/A, named in the
+        run): below its
+        subscription book, far from the book plus the anchor shares, or against the text's own total."""
+        cols = ("split_kind", "fresh_shares", "fresh_rupees", "ofs_shares", "ofs_rupees", "total_shares",
+                "total_rupees", "issue_rupees")
+        stored = tx.execute(f"""
+            select i.id, i.symbol, i.size_text, i.final_price, coalesce(i.price_low, i.final_price), b.offered,
+                   {', '.join('i.' + c for c in cols)}
+              from ipo.issue i
+              left join lateral (select s.offered from ipo.subscription s
+                                  where s.issue_id = i.id and s.category = 'total' and s.is_final
+                                  order by s.book_date desc limit 1) b on true
+             where i.size_text <> ''
+             order by i.opened, i.symbol""").fetchall()
+        changed = 0
+        for iid, symbol, text, price, low, offered, *old in stored:
+            size = dt.parse_issue_size(text)
+            want = size_columns(size, price)
+            why = None
+            if below_book(want["issue_rupees"], offered, low):
+                why = f"below its book of {offered:f} shares at {low:f}"
+            elif off_anchor(want["issue_rupees"], offered, anchor := dt.anchor_shares(text), price):
+                why = f"far from {offered:f} book and {anchor:f} anchor shares at {price:f}"
+            elif want["issue_rupees"] is not None and off_total(size, price):
+                why = "differs from the total the text states"
+            if why:
+                self.result["held_sizes"].append(f"{symbol}: size {want['issue_rupees']:f} {why}")
+                want.update({c: None for c in cols if c != "split_kind"})     # nor the parts it was built from
+            if [want[c] for c in cols] == old:
+                continue
+            tx.execute(f"update ipo.issue set {', '.join(f'{c} = %s' for c in cols)} where id = %s",
+                       [*[want[c] for c in cols], iid])
+            changed += 1
+        self.result["resized"] = changed
+        return changed
+
     # ------------------------------------------------------------------ load (one transaction)
     def load(self, tx, fx: Fetched, task_run_id) -> int:
-        self.result = {"held": [], "inserted": 0, "updated": 0, "withdrawn": 0, "postponed": 0, "unchanged": 0}
+        self.result = {"held": [], "inserted": 0, "updated": 0, "withdrawn": 0, "postponed": 0, "unchanged": 0,
+                       "resized": 0, "held_sizes": []}
         if fx.note:
             return 0
         if fx.mode == "full" and not fx.past:
@@ -801,6 +896,7 @@ class IpoIssues(Task):
                                      demat_on = null where id = %s""", (old[2],))
                 self.result["withdrawn"] += 1
                 written += 1
+        written += self._resize(tx)
         return written
 
     # ------------------------------------------------------------------ checks
@@ -816,6 +912,10 @@ class IpoIssues(Task):
                          + (f"; without: {_names(missing)}" if missing else "")))
         held = list(self.result.get("held", []))
         out.append(Check("held", not held, _names(held) if held else "nothing held", blocking=False))
+        low = self.result.get("held_sizes", [])
+        out.append(Check("size_fits_book", not low,
+                         f"{len(low)} size(s) don't fit the issue's own figures, held: {_names(low)}" if low
+                         else "every size fits its issue's own figures", blocking=False))
         if fx.mode != "full":
             return out
         ours = dict(tx.execute("""select extract(year from listed_on)::int, count(*) from ipo.issue
