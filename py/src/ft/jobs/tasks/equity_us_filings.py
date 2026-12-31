@@ -144,6 +144,7 @@ class Company:
     error: str | None = None
     sheets: dict[str, face.Face] = field(default_factory=dict)        # accession -> the balance sheet read this run
     unrendered: list[str] = field(default_factory=list)               # filings SEC renders no pages for
+    unreadable: list[str] = field(default_factory=list)               # balance sheets that couldn't be read, and why
 
 
 @dataclass
@@ -242,6 +243,12 @@ class UsFilings(Task):
             elif str(stored[fl.accn][1]) != str(self.version):
                 x.rebuild.append(fl.accn)
         last = next((b for b in x.built if b.filing is latest), None)
+        # a latest filing stored without its sheet (SEC renders no page yet, or it couldn't be read) is rebuilt once
+        # the sheet reads differently, so the check below never stops on a row nothing would correct
+        if latest is not None and latest.accn in stored and latest.accn in x.sheets and latest.accn not in x.rebuild:
+            row = next((r for r in (last.rows if last else ()) if r.period_kind == "instant"), None)
+            if row is not None and self._differs(f, stored[latest.accn][0], row):
+                x.rebuild.append(latest.accn)
         if c.multi_class and latest is not None and latest.accn in stored and cover is not None \
                 and latest.accn not in x.rebuild and not (last is not None and "instant" in last.dropped):
             x.fill_shares = (latest.accn, stored[latest.accn][0], cover)
@@ -263,8 +270,9 @@ class UsFilings(Task):
                 sheet = face.parse(self._get(f, base + face.balance_report(summary.body), ua, "text/html", "htm").body)
                 if sheet.end != b.period_end:
                     raise face.FaceError(f"the sheet's latest column is {sheet.end}")
-            except face.FaceError:
+            except face.FaceError as e:
                 face.unread(row.values, row.tags)
+                x.unreadable.append(f"{x.c.ticker} {b.period_end}: {e}")
                 continue
             face.apply(row.values, row.tags, sheet, rules, x.c.ticker)
             x.sheets[b.filing.accn] = sheet
@@ -274,6 +282,14 @@ class UsFilings(Task):
         return not f.db.execute("""select exists (select 1 from equity.financials where document_id = %s
                                                    and period_kind = 'instant' and shares_outstanding is not null)""",
                                 (document_id,)).fetchone()[0]
+
+    @staticmethod
+    def _differs(f, document_id: int, row: edgar.Row) -> bool:
+        """The stored row's cash or debt isn't what the filing gives now."""
+        columns = ("cash", *face.DEBT)
+        got = f.db.execute(f"""select {", ".join(columns)} from equity.financials
+                                where document_id = %s and period_kind = 'instant'""", (document_id,)).fetchone()
+        return got is not None and any(v != row.values.get(c) for c, v in zip(columns, got, strict=True))
 
     def _cover(self, f, ua: str, x: Company, latest: edgar.Filing, tags: edgar.TagConfig) -> tuple:
         listed = x.listed.get(latest.accn)
@@ -507,6 +523,7 @@ class UsFilings(Task):
         columns = ("cash", *face.DEBT)
         wrong, unread, n = [], [], 0
         unrendered = [u for x in ok for u in x.unrendered]
+        unreadable = [u for x in ok for u in x.unreadable]
         for x in ok:
             if not x.sheets:
                 continue
@@ -519,16 +536,18 @@ class UsFilings(Task):
                 n += 1
                 stored = dict(zip(columns, values, strict=True))
                 for problem in face.check(x.sheets[accn], stored):
-                    column = "cash" if problem.startswith("cash") else "borrowings_current"
-                    how = str((tags or {}).get(column) or "")
-                    if how.startswith("held"):
+                    hows = [str((tags or {}).get(c) or "")
+                            for c in (("cash",) if problem.startswith("cash") else face.DEBT)]
+                    if how := next((h for h in hows if h.startswith("held")), None):
                         unread.append(f"{x.c.ticker} {end}: {how[len('held: '):]}")
                     else:
                         wrong.append(f"{x.c.ticker} {end}: {problem}")
         return [Check("balance_sheet_lines", not wrong, _names(wrong, 40) if wrong else
                       f"cash and debt of {n} balance sheets agree with their filed lines"),
-                Check("balance_sheet_unread", not (unread or unrendered),
+                Check("balance_sheet_unread", not (unread or unrendered or unreadable),
                       "; ".join(([("held: " + _names(unread))] if unread else [])
+                                + ([("balance sheet not read, so cash and debt are held: " + _names(unreadable))]
+                                   if unreadable else [])
                                 + ([("SEC renders no balance sheet, so kept as company facts give them: "
                                      + _names(unrendered))] if unrendered else []))
                       or "every cash and debt line was read", blocking=False)]

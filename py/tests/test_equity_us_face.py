@@ -6,12 +6,14 @@ Read from the 10-Qs on 31 Dec 2026 (the figures also on each sheet's rendered pa
 wrong."""
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
 from ft.equity import face
 from ft.equity import metrics as mx
 from ft.equity import us_inputs as ui
+from ft.jobs.tasks.equity_us_filings import UsFilings
 
 END = date(2026, 9, 30)
 FP, MPE = "cat_FinancialProductsMember", "cat_MachineryPowerEnergyMember"
@@ -215,3 +217,39 @@ def test_the_balance_sheet_is_found_in_the_filing_summary():
     assert face.balance_report(summary) == "R4.htm"
     with pytest.raises(face.FaceError):
         face.balance_report(b"<FilingSummary/>")
+
+
+def test_a_total_beside_its_own_lines_isnt_counted_twice():
+    rows = [("us-gaap_ShortTermBorrowings", "Short-term debt", 10), ("us-gaap_LongTermDebtNoncurrent", "Long-term debt", 20),
+            ("zz_TotalDebt", "Total debt", 30)]
+    sheet = face.parse(page(rows))
+    assert face.check(sheet, {"borrowings_current": M(10), "borrowings_noncurrent": M(20)}) == []
+    three = face.parse(page([("us-gaap_LiabilitiesCurrent", "Total current liabilities", 99),
+                             ("us-gaap_LongTermDebt", "Long-term debt", 50),
+                             ("us-gaap_LongTermDebtCurrent", "Current portion of long-term debt", 5),
+                             ("us-gaap_LongTermDebtNoncurrent", "Long-term debt, less current portion", 45)]))
+    got = face.debt(three, RULES, "XYZ")
+    assert (got["borrowings_current"].value, got["borrowings_noncurrent"].value) == (M(5), M(45))
+
+
+@pytest.mark.parametrize("caption", ["Senior notes", "Debentures", "Convertible notes"])
+def test_notes_and_debentures_the_lists_dont_name_hold_the_debt(caption):
+    got = face.debt(face.parse(page([("zz_Other", caption, 7)])), RULES, "XYZ")
+    assert got["borrowings_noncurrent"].value is None and got["borrowings_noncurrent"].how.startswith("held: ")
+
+
+def test_a_cash_line_under_an_unknown_caption_is_held_not_absent():
+    sheet = face.parse(page([("us-gaap_CashAndDueFromBanks", "Cash on hand", 4)]))
+    assert face.cash(sheet, face.Rules(*[()] * len(face.Rules.__dataclass_fields__)), None).value is None
+    assert face.cash(face.parse(page([("us-gaap_DebtCurrent", "Debt", 1)])), RULES, None) is None
+
+
+def test_the_loader_names_a_balance_sheet_it_couldnt_read():
+    values, tags = {"cash": M(1), "total_assets": M(9)}, {}
+    built = SimpleNamespace(period_end=END, filing=SimpleNamespace(cik=1, accn="0000000001-26-000001"),
+                            rows=[SimpleNamespace(period_kind="instant", values=values, tags=tags)])
+    x = SimpleNamespace(c=SimpleNamespace(ticker="XYZ"), sheets={}, unrendered=[], unreadable=[])
+    f = SimpleNamespace(get=lambda url, **kw: SimpleNamespace(status=200, body=b"<FilingSummary/>"))
+    UsFilings()._sheets(f, "ua", x, [built])
+    assert x.unreadable == ["XYZ 2026-09-30: FilingSummary.xml lists no balance sheet statement"]
+    assert "cash" not in values and tags["cash"].startswith("held: ")

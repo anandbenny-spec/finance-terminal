@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import combinations
 from pathlib import Path
 
 import yaml
@@ -126,8 +127,8 @@ DEBT = ("borrowings_current", "borrowings_noncurrent", "borrowings_total")
 # the axes a sheet splits a caption by business on (Caterpillar uses ProductOrServiceAxis)
 SEGMENTS = ("StatementBusinessSegmentsAxis", "ProductOrServiceAxis")
 NOTES = re.compile(r"\([^()]*(\([^()]*\))*[^()]*\)")           # a caption's parentheses, one level of nesting
-DEBT_WORDS = re.compile(r"\b(debt|borrowings?|notes? payable|loans? payable|loans and notes payable|commercial paper)\b",
-                        re.IGNORECASE)
+DEBT_WORDS = re.compile(r"\b(debt|debentures|borrowings?|(senior|convertible) notes|notes? payable|loans? payable|"
+                        r"loans and notes payable|commercial paper)\b", re.IGNORECASE)
 NOT_DEBT = re.compile(r"\b(securities|receivables?|reserve|lease|discount|issuance|investments?|benefit|deferred|"
                       r"held for|collateralized|due from)\b", re.IGNORECASE)
 CASH_CAPTION = re.compile(r"^(total )?cash( and (cash )?equivalents| and due from banks and cash equivalents)?$", re.IGNORECASE)
@@ -215,6 +216,11 @@ def debt(sheet: Face, rules: Rules, ticker: str) -> dict[str, Figure]:
             if ln.value and DEBT_WORDS.search(text) and not NOT_DEBT.search(text):
                 why = f"held: the balance sheet's {k} line isn't one the loader reads"
                 return {c: Figure(None, why) for c in DEBT}
+    # "LongTermDebt" shown beside its own current and non-current lines is their total, not a third line
+    three = [{ln.value for ln in lines.get(k, ()) if not ln.members}
+             for k in ("LongTermDebt", "LongTermDebtCurrent", "LongTermDebtNoncurrent")]
+    if all(len(v) == 1 for v in three) and min(three[0]) == min(three[1]) + min(three[2]):
+        del lines["LongTermDebt"]
 
     def side(tags: tuple[str, ...]) -> dict[str, Figure]:
         got = {k: lines[k] for k in tags if k in lines}
@@ -262,8 +268,8 @@ def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
     # figure the loader had is that line's
     if filed is not None and (same := next((ln for ln in whole if ln.value == filed and "Cash" in ln.tag), None)):
         return Figure(filed, key(same))
-    if filed is None and not parts:
-        return None
+    if filed is None and not parts and not any("Cash" in ln.tag for ln in whole):
+        return None                             # no cash line at all: nothing was left unread
     return Figure(None, "held: the balance sheet's cash line wasn't read")
 
 
@@ -292,6 +298,15 @@ BANK_CASH = re.compile(r"^(cash and due from banks|deposits with banks|interest-
                        re.IGNORECASE)
 
 
+def _without_totals(debts: list[Line]) -> list[Line]:
+    """The debt lines, less any "Total ..." that is two or more of the others added (it would count them twice)."""
+    def is_total(ln: Line) -> bool:
+        others = [x.value for x in debts if x is not ln]
+        return plain_caption(ln.caption).lower().startswith("total") and any(
+            sum(c) == ln.value for n in range(2, len(others) + 1) for c in combinations(others, n))
+    return [ln for ln in debts if not is_total(ln)]
+
+
 def check(sheet: Face, stored: dict) -> list[str]:
     """What a stored row's cash and debt get wrong against the sheet, read a second way: by the lines' captions, not the
     loader's element lists. `stored`: column -> value. Empty when the row agrees."""
@@ -299,6 +314,7 @@ def check(sheet: Face, stored: dict) -> list[str]:
     tagged = {key(ln) for ln in whole if not ln.members}
     debts = [ln for ln in whole if ln.value and (not ln.members or (ln.axis in SEGMENTS and key(ln) not in tagged))
              and DEBT_WORDS.search(plain_caption(ln.caption)) and not NOT_DEBT.search(plain_caption(ln.caption))]
+    debts = _without_totals(debts)
     out = []
     have = [stored[c] for c in DEBT if stored.get(c) is not None]
     want = sum((ln.value for ln in debts), Decimal(0))

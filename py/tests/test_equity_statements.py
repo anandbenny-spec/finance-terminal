@@ -680,7 +680,8 @@ def test_a_normal_year_to_date_row_is_stored_and_a_q1_file_is_unchanged():
 def test_the_tag_map_names_only_columns_of_equity_financials():
     sql = (REPO / "supabase" / "migrations" / "20261028001900_equity_schema.sql").read_text()
     body = re.search(r"create table equity\.financials \((.*?)\n\);", sql, re.DOTALL).group(1)
-    cols = set(re.findall(r"\b([a-z_0-9]+) numeric\b", body))
+    added = (REPO / "supabase" / "migrations" / "20261231007100_unsplit_debt_investments.sql").read_text()
+    cols = set(re.findall(r"\b([a-z_0-9]+) numeric\b", body)) | set(re.findall(r"add column (\w+) numeric\b", added))
     assert set(st.COLUMNS) == cols
     for name, sec in st.TAGS.items():
         if name.startswith("_") or name == "shares":
@@ -688,6 +689,7 @@ def test_the_tag_map_names_only_columns_of_equity_financials():
         for part, mapping in sec.items():
             if part in ("tie", "minority_layout", "zero_is_not_filed") or part.startswith("_"):
                 continue
+            assert part != "instant_sum" or name == "nbfc"
             assert set(mapping) <= cols, (name, part, set(mapping) - cols)
     assert set(st.TAGS["shares"]) - {"_comment"} <= cols
     assert isinstance(st.PARSER_VERSION, int) and st.PARSER_VERSION >= 1

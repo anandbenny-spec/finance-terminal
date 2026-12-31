@@ -1082,3 +1082,18 @@ def test_3m_s_quarter_filed_after_its_spin_off_is_still_old():
         with pytest.raises(mx.Held):
             mx.same_footing(mx.Calc(), book, "consolidated", pair, "revenue", share=mx.GROWTH_SHARE)
     mx.same_footing(mx.Calc(), book, "consolidated", [q(D(2024, 6, 30)), q(D(2025, 3, 31))], "revenue")
+
+
+@needs_fixtures
+def test_a_group_filing_a_finance_company_s_balance_sheet_keeps_debt_and_holds_what_nets_it():
+    """Bajaj Finserv: its borrowings fund loans and its investments include its insurers', so invested capital, ROIC,
+    sales to capital and enterprise value are held, as they were while its borrowings weren't read."""
+    day = D(2026, 9, 30)
+    v = values("BAJAJFINSV", family="mixed", prices=prices(day, "2000"))
+    for key in ("debt", "debt_to_equity"):
+        assert any(x.value is not None and x.value > 0 for (k, _, pk, _), x in v.items() if k == key), key
+    for key, kind in (("invested_capital", "instant"), ("roic", "year"), ("sales_to_capital", "year"), ("ev", "market"),
+                      ("ev_ebit_ttm", "market"), ("ev_sales_ttm", "market")):
+        held = [x for (k, _, pk, _), x in v.items() if k == key and pk == kind]
+        assert held and all(x.value is None and x.held == mx.LENDING_REASON for x in held), key
+    assert not mx.lends("mixed", {"ind_as"}) and not mx.lends("operating", {"nbfc"})       # no one else changes

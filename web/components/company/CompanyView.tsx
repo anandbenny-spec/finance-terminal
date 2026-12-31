@@ -258,7 +258,7 @@ function Financials({ data, basis: asked, freshness }: { data: Ok; basis: Basis;
         footer={foot(balance)}
         note={
           family === "operating"
-            ? [DEBT_NOTE, balance.some((r) => r.borrowings_total !== null) ? DEBT_TOTAL_NOTE : null].filter(Boolean).join(" ")
+            ? [DEBT_NOTE, balance.some((r) => r.borrowings_total != null) ? DEBT_TOTAL_NOTE : null].filter(Boolean).join(" ")
             : undefined
         }
         emptyText={none}

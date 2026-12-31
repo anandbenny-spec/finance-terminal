@@ -455,16 +455,25 @@ class Out:
         return self.values[(key, basis, kind, end)].held
 
 
+def lends(family: str, formats) -> bool:
+    """A `mixed` company whose balance sheet is filed in the finance-company (NBFC) format."""
+    return family == "mixed" and "nbfc" in formats
+
+
 def compute(d: Data, rules: Rules) -> list[Value]:
     """Every metric of one company, sorted by key, period kind, period end and basis."""
     out = Out()
     book = Book(d.fins, load_new_footing().get(d.company.slug, ()))
     na = NON_OPERATING.get(d.company.family)
+    # A group that files a finance company's balance sheet (Bajaj Finserv): its borrowings fund loans and its
+    # investments include insurers', so no figure that adds debt to equity or nets investments against it is computed.
+    # Debt and debt to equity stay: they are the filed lines.
+    lending = LENDING_REASON if lends(d.company.family, (f.format for f in d.fins)) else None
     _flows(out, book, na)
-    _years(out, book, d, na)
-    _instants(out, book, na)
+    _years(out, book, d, na, lending)
+    _instants(out, book, na, lending)
     _banks(out, book)
-    _market(out, book, d, rules, na)
+    _market(out, book, d, rules, na, lending)
     return sorted(out.values.values(), key=lambda v: (v.key, v.period_kind, v.period_end, v.basis))
 
 
@@ -576,7 +585,7 @@ def _growth(out: Out, book: Book, key: str, col: str, kind: str, end: date) -> N
     out.put(key, basis, kind, end, fn)
 
 
-def _years(out: Out, book: Book, d: Data, na: str | None) -> None:
+def _years(out: Out, book: Book, d: Data, na: str | None, lending: str | None) -> None:
     for kind in ("quarter", "year"):
         for end in book.ends(kind):
             _growth(out, book, "revenue_yoy", "revenue", kind, end)
@@ -591,8 +600,8 @@ def _years(out: Out, book: Book, d: Data, na: str | None) -> None:
             out.put(key, basis, "year", end, lambda c, n=n, a=args: _cagr(c, *a, n, breaks))
         out.put("roe", basis, "year", end, lambda c, a=args, o=opening: _roe(c, *a, o))
         for key, fn in (("sales_to_capital", _sales_to_capital), ("roic", _roic)):
-            if na:
-                out.na(key, basis, "year", end, na)
+            if na or lending:
+                out.na(key, basis, "year", end, na or lending)
             else:
                 out.put(key, basis, "year", end, lambda c, fn=fn, a=args, o=opening: fn(c, *a, o))
     _fcf(out, book, na)
@@ -782,7 +791,7 @@ def _cash(out: Out, book: Book, na: str | None, breaks: list[Break]) -> None:
                 lambda c: _over_profit(total(c, _col("cfo"), "cfo"), total(c, _col("pat"), "pat")))
 
 
-def _instants(out: Out, book: Book, na: str | None) -> None:
+def _instants(out: Out, book: Book, na: str | None, lending: str | None) -> None:
     for end in book.ends("instant", where=_has_balance_sheet):
         basis = book.basis_at("instant", end, where=_has_balance_sheet)
         f = book.get(basis, "instant", end)
@@ -792,7 +801,10 @@ def _instants(out: Out, book: Book, na: str | None) -> None:
             continue
         out.put("debt", basis, "instant", end, lambda c, f=f: _debt(c, f))
         out.put("cash_and_investments", basis, "instant", end, lambda c, f=f: _cash_inv(c, f))
-        out.put("invested_capital", basis, "instant", end, lambda c, f=f: _invested(c, f))
+        if lending:
+            out.na("invested_capital", basis, "instant", end, lending)
+        else:
+            out.put("invested_capital", basis, "instant", end, lambda c, f=f: _invested(c, f))
 
         def de(c, f=f):
             eq = c.take(f, "total_equity")
@@ -1131,7 +1143,7 @@ def _latest(book: Book, kind: str, upto: date, *, where=None) -> date | None:
     return ends[-1] if ends else None
 
 
-def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None:
+def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None, lending: str | None) -> None:
     if not d.prices:
         return
     p = d.prices[-1]
@@ -1246,9 +1258,9 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
         return ratio(cap, eq)
     out.put("pb", bs_basis, M, t, pb)
 
-    if na:
+    if na or lending:
         for key in ("ev", "ev_ebit_ttm", "ev_sales_ttm"):
-            out.na(key, bs_basis, M, t, na)
+            out.na(key, bs_basis, M, t, na or lending)
     else:
         lease = _lease_check(book, d, rules, t)
 

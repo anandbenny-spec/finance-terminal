@@ -1086,6 +1086,32 @@ def test_a_stored_debt_that_disagrees_with_the_balance_sheet_fails_the_load(s3, 
 
 @pytest.mark.db
 @needs_fixtures
+def test_a_stored_latest_row_that_no_longer_matches_its_sheet_is_rebuilt(s3, monkeypatch):
+    accns = []
+
+    def sheet(x, built):
+        if x.c.ticker != "AAPL":
+            return
+        latest = max(built, key=lambda b: (b.period_end, b.filing.filed))
+        row = next(r for r in latest.rows if r.period_kind == "instant")
+        row.values["borrowings_current"], row.tags["borrowings_current"] = Decimal(1), "DebtCurrent"
+        line = face.Line("us-gaap", "DebtCurrent", (), "Short-term debt", Decimal(1))
+        x.sheets[latest.filing.accn] = face.Face(latest.period_end, (line,))
+        accns.append(latest.filing.accn)
+
+    go(Sec(), monkeypatch)                      # stored from company facts alone, as when SEC rendered no sheet
+    before = counts()
+    code, tr = go(Sec(), monkeypatch, sheets=sheet)
+    assert code == 0 and tr[0] == "success" and "1 rebuilt" in detail(tr, "loaded"), tr
+    assert counts() == before
+    assert q("""select fn.borrowings_current from equity.financials fn join core.document d on d.id = fn.document_id
+                 where d.external_key = %s and fn.period_kind = 'instant'""", accns[0]) == [(1,)]
+    code, tr = go(Sec(), monkeypatch, sheets=sheet)
+    assert code == 0 and tr[1] == 0, tr
+
+
+@pytest.mark.db
+@needs_fixtures
 def test_a_second_identical_load_writes_nothing(s3, monkeypatch):
     sec = Sec()
     go(sec, monkeypatch)
