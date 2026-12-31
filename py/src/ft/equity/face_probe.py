@@ -64,6 +64,10 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             print(f"   {face.key(ln)} [{ln.axis}:{','.join(ln.members)}] '{re.sub(r'[0-9]+', '#', ln.caption)[:80]}'"
                   f"{' zero' if ln.value == 0 else ''}")
+        print(f"   check on today's loader: {'; '.join(face.check(sheet, row.values)) or 'passes'}")
+        new_values, new_tags = dict(row.values), dict(row.tags)
+        face.apply(new_values, new_tags, sheet, rules, c.ticker)
+        print(f"   check after the fix: {'; '.join(face.check(sheet, new_values)) or 'passes'}")
         got = face.debt(sheet, rules, c.ticker)
         if (f := face.cash(sheet, rules, row.values.get("cash"))) is not None:
             got["cash"] = f

@@ -255,3 +255,56 @@ def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
     if filed is None and not parts:
         return None
     return Figure(None, "held: the balance sheet's cash line wasn't read")
+
+
+def apply(values: dict, tags: dict, sheet: Face, rules: Rules, ticker: str) -> None:
+    """A balance-sheet row read from company facts, corrected by the sheet itself (in place)."""
+    got = debt(sheet, rules, ticker)
+    if (f := cash(sheet, rules, values.get("cash"))) is not None:
+        got["cash"] = f
+    for column, figure in got.items():
+        tags[column] = figure.how
+        if figure.value is None:
+            values.pop(column, None)
+        else:
+            values[column] = figure.value
+
+
+def unread(values: dict, tags: dict) -> None:
+    """The sheet couldn't be read at all: cash and debt are held, never taken from company facts alone."""
+    for column in (*DEBT, "cash"):
+        values.pop(column, None)
+        tags[column] = "held: the filed balance sheet couldn't be read"
+
+
+# ------------------------------------------------------------------------------------------------ the load check
+BANK_CASH = re.compile(r"^(cash and due from banks|deposits with banks|interest-bearing deposits (in|with)( other)? banks)$",
+                       re.I)
+
+
+def check(sheet: Face, stored: dict) -> list[str]:
+    """What a stored row's cash and debt get wrong against the sheet, read a second way: by the lines' captions, not the
+    loader's element lists. `stored`: column -> value. Empty when the row agrees."""
+    whole = [ln for ln in sheet.lines if ln.value is not None]
+    tagged = {key(ln) for ln in whole if not ln.members}
+    debts = [ln for ln in whole if ln.value and (not ln.members or (ln.axis in SEGMENTS and key(ln) not in tagged))
+             and DEBT_WORDS.search(plain_caption(ln.caption)) and not NOT_DEBT.search(plain_caption(ln.caption))]
+    out = []
+    have = [stored[c] for c in DEBT if stored.get(c) is not None]
+    want = sum((ln.value for ln in debts), Decimal(0))
+    if debts and not have:
+        out.append("debt is blank")
+    elif debts and sum(have) < want:
+        out.append("debt is less than the balance sheet's borrowing lines add up to")
+    elif len(debts) > 1 and sum(have) > want:
+        out.append("debt is more than the balance sheet's borrowing lines add up to")
+    named = [ln for ln in whole if not ln.members and CASH_CAPTION.match(plain_caption(ln.caption))]
+    named = [ln for ln in named if plain_caption(ln.caption).lower().startswith("total")] or named
+    banks = [ln.value for ln in whole if not ln.members and BANK_CASH.match(plain_caption(ln.caption))]
+    shown = stored.get("cash")
+    expected = named[0].value if named else sum(banks) if banks else None
+    if expected is not None and shown is None:
+        out.append("cash is blank")
+    elif expected is not None and shown != expected:
+        out.append("cash differs from the balance sheet")
+    return out
