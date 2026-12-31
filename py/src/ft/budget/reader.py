@@ -213,7 +213,9 @@ def _rows(lines: list[str], patterns: dict[str, str], paper: str) -> dict[str, t
         try:
             found[key] = _row(lines, pattern, 4, paper, key)
         except BudgetError:
-            missing.append(key)
+            # Counts only: enough to tell a renamed row (no line) from one whose numbers moved off its line.
+            named = [len(_split(line)[1]) for line in lines if re.search(pattern.removesuffix("$"), line)]
+            missing.append(f"{key} (named on {len(named)} lines, ending in {named} numbers)" if named else key)
     if missing:
         raise BudgetError(f"{paper}: expected one row each, not found once: {', '.join(missing)}")
     return found
