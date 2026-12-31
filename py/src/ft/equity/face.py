@@ -152,6 +152,7 @@ class Rules:
     not_debt: tuple[str, ...]                   # read, and not borrowings (a caption that reads like debt)
     cash_parts: tuple[str, ...]                 # a bank's cash, filed as separate lines with no total
     segment_sum: tuple[str, ...]                # companies whose balance sheet splits debt by segment with no total
+    cash_combined: tuple[str, ...] = ()         # companies whose "cash and short-term investments" line is their cash
 
 
 @dataclass(frozen=True)
@@ -260,13 +261,14 @@ def has_cash_line(sheet: Face) -> bool:
     return any("Cash" in ln.tag or "cash" in ln.caption.lower() for ln in sheet.lines)
 
 
-def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
+def cash(sheet: Face, rules: Rules, filed: Decimal | None, ticker: str = "") -> Figure | None:
     """The balance sheet's cash. `filed` is the figure the loader read from company facts: where the sheet has no one
     cash line (a bank's), it stands only if it is the sheet's cash lines added."""
     whole = [ln for ln in sheet.lines if ln.value is not None and not ln.members]
     named = [ln for ln in whole if CASH_CAPTION.match(plain_caption(ln.caption))]
     named = [ln for ln in named if plain_caption(ln.caption).lower().startswith("total")] or named
-    for element in rules.cash:                  # Caterpillar's "Cash and short-term investments"
+    combined = ("CashCashEquivalentsAndShortTermInvestments",) if ticker in rules.cash_combined else ()
+    for element in (*rules.cash, *combined):
         named = named or [ln for ln in whole if key(ln) == element]
     if named:
         if len({ln.value for ln in named}) > 1:
@@ -275,8 +277,7 @@ def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
     parts = {key(ln): ln.value for ln in whole if key(ln) in rules.cash_parts}
     if parts and filed is not None and sum(parts.values()) == filed:
         return Figure(filed, "+".join(parts) + " (the balance sheet's cash lines added)")
-    # a cash line under another caption (Caterpillar's "Cash and short-term investments" before 2024) stands where the
-    # figure the loader had is that line's
+    # a cash line under another caption stands where the figure the loader had is that line's
     if filed is not None and (same := next((ln for ln in whole if ln.value == filed and "Cash" in ln.tag), None)):
         return Figure(filed, key(same))
     # a rendered sheet with no cash line at all (Procter & Gamble's for June 2020) doesn't speak for cash: the filed
@@ -289,7 +290,7 @@ def cash(sheet: Face, rules: Rules, filed: Decimal | None) -> Figure | None:
 def apply(values: dict, tags: dict, sheet: Face, rules: Rules, ticker: str) -> None:
     """A balance-sheet row read from company facts, corrected by the sheet itself (in place)."""
     got = debt(sheet, rules, ticker)
-    if (f := cash(sheet, rules, values.get("cash"))) is not None:
+    if (f := cash(sheet, rules, values.get("cash"), ticker)) is not None:
         got["cash"] = f
     for column, figure in got.items():
         tags[column] = figure.how

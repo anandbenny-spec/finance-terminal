@@ -172,6 +172,10 @@ face:
   cash_parts: [CashAndDueFromBanks, InterestBearingDepositsInBanks]
   # Anand, 31 Dec 2026: Caterpillar's balance sheet files each debt line by segment with no total; the two are added
   segment_sum: [CAT]
+  # Caterpillar to mid-2021 captions its cash line "Cash and short-term investments" (short-term meaning cash
+  # equivalents). It is the line it has since called "Cash and cash equivalents": 31 Dec 2020 is $9,352m in both the
+  # FY2020 10-K and the FY2021 10-K. Named per company: elsewhere the same words can take in investments.
+  cash_combined: [CAT]
 
 # The year-end check (B): total assets = total liabilities + temporary equity + total equity, within the tolerance. A
 # filer with no total-liabilities line (Walmart) is checked against its filed balance sheet total instead, and the
