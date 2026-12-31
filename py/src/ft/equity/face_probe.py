@@ -57,6 +57,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"== {c.ticker}: FAILED {type(e).__name__}: {str(e)[:150]}")
             continue
         print(f"== {c.ticker} {meta.form} {meta.report_date} {accn} {name} sheet date {sheet.end}")
+        if c.ticker in ("CVX", "JPM", "HON", "UNH", "WMT"):          # how the page is laid out: classes, no text
+            from lxml import html as lh
+            t = lh.fromstring(get(base + name)).xpath("//table[contains(@class,'report')]")[0]
+            print("   title:", re.sub(r"[0-9]+", "#", t.xpath(".//tr[th]")[0].xpath("./th[1]")[0].text_content())[:120])
+            for tr in t.xpath(".//tr[td]"):
+                if any(w in tr.text_content() for w in ("Cash and", "Long-term debt", "Long-Term Debt", "Long-term Debt")):
+                    print("   row classes:", [(td.get("class"), bool(td.text_content().strip()),
+                                               len(td.xpath(".//table"))) for td in tr.xpath("./td")])
         have = {k: row.values.get(k) for k in COLUMNS}
         for k in COLUMNS:
             how = str(row.tags.get(k) or "")
