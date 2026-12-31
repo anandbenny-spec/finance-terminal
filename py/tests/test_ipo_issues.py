@@ -168,6 +168,8 @@ def q(sql, *a):
 
 
 def wipe():
+    q("delete from ipo.subscription where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
+    q("delete from ipo.subscription_book where issue_id in (select id from ipo.issue where symbol like 'ZQ%%')")
     q("delete from ipo.issue where symbol like 'ZQ%%'")
 
 
@@ -289,6 +291,43 @@ def test_a_year_loads_with_every_rule_and_a_second_run_changes_nothing(s3):
     assert not c["gaps_first_load"]["passed"] and "2025: +0" in c["gaps_first_load"]["detail"]
     _, again = go(src, **YEAR)
     assert again[0] == "success" and again[1] == 0 and issues() == got
+
+
+def test_a_size_below_its_book_is_told_apart_from_rounding():
+    assert ii.below_book(DEC("241200000"), DEC("6556605"), DEC("262"))            # SPAL as it was read
+    assert not ii.below_book(DEC("4500000000"), DEC("12500000"), DEC("360"))      # a book counted at the low end
+    assert not ii.below_book(DEC("1000000"), DEC("1001"), DEC("1000"))            # within 0.1%
+    assert not ii.below_book(None, DEC("1"), DEC("1")) and not ii.below_book(DEC("1"), None, DEC("1"))
+
+
+@pytest.mark.db
+def test_a_listed_issues_size_is_read_again_from_its_stored_text_and_held_when_below_its_book(s3):
+    src = Source()
+    _, tr = go(src, **YEAR)
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert checks(tr)["size_covers_book"]["passed"]
+    right = issues()["ZQALPHA"]["issue_rupees"]
+    # As the old reader left it. A listed issue's detail record isn't fetched again, so only the stored text can fix it.
+    q("update ipo.issue set split_kind = 'ofs_only', fresh_shares = null, fresh_rupees = null, issue_rupees = 1 where symbol = 'ZQALPHA'")
+    _, tr = go(src, **YEAR)
+    assert tr[0] == "success" and tr[1] == 1
+    a = issues()["ZQALPHA"]
+    assert (a["split_kind"], a["fresh_rupees"], a["issue_rupees"]) == ("both", DEC("114000000"), right)
+
+    # A book with more shares than the size covers: the size is held and named, and nothing else is lost.
+    low = issues()["ZQALPHA"]["price_low"]
+    offered = (right / low * DEC("1.01")).to_integral_value()
+    q("""insert into ipo.subscription_book (issue_id, book_date, state, as_on, raw_file_id)
+         select id, '2025-02-05', 'ok', '2025-02-05 17:00+05:30', list_raw_file_id from ipo.issue
+          where symbol = 'ZQALPHA'""")
+    q("""insert into ipo.subscription (issue_id, book_date, category, as_on, is_final, sort, label, offered)
+         select id, '2025-02-05', 'total', '2025-02-05 17:00+05:30', true, 1, 'Total', %s from ipo.issue
+          where symbol = 'ZQALPHA'""", offered)
+    _, tr = go(src, **YEAR)
+    assert tr[0] == "success", tr[3] or tr[2]
+    held = checks(tr)["size_covers_book"]
+    assert not held["passed"] and "ZQALPHA" in held["detail"]
+    assert issues()["ZQALPHA"]["issue_rupees"] is None and issues()["ZQALPHA"]["split_kind"] == "both"
 
 
 @pytest.mark.db

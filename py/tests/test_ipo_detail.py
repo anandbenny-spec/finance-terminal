@@ -475,6 +475,49 @@ _SIZES = [
 ]
 
 
+# The unnamed lot (#30, IPO-13): a text that names one part joins the other to it with "and", and never says which it
+# is. Texts as NSE files them. Taking the first amount as the total showed 11 IPOs far too small.
+_UNNAMED = [
+    ("Equity shares aggregating up to Rs. 6,300 million and an Offer for Sale of up to 41,972,660 equity shares",
+     "both", Amount(None, D("6300000000")), Amount(D("41972660"), None), None, ()),
+    (("Public Offer of Upto [.] Equity Shares aggregating upto Rs. 2,150 million and Offer for Sale of upto 9,00,000 "
+      "Equity Shares (Including Anchor portion of 26,76,685 Equity Shares)"),
+     "both", Amount(None, D("2150000000")), Amount(D("900000"), None), None, ()),
+    (("Initial public offering comprising of aggregating up to Rs. 7500 million and offer for sale up to "
+      "10,04,94,200 Equity Shares"),
+     "both", Amount(None, D("7500000000")), Amount(D("100494200"), None), None, ()),
+    (("Public Issue of Equity Shares comprising Up to [.] Equity Shares aggregating up to Rs. 5,420.01 million and "
+      "Offer for sale Up to 44,50,000 Equity Shares aggregating up to Rs. [.] million"),
+     "both", Amount(None, D("5420010000")), Amount(D("4450000"), None), None, ()),
+    (("Initial Public Offer comprising of Equity Shares of face value of Rs 10 each, aggregating up to Rs 4,000 "
+      "million and Offer for Sale Up to 8,000,000 Equity Shares of face value of Rs 10 each"),
+     "both", Amount(None, D("4000000000")), Amount(D("8000000"), None), None, ()),
+    # Two lots in the offer for sale: the part has no single figure, and both lots count.
+    (("Initial Public offer for Fresh Issue of Rs 2915.12 million and an Offer for Sale of upto 12,300,000 Equity "
+      "Shares and upto Rs. 3000 million (including anchor portion of 7,417,254 Equity Shares)"),
+     "both", Amount(None, D("2915120000")), None, None,
+     (Amount(None, D("2915120000")), Amount(D("12300000"), None), Amount(None, D("3000000000")))),
+    # Neither lot is named: which is the fresh issue isn't stated.
+    (("Initial Public Offer of Shares comprising Up to [.] equity shares aggregating up to Rs.3,010.00 million and "
+      "Up to [.] equity shares aggregating up to Rs.2,920.00 million"),
+     "not_stated", None, None, None, (Amount(None, D("3010000000")), Amount(None, D("2920000000")))),
+    (("Initial Public offer of [.] Equity Shares aggregating upto Rs 3,000 million and an offer of share upto "
+      "24,107,440 Equity Shares"),
+     "not_stated", None, None, None, (Amount(None, D("3000000000")), Amount(D("24107440"), None))),
+    # A reservation is inside the issue, and "and aggregating" totals the shares before it.
+    (("Initial Public Offer of Fresh Issue aggregating up to Rs. 15,900 million and Employee Reservation Portion "
+      "aggregating upto Rs. 159 million"),
+     "fresh_only", Amount(None, D("15900000000")), None, None, ()),
+    ("Offer for Sale of 1,000 Equity Shares and aggregating up to Rs. 500 million",
+     "ofs_only", None, Amount(D("1000"), D("500000000")), None, ()),
+]
+
+
+@pytest.mark.parametrize(("text", "kind", "fresh", "ofs", "total", "lots"), _UNNAMED)
+def test_an_amount_joined_to_a_named_part_is_counted(text, kind, fresh, ofs, total, lots):
+    assert parse_issue_size(text) == IssueSize(kind, fresh, ofs, total, lots)
+
+
 @pytest.mark.parametrize(("text", "kind", "fresh", "ofs", "total"), _SIZES)
 def test_issue_size_sentences(text, kind, fresh, ofs, total):
     got = parse_issue_size(text)
