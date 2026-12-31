@@ -275,7 +275,7 @@ def read_glance(pages: Iterable[str], year: int) -> _Glance:
                 shares[key] = printed
     borrowing_page, financing = found["financing"]
     _check_columns(financing, year, GLANCE)
-    _, values = _row(financing, r"i\. Market Borrowings$", 4, GLANCE, "market borrowings")
+    _, values = _row(financing, r"\. ?Market Borrowings$", 4, GLANCE, "market borrowings")
     return _Glance(page, rows, shares, _gdp(lines, year), borrowing_page,
                    _required(_columns(values), GLANCE, "market borrowings"))
 
