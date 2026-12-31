@@ -83,10 +83,12 @@ columns:
   capex: inr
   borrowings_current: inr
   borrowings_noncurrent: inr
+  borrowings_total: inr
   cash: inr
   bank_balances_other: inr
   current_investments: inr
   noncurrent_investments: inr
+  investments_total: inr
   advances: inr
   deposits: inr
   gnpa_ratio: fraction
