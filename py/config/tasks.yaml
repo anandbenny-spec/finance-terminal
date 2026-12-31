@@ -119,7 +119,8 @@ equity.kpi_tables:
   description: The KPI-table pilot (7 IT and bank companies, Q3 FY25 to Q2 FY27) — the results press release, fact sheet or data sheet found in the announcements feed, read and not stored, its KPI metrics extracted per page through Haiku and written kept or filtered; shows nothing until DD-07's judge
   workflows: {weekly: every 6 days}
   run_after: [equity.universe]
-  overdue_after: 10 days
+  hand_run: true
+  overdue_after: 100 days   # quarterly figures, as equity.shareholding's: from 14 Nov 2026 it reads delayed after 22 Feb 2027
   uses_nse: true
 equity.metrics:
   description: Derived metrics of the universe companies (TTM figures, margins, returns, growth, banks' ratios and market multiples) from the stored statements, prices and corporate actions, each with its inputs or the reason it is held back
