@@ -17,11 +17,12 @@ from test_equity_inputs import FIX, needs_fixtures
 
 from ft.equity import beta as bt
 from ft.equity import inputs as inp
+from ft.equity import metrics as mx
 from ft.jobs import config
 from ft.jobs.fetch import HttpClient
 from ft.jobs.runner import run
 from ft.jobs.tasks import registry
-from ft.jobs.tasks.equity_beta import EquityBeta
+from ft.jobs.tasks.equity_beta import Co, EquityBeta, Fetched
 
 D = date
 LAST_FRIDAY = D(2026, 10, 23)                    # the newest Nifty date: its ISO week isn't complete
@@ -328,3 +329,10 @@ def test_a_peer_group_whose_industry_is_missing_fails_the_blocking_check_and_wri
     code, tr = go()
     assert code != 0 and tr[0] == "checks_failed"
     assert q("select count(*) from equity.metric_value where metric_key like 'beta%%'")[0][0] == 0
+
+
+def test_a_mixed_company_filing_a_finance_company_s_balance_sheet_has_no_bottom_up_beta():
+    f = Fetched(edition=D(2026, 1, 5), industries={"X": (Decimal("0.8"), Decimal("1.1"))}, tax=Decimal("0.25"))
+    got = EquityBeta._bottom_up(Co(1, "bajajfinsv", "mixed", "X", True), f, "valuation.yaml", None, None,
+                                D(2026, 9, 30))
+    assert got.value is None and got.held == mx.LENDING_REASON

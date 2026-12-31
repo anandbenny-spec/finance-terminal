@@ -241,7 +241,7 @@ MONEY_COLUMNS = frozenset({
     "share_of_associates", "pbt_before_exceptional", "exceptional", "pbt", "tax", "pat", "pat_owners", "pat_nci",
     "eps_basic", "eps_diluted", "total_assets", "current_assets", "cash", "bank_balances_other", "current_investments",
     "noncurrent_investments", "trade_receivables", "inventories", "total_equity", "equity_owners", "share_capital", "nci",
-    "borrowings_current", "borrowings_noncurrent", "lease_current", "lease_noncurrent", "trade_payables", "cfo", "cfi", "cff",
+    "borrowings_current", "borrowings_noncurrent", "borrowings_total", "investments_total", "lease_current", "lease_noncurrent", "trade_payables", "cfo", "cfi", "cff",
     "capex", "dividends_paid", "paid_up_capital", "face_value", "interest_earned", "interest_expended", "operating_profit",
     "provisions", "segment_assets_total", "deposits", "advances", "gross_premium", "net_premium", "assets_net",
     "current_liabilities_provisions", "ebit_derived",

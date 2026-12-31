@@ -234,6 +234,63 @@ def test_an_nbfc_files_in_the_ind_as_layout_with_its_interest_and_deposits():
 
 
 @needs_fixtures
+@pytest.mark.parametrize("symbol, name, loans", [
+    ("BAJFINANCE", "INTEGRATED_FILING_NBFC_INDAS_1742040_19102026075918_WEB.xml", 5_741_744_400_000),
+    ("JIOFIN", "INTEGRATED_FILING_NBFC_INDAS_1739400_15102026080724_WEB.xml", 374_934_100_000),
+    ("SHRIRAMFIN", "INTEGRATED_FILING_NBFC_INDAS_1658606_24042026060140_WEB.xml", 2_824_524_400_000),
+])
+def test_an_nbfc_s_loans_are_its_advances(symbol, name, loans):
+    """Three NBFC pages showed advances blank: their filings call the line `Loans`, which only a bank's `Advances` was
+    read for (31 Dec 2026)."""
+    i = by_kind(parse(symbol, name))["instant"]
+    assert i.values["advances"] == Decimal(loans)
+    assert i.tags["advances"] == "Loans"
+
+
+@needs_fixtures
+@pytest.mark.parametrize("symbol, name, borrowings, investments", [
+    # borrowings + debt securities + subordinated liabilities, as filed (₹ crore: 186,672.39 + 244,830.95 + 724.82)
+    ("BAJFINANCE", "INTEGRATED_FILING_NBFC_INDAS_1742040_19102026075918_WEB.xml", 4_322_281_600_000, 317_440_300_000),
+    # 170,642.53 + 186,264.24 + 2,805.31
+    ("BAJAJFINSV", "INTEGRATED_FILING_NBFC_INDAS_1662721_30042026110827_WEB.xml", 3_597_120_800_000, 1_944_135_400_000),
+])
+def test_an_nbfc_s_unsplit_borrowings_and_investments(symbol, name, borrowings, investments):
+    i = by_kind(parse(symbol, name))["instant"]
+    assert i.values["borrowings_total"] == Decimal(borrowings)
+    assert i.tags["borrowings_total"] == "Borrowings+DebtSecurities+SubordinatedLiabilities (the sum of the filed lines)"
+    assert i.values["investments_total"] == Decimal(investments)
+    assert "borrowings_current" not in i.values and "current_investments" not in i.values
+
+
+@needs_fixtures
+def test_the_balance_sheet_check_fails_without_the_nbfc_lines_and_passes_with_them():
+    name = "INTEGRATED_FILING_NBFC_INDAS_1742040_19102026075918_WEB.xml"
+    p = parse("BAJFINANCE", name)
+    assert p.off == ()
+    row = by_kind(p)["instant"]
+    for column in ("borrowings_total", "advances"):
+        row.values.pop(column)
+    inst = xbrl.parse(raw("BAJFINANCE", name))
+    xbrl.date_columns(inst, date(2026, 9, 30), date(2026, 4, 1))
+    assert st.lines_off(inst, p.rows, "nbfc") == ("debt is blank", "advances is blank")
+
+
+@needs_fixtures
+def test_every_saved_filing_s_balance_sheet_lines_agree():
+    """The check over every saved results filing that parses: it must not stop a load on a sound filing."""
+    off, n = [], 0
+    for path in sorted(XBRL.glob("*/*.gz")):
+        symbol, name = path.parent.name, path.name.removesuffix(".gz")
+        try:
+            p = parse(symbol, name)
+        except (st.StatementError, xbrl.XbrlError, KeyError, ValueError):
+            continue
+        n += 1
+        off += [f"{symbol} {name}: {x}" for x in p.off]
+    assert n > 500 and off == []
+
+
+@needs_fixtures
 def test_a_life_insurer_s_gross_assets_equity_tax_and_face_value():
     r = by_kind(parse("SBILIFE", "INTEGRATED_FILING_LI_1657299_22042026060213_WEB.xml"))
     i, y = r["instant"], r["year"]
@@ -623,7 +680,8 @@ def test_a_normal_year_to_date_row_is_stored_and_a_q1_file_is_unchanged():
 def test_the_tag_map_names_only_columns_of_equity_financials():
     sql = (REPO / "supabase" / "migrations" / "20261028001900_equity_schema.sql").read_text()
     body = re.search(r"create table equity\.financials \((.*?)\n\);", sql, re.DOTALL).group(1)
-    cols = set(re.findall(r"\b([a-z_0-9]+) numeric\b", body))
+    added = (REPO / "supabase" / "migrations" / "20261231007100_unsplit_debt_investments.sql").read_text()
+    cols = set(re.findall(r"\b([a-z_0-9]+) numeric\b", body)) | set(re.findall(r"add column (\w+) numeric\b", added))
     assert set(st.COLUMNS) == cols
     for name, sec in st.TAGS.items():
         if name.startswith("_") or name == "shares":
@@ -631,6 +689,7 @@ def test_the_tag_map_names_only_columns_of_equity_financials():
         for part, mapping in sec.items():
             if part in ("tie", "minority_layout", "zero_is_not_filed") or part.startswith("_"):
                 continue
+            assert part != "instant_sum" or name == "nbfc"
             assert set(mapping) <= cols, (name, part, set(mapping) - cols)
     assert set(st.TAGS["shares"]) - {"_comment"} <= cols
     assert isinstance(st.PARSER_VERSION, int) and st.PARSER_VERSION >= 1
@@ -803,6 +862,7 @@ def test_a_refresh_parses_every_pending_filing_into_its_rows(s3):
     c = checks(tr)
     assert {n: (v["passed"], v["blocking"]) for n, v in c.items()} == {
         "filings_failed": (True, False), "failed_share": (True, True), "latest_quarters": (True, True),
+        "balance_sheet_lines": (True, True),
         "reference": (True, True), "year_quarters": (True, False), "year_quarters_lines": (False, False),
         "scale": (True, False),
         "parsed": (True, False)}

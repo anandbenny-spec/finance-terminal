@@ -289,7 +289,8 @@ export function familyKind(family: string | null | undefined): FamilyKind {
   return family === "lender" ? "lender" : family === "insurer" ? "insurer" : "operating";
 }
 
-export type LineSpec = { id: FinancialLine; label: string; kind: "money" | "price" | "ratio" };
+/** `onlyFiled`: the row shows only where a period shown has the figure (a total the filing doesn't split). */
+export type LineSpec = { id: FinancialLine; label: string; kind: "money" | "price" | "ratio"; onlyFiled?: boolean };
 
 const PROFIT: LineSpec[] = [
   { id: "pbt", label: "Profit before tax", kind: "money" },
@@ -337,6 +338,8 @@ export const BALANCE_LINES: Record<FamilyKind, LineSpec[]> = {
     { id: "total_equity", label: "Total equity", kind: "money" },
     { id: "borrowings_current", label: "Borrowings, current", kind: "money" },
     { id: "borrowings_noncurrent", label: "Borrowings, non-current", kind: "money" },
+    { id: "borrowings_total", label: "Borrowings, total", kind: "money", onlyFiled: true },
+    { id: "investments_total", label: "Investments, total", kind: "money", onlyFiled: true },
     { id: "trade_payables", label: "Trade payables", kind: "money" },
   ],
   lender: [
@@ -371,6 +374,7 @@ export const US_BALANCE_LINES: LineSpec[] = [
   { id: "equity_owners", label: "Stockholders' equity", kind: "money" },
   { id: "borrowings_current", label: "Current debt", kind: "money" },
   { id: "borrowings_noncurrent", label: "Long-term debt", kind: "money" },
+  { id: "borrowings_total", label: "Debt, total", kind: "money", onlyFiled: true },
 ];
 
 export const US_CASH_FLOW_LINES: LineSpec[] = [
@@ -394,7 +398,23 @@ export const CASH_FLOW_LINES: LineSpec[] = [
 ];
 
 /** What the borrowings lines mean (Anand, 30 Oct 2026, on #117). */
-export const DEBT_NOTE = "Borrowings exclude lease liabilities (not in results filings).";
+export const DEBT_NOTE = "Borrowings exclude lease liabilities.";
+/** Said where a borrowings total shows: it may be the filed lines added. */
+export const DEBT_TOTAL_NOTE = "A borrowings total adds the filed borrowings, debt securities and subordinated liabilities.";
+
+/** The lines to show: a total the filing doesn't split shows only where one is filed, and then the split lines that
+ * are empty in every period shown drop out, so a filed debt never reads as not available. */
+const SPLIT: Partial<Record<FinancialLine, FinancialLine[]>> = {
+  borrowings_total: ["borrowings_current", "borrowings_noncurrent"],
+  investments_total: ["current_investments", "noncurrent_investments"],
+};
+export function shownLines(lines: LineSpec[], rows: readonly CompanyFinancialRow[]): LineSpec[] {
+  const filed = (id: FinancialLine) => rows.some((r) => r[id] !== null && r[id] !== undefined);
+  const replaced = new Set(
+    lines.filter((l) => l.onlyFiled && filed(l.id)).flatMap((l) => (SPLIT[l.id] ?? []).filter((id) => !filed(id))),
+  );
+  return lines.filter((l) => (l.onlyFiled ? filed(l.id) : !replaced.has(l.id)));
+}
 /** Why a line here can differ from the company's printed statement: the figures are the XBRL filing's own tagged lines. */
 export const PROFIT_NOTE =
   "Each line is as the results filing tags it. Profit before tax, and a bank's profit for the period, can leave out the share of associates' profit that the printed statement adds in.";

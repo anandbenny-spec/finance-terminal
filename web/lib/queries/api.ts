@@ -404,7 +404,7 @@ export const FINANCIAL_LINES = [
   "revenue", "other_income", "total_income", "employee_cost", "dna", "finance_cost", "total_expenses", "pbt", "tax", "pat",
   "pat_owners", "pat_nci", "eps_basic", "eps_diluted", "total_assets", "cash", "bank_balances_other", "current_investments",
   "noncurrent_investments", "trade_receivables", "inventories", "total_equity", "equity_owners", "borrowings_current",
-  "borrowings_noncurrent", "trade_payables", "cfo", "cfi", "cff", "capex", "dividends_paid", "interest_earned",
+  "borrowings_noncurrent", "borrowings_total", "investments_total", "trade_payables", "cfo", "cfi", "cff", "capex", "dividends_paid", "interest_earned",
   "interest_expended", "operating_profit", "provisions", "gnpa_ratio", "nnpa_ratio", "cet1_ratio", "deposits", "advances",
   "gross_premium", "net_premium", "ebit_derived",
 ] as const;

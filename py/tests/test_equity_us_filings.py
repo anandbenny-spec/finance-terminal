@@ -24,6 +24,7 @@ from conftest import dsn
 from moto.server import ThreadedMotoServer
 
 from ft.equity import edgar as E
+from ft.equity import face
 from ft.equity import us_universe as us
 from ft.jobs import config
 from ft.jobs.fetch import HttpClient, site_for
@@ -946,12 +947,18 @@ def clean(request):
 _runs = itertools.count(1)
 
 
-def go(sec, monkeypatch, ua=UA, version=None):
+def go(sec, monkeypatch, ua=UA, version=None, sheets=None):
+    """`sheets` stands in for the balance-sheet step (`UsFilings._sheets`, tested in test_equity_us_face.py and below):
+    the saved fixtures hold no R pages, so by default these runs leave the company facts' rows as they are."""
     monkeypatch.setenv("SEC_USER_AGENT", ua)
     monkeypatch.setattr(task_module.us, "load_us_config", dow_config)
 
     class T(UsFilings):
         key = KEY
+
+        def _sheets(self, f, ua, x, built):
+            if sheets is not None:
+                sheets(x, built)
     if version is not None:
         T.version = version
     t = T()
@@ -996,6 +1003,7 @@ def test_the_first_load_registers_every_filing_since_2019_unpublished(s3, monkey
     assert code == 0 and tr[0] == "success", tr
     assert checks(tr) == {"company_facts": (True, True), "period_end": (True, True), "balance_sheet": (True, True),
                           "coverage": (True, True), "shares": (True, True), "shares_held": (True, False),
+                          "balance_sheet_lines": (True, True), "balance_sheet_unread": (True, False),
                           "tag_switch": (False, False), "debt_held": (True, False), "share_rates": (True, False),
                           "parts_tie": (True, False), "kept_fuller": (True, False), "gaps": (False, False),
                           "revenue_alternatives": (True, False), "loaded": (True, False)}
@@ -1059,6 +1067,47 @@ def test_the_first_load_registers_every_filing_since_2019_unpublished(s3, monkey
     assert len(sec.seen) == 2 * len(DOW) + 1
     assert q("""select count(*) from core.raw_file f join core.source s on s.id = f.source_id
                  where s.key = 'sec' and f.source_url like 'https://data.sec.gov/api/xbrl/companyfacts/%'""")[0][0] >= 6
+
+
+@pytest.mark.db
+@needs_fixtures
+def test_a_stored_debt_that_disagrees_with_the_balance_sheet_fails_the_load(s3, monkeypatch):
+    def wrong_sheet(x, built):
+        if x.c.ticker != "AAPL":
+            return
+        latest = max(built, key=lambda b: (b.period_end, b.filing.filed))
+        line = face.Line("us-gaap", "DebtCurrent", (), "Short-term debt", Decimal(10) ** 15)   # no row can match it
+        x.sheets[latest.filing.accn] = face.Face(latest.period_end, (line,))
+
+    _code, tr = go(Sec(), monkeypatch, sheets=wrong_sheet)
+    assert checks(tr)["balance_sheet_lines"] == (False, True), tr
+    assert "AAPL" in detail(tr, "balance_sheet_lines") and counts()[1] == 0
+
+
+@pytest.mark.db
+@needs_fixtures
+def test_a_stored_latest_row_that_no_longer_matches_its_sheet_is_rebuilt(s3, monkeypatch):
+    accns = []
+
+    def sheet(x, built):
+        if x.c.ticker != "AAPL":
+            return
+        latest = max(built, key=lambda b: (b.period_end, b.filing.filed))
+        row = next(r for r in latest.rows if r.period_kind == "instant")
+        row.values["borrowings_current"], row.tags["borrowings_current"] = Decimal(1), "DebtCurrent"
+        line = face.Line("us-gaap", "DebtCurrent", (), "Short-term debt", Decimal(1))
+        x.sheets[latest.filing.accn] = face.Face(latest.period_end, (line,))
+        accns.append(latest.filing.accn)
+
+    go(Sec(), monkeypatch)                      # stored from company facts alone, as when SEC rendered no sheet
+    before = counts()
+    code, tr = go(Sec(), monkeypatch, sheets=sheet)
+    assert code == 0 and tr[0] == "success" and "1 rebuilt" in detail(tr, "loaded"), tr
+    assert counts() == before
+    assert q("""select fn.borrowings_current from equity.financials fn join core.document d on d.id = fn.document_id
+                 where d.external_key = %s and fn.period_kind = 'instant'""", accns[0]) == [(1,)]
+    code, tr = go(Sec(), monkeypatch, sheets=sheet)
+    assert code == 0 and tr[1] == 0, tr
 
 
 @pytest.mark.db

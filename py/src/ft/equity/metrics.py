@@ -22,7 +22,7 @@ owners is the profit for the period and equity to owners is total equity; in the
 (the parser's total equity) is the owners' equity, with minority interest shown outside it. Each is noted in the
 inputs. Anywhere else a missing line holds the value back.
 
-**Debt** is borrowings only, labelled "excluding lease liabilities (not in results filings)" (Anand, 30 Oct 2026, on
+**Debt** is borrowings only, labelled "excluding lease liabilities" (reworded 31 Dec 2026; Anand, 30 Oct 2026, on
 #117: no results filing tags lease liabilities). EV-based figures are held back where the filed lease payments are
 material against EBIT over the same period (`py/config/equity/metrics.yaml`).
 
@@ -68,7 +68,7 @@ from ft.equity import statements as st
 CONFIG = Path(__file__).resolve().parents[3] / "config" / "equity"
 PLACES = Decimal("1e-12")          # ratios and multiples are stored to 12 places; money and shares as computed
 ZERO = Decimal(0)
-LEASE_LABEL = "excluding lease liabilities (not in results filings)"
+LEASE_LABEL = "excluding lease liabilities"
 SHARE_KINDS = ("split", "bonus", "consolidation")
 BREAK_KINDS = ("demerger", "merger")
 TTM_SUMS = ("revenue", "pat_owners", "ebit_derived", "nii")      # TTM values that are sums of their quarters
@@ -90,6 +90,7 @@ LINES = {
     "other_income": "other income", "share_of_associates": "the share of profit of associates", "tax": "tax expense",
     "pbt": "profit before tax", "total_equity": "total equity", "equity_owners": "equity attributable to owners",
     "borrowings_current": "current borrowings", "borrowings_noncurrent": "non-current borrowings",
+    "borrowings_total": "borrowings", "investments_total": "investments",
     "cash": "cash and cash equivalents", "bank_balances_other": "other bank balances",
     "current_investments": "current investments", "noncurrent_investments": "non-current investments",
     "nci": "non-controlling interests", "cfo": "cash flow from operations", "capex": "capital expenditure",
@@ -101,7 +102,7 @@ LINES = {
 }
 # lines a balance sheet that has them all omits when there is nothing to report: taken as none, noted
 ABSENT_IS_NONE = frozenset({"share_of_associates", "bank_balances_other", "current_investments",
-                            "noncurrent_investments", "nci"})
+                            "noncurrent_investments", "investments_total", "nci"})
 
 
 # ---------------------------------------------------------------------------------------- inputs
@@ -481,16 +482,25 @@ class Out:
         return self.values[(key, basis, kind, end)].held
 
 
+def lends(family: str, formats) -> bool:
+    """A `mixed` company whose balance sheet is filed in the finance-company (NBFC) format."""
+    return family == "mixed" and "nbfc" in formats
+
+
 def compute(d: Data, rules: Rules) -> list[Value]:
     """Every metric of one company, sorted by key, period kind, period end and basis."""
     out = Out()
     book = Book(d.fins, load_new_footing().get(d.company.slug, ()))
     na = NON_OPERATING.get(d.company.family)
+    # A group that files a finance company's balance sheet (Bajaj Finserv): its borrowings fund loans and its
+    # investments include insurers', so no figure that adds debt to equity or nets investments against it is computed.
+    # Debt and debt to equity stay: they are the filed lines.
+    lending = LENDING_REASON if lends(d.company.family, (f.format for f in d.fins)) else None
     _flows(out, book, na)
-    _years(out, book, d, na)
-    _instants(out, book, na)
+    _years(out, book, d, na, lending)
+    _instants(out, book, na, lending)
     _banks(out, book)
-    _market(out, book, d, rules, na)
+    _market(out, book, d, rules, na, lending)
     return sorted(out.values.values(), key=lambda v: (v.key, v.period_kind, v.period_end, v.basis))
 
 
@@ -602,7 +612,7 @@ def _growth(out: Out, book: Book, key: str, col: str, kind: str, end: date) -> N
     out.put(key, basis, kind, end, fn)
 
 
-def _years(out: Out, book: Book, d: Data, na: str | None) -> None:
+def _years(out: Out, book: Book, d: Data, na: str | None, lending: str | None) -> None:
     for kind in ("quarter", "year"):
         for end in book.ends(kind):
             _growth(out, book, "revenue_yoy", "revenue", kind, end)
@@ -617,8 +627,8 @@ def _years(out: Out, book: Book, d: Data, na: str | None) -> None:
             out.put(key, basis, "year", end, lambda c, n=n, a=args: _cagr(c, *a, n, breaks))
         out.put("roe", basis, "year", end, lambda c, a=args, o=opening: _roe(c, *a, o))
         for key, fn in (("sales_to_capital", _sales_to_capital), ("roic", _roic)):
-            if na:
-                out.na(key, basis, "year", end, na)
+            if na or lending:
+                out.na(key, basis, "year", end, na or lending)
             else:
                 out.put(key, basis, "year", end, lambda c, fn=fn, a=args, o=opening: fn(c, *a, o))
     _fcf(out, book, na)
@@ -665,17 +675,23 @@ def _roe(c: Calc, book: Book, basis: str, fy: Fin, opening: date) -> Decimal:
     return ratio(pat, avg)
 
 
+# the debt columns: the current and non-current lines, or the one total where the filing splits neither
+BORROWINGS = ("borrowings_current", "borrowings_noncurrent", "borrowings_total")
+
+
 def _debt(c: Calc, f: Fin) -> Decimal:
-    has = [k for k in ("borrowings_current", "borrowings_noncurrent") if f.values.get(k) is not None]
+    has = [k for k in BORROWINGS if f.values.get(k) is not None]
     if not has:
-        raise Held("The balance sheet doesn't report borrowings.")
+        raise Held("No borrowings line was read from this balance sheet, so debt isn't shown.")
     c.extra["label"] = LEASE_LABEL
     return sum((c.take(f, k) for k in has), ZERO)
 
 
 def _cash_inv(c: Calc, f: Fin) -> Decimal:
-    return (c.take(f, "cash") + c.take(f, "bank_balances_other") + c.take(f, "current_investments")
-            + c.take(f, "noncurrent_investments"))
+    out = (c.take(f, "cash") + c.take(f, "bank_balances_other") + c.take(f, "current_investments")
+           + c.take(f, "noncurrent_investments"))
+    # investments filed with no current/non-current split (an NBFC's balance sheet): the two above are then absent
+    return out + (c.take(f, "investments_total") if f.values.get("investments_total") is not None else ZERO)
 
 
 def _invested(c: Calc, f: Fin) -> Decimal:
@@ -802,7 +818,7 @@ def _cash(out: Out, book: Book, na: str | None, breaks: list[Break]) -> None:
                 lambda c: _over_profit(total(c, _col("cfo"), "cfo"), total(c, _col("pat"), "pat")))
 
 
-def _instants(out: Out, book: Book, na: str | None) -> None:
+def _instants(out: Out, book: Book, na: str | None, lending: str | None) -> None:
     for end in book.ends("instant", where=_has_balance_sheet):
         basis = book.basis_at("instant", end, where=_has_balance_sheet)
         f = book.get(basis, "instant", end)
@@ -812,7 +828,10 @@ def _instants(out: Out, book: Book, na: str | None) -> None:
             continue
         out.put("debt", basis, "instant", end, lambda c, f=f: _debt(c, f))
         out.put("cash_and_investments", basis, "instant", end, lambda c, f=f: _cash_inv(c, f))
-        out.put("invested_capital", basis, "instant", end, lambda c, f=f: _invested(c, f))
+        if lending:
+            out.na("invested_capital", basis, "instant", end, lending)
+        else:
+            out.put("invested_capital", basis, "instant", end, lambda c, f=f: _invested(c, f))
 
         def de(c, f=f):
             eq = c.take(f, "total_equity")
@@ -1151,7 +1170,7 @@ def _latest(book: Book, kind: str, upto: date, *, where=None) -> date | None:
     return ends[-1] if ends else None
 
 
-def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None:
+def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None, lending: str | None) -> None:
     if not d.prices:
         return
     p = d.prices[-1]
@@ -1266,9 +1285,9 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
         return ratio(cap, eq)
     out.put("pb", bs_basis, M, t, pb)
 
-    if na:
+    if na or lending:
         for key in ("ev", "ev_ebit_ttm", "ev_sales_ttm"):
-            out.na(key, bs_basis, M, t, na)
+            out.na(key, bs_basis, M, t, na or lending)
     else:
         lease = _lease_check(book, d, rules, t)
 
@@ -1276,8 +1295,8 @@ def _market(out: Out, book: Book, d: Data, rules: Rules, na: str | None) -> None
             c.extra["lease_check"] = lease          # before the hold: the DCF reads it whatever holds the market cap
             need_cap(c)
             if lease.get("material"):
-                raise Held("This company's lease payments are material against its EBIT, and results filings "
-                           "don't report lease liabilities, so enterprise value would understate its debt.")
+                raise Held("This company's lease payments are material against its EBIT, and its borrowings figure "
+                           "excludes lease liabilities, so enterprise value would understate its debt.")
             if lease.get("held"):
                 raise Held(lease["held"])
             f = need_bs()

@@ -1,7 +1,7 @@
 # Rules for equity.metrics (Spec 02A §5.6; job 2A-11), read by ft/equity/metrics.py.
 #
 # lease_materiality (Anand, 30 Oct 2026, on #117): no results filing tags lease liabilities, so debt is borrowings
-# only, labelled "excluding lease liabilities (not in results filings)", and EV, EV/EBIT and EV/sales are held back
+# only, labelled "excluding lease liabilities", and EV, EV/EBIT and EV/sales are held back
 # (with the reason shown) where the company's filed lease payments are material against its EBIT. The measure is the
 # cash flow's PaymentsOfLeaseLiabilitiesClassifiedAsFinancingActivities over the newest half-year or year that has a
 # cash flow, against derived EBIT over the same period from the same filing. EBIT at or below zero with any lease
