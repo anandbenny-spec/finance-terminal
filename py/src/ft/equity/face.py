@@ -123,7 +123,8 @@ def parse(body: bytes) -> Face:
 
 # ------------------------------------------------------------------------------------------------ cash and debt
 DEBT = ("borrowings_current", "borrowings_noncurrent", "borrowings_total")
-SEGMENTS = "StatementBusinessSegmentsAxis"
+# the axes a sheet splits a caption by business on (Caterpillar uses ProductOrServiceAxis)
+SEGMENTS = ("StatementBusinessSegmentsAxis", "ProductOrServiceAxis")
 NOTES = re.compile(r"\([^()]*(\([^()]*\))*[^()]*\)")           # a caption's parentheses, one level of nesting
 DEBT_WORDS = re.compile(r"\b(debt|borrowings?|notes? payable|loans? payable|loans and notes payable|commercial paper)\b",
                         re.I)
@@ -172,9 +173,9 @@ def _element(lines: list[Line], k: str, segments: bool) -> Figure | None:
         if len(whole) > 1:
             return Figure(None, f"held: {k} is on the balance sheet twice with different figures")
         return Figure(next(iter(whole)), k)
-    seg = {ln.members: ln.value for ln in lines if ln.axis == SEGMENTS}
+    seg = {ln.members: ln.value for ln in lines if ln.axis in SEGMENTS}
     if not seg:
-        return None                             # an "of which" under another axis: part of a line read elsewhere
+        return Figure(None, f"held: {k} is filed only under {lines[0].axis}")
     if not segments:
         return Figure(None, f"held: {k} is filed only by segment")
     names = " + ".join(m[0].removesuffix("Member") for m in seg)
@@ -214,8 +215,12 @@ def debt(sheet: Face, rules: Rules, ticker: str) -> dict[str, Figure]:
                 return {c: Figure(None, why) for c in DEBT}
 
     def side(tags: tuple[str, ...]) -> dict[str, Figure]:
-        got = {k: _element(lines[k], k, ticker in rules.segment_sum) for k in tags if k in lines}
-        return {k: f for k, f in got.items() if f is not None}
+        got = {k: lines[k] for k in tags if k in lines}
+        if any(not ln.members for ls in got.values() for ln in ls):
+            # an "of which" under another axis is part of a line read as a whole
+            got = {k: ls for k, ls in got.items()
+                   if any(not ln.members or ln.axis in SEGMENTS for ln in ls)}
+        return {k: _element(ls, k, ticker in rules.segment_sum) for k, ls in got.items()}
 
     current, noncurrent, total = side(rules.current), side(rules.noncurrent), side(rules.total)
     out: dict[str, Figure] = {}

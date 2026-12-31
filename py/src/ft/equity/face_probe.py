@@ -26,6 +26,7 @@ EXPECT = {"CAT": (4855, 8180, 32166), "GS": (92346, 352470), "JPM": (460160,), "
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--tickers", default="CAT,GS,JPM,AXP,TRV,CVX,KO")
+    p.add_argument("--history", action="store_true")
     a = p.parse_args(argv)
     cfg, tags = us.load_us_config(), edgar.load_tags()
     ua, http, counts = us.sec_user_agent(), HttpClient(), Counter()
@@ -75,12 +76,33 @@ def main(argv: list[str] | None = None) -> int:
             have = [f.value for f in got.values()]
             seg = Decimal(x) * 10**6 in have or Decimal(x) * 10**6 in [ln.value for ln in sheet.lines]
             print(f"   expected#{i}: {'yes' if seg else 'NO'}")
-        for k in ("borrowings_current", "borrowings_noncurrent", "borrowings_total", "cash"):
-            if k in got:
-                sums = {4855 + 8180: "current", 32166: "noncurrent"} if c.ticker == "CAT" else {}
-                for v, side in sums.items():
-                    if k.endswith(side.replace("current", "current")) and got[k].value == Decimal(v) * 10**6:
-                        print(f"   {k}: equals the expected sum")
+        if c.ticker == "CAT":
+            for k, v in (("borrowings_current", 4855 + 8180), ("borrowings_noncurrent", 32166)):
+                print(f"   {k} equals the expected sum: {'yes' if k in got and got[k].value == v * 10**6 else 'NO'}")
+        for fl in sorted(stmts.filings.values(), key=lambda f_: (f_.filed, f_.accn)):
+            if not a.history or fl.period_end is None or fl.period_end < tags.start or fl.accn == accn:
+                continue
+            try:
+                old = stmts.build(fl)
+                prior = next((r for r in old.rows if r.period_kind == "instant"), None) if old else None
+                if prior is None:
+                    continue
+                url = f"https://www.sec.gov/Archives/edgar/data/{fl.cik}/{fl.accn.replace('-', '')}/"
+                page = face.parse(get(url + face.balance_report(get(url + "FilingSummary.xml"))))
+            except Exception as e:
+                print(f"   history {fl.period_end} {fl.form}: unread ({type(e).__name__}: {str(e)[:80]})")
+                continue
+            was = face.debt(page, rules, c.ticker)
+            if (f := face.cash(page, rules, prior.values.get("cash"))) is not None:
+                was["cash"] = f
+            for k, f in was.items():
+                before = prior.values.get(k)
+                if before != f.value and not (k == "borrowings_total"):
+                    verdict = "was blank" if before is None else "now blank" if f.value is None else "DIFFERS"
+                    print(f"   history {fl.period_end} {fl.form} {k}: {verdict}; "
+                          f"was {re.sub(r'[0-9]{3,}', '#', str(prior.tags.get(k) or ''))[:120]} | "
+                          f"sheet {re.sub(r'[0-9]{3,}', '#', f.how)[:120]}"
+                          f"{' | end differs' if page.end != fl.period_end else ''}")
     return 1 if failed else 0
 
 
