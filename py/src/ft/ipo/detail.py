@@ -136,6 +136,10 @@ _DATE_TOKEN = re.compile(
     r"|[A-Za-z]+\s+\d{1,2},\s*\d{4}"
 )
 _LOT = re.compile(r"(?<![\d,.])(\d[\d,]*)(?![\d,.])")
+# The share count after the word "anchor": the first figure of five digits or more (or comma grouped) that only words
+# separate from it, and that isn't money.
+_ANCHOR = re.compile(r"anchor[a-z\s]{0,60}?(\d{1,3}(?:,\d{2,3})+|\d{5,})(?![\d.]*\s*(?:million|lakh|lac|crore))",
+                     re.IGNORECASE)
 
 _TITLES = {
     "issue period": "period", "issue size": "size", "price range": "price", "face value": "face",
@@ -571,6 +575,12 @@ def parse_issue_size(text: str | None) -> IssueSize:
         lots = tuple(amount for part in found.values() for amount in part)
     one = {name: part[0] if len(part) == 1 else None for name, part in found.items()}
     return IssueSize(kind_name, one.get("fresh"), one.get("ofs"), total, lots)
+
+
+def anchor_shares(text: str | None) -> Decimal | None:
+    """The anchor investors' shares as the issue-size text states them, or None."""
+    match = _ANCHOR.search(text or "")
+    return None if match is None else Decimal(match.group(1).replace(",", ""))
 
 
 def _one_date(token: str) -> date | None:
