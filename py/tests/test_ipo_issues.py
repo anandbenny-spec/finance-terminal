@@ -300,12 +300,27 @@ def test_a_size_below_its_book_is_told_apart_from_rounding():
     assert not ii.below_book(None, DEC("1"), DEC("1")) and not ii.below_book(DEC("1"), None, DEC("1"))
 
 
+def test_a_size_far_from_its_book_and_anchor_shares_is_held_either_way():
+    text = "Offer for Sale of 1,66,67,000 Equity Shares (Including Anchor portion of 50,00,100 Equity Shares)"
+    anchor = dt.anchor_shares(text)
+    assert anchor == DEC("5000100")
+    fits = DEC("1500000000")                                          # (10,000,000 + anchor) x 100
+    assert not ii.off_anchor(fits, DEC("10000000"), anchor, DEC("100"))
+    assert ii.off_anchor(fits * DEC("0.563"), DEC("10000000"), anchor, DEC("100"))     # SHRIRAMPPS: anchor left out
+    assert ii.off_anchor(fits * DEC("1.337"), DEC("10000000"), anchor, DEC("100"))     # DIFFNKG: too large
+    assert not ii.off_anchor(fits * 2, DEC("10000000"), None, DEC("100"))              # no anchor count: no claim
+    assert dt.anchor_shares("Anchor portion of Rs. 45000 million") is None
+    assert dt.anchor_shares("Anchor portion of Equity shares 2,85,04,761") == DEC("28504761")
+    assert ii.off_total(dt.parse_issue_size("Public issue of Rs. 900 million comprising Offer for Sale of Rs. 400 million"))
+    assert not ii.off_total(dt.parse_issue_size("Public issue of Rs. 400 million comprising Offer for Sale of Rs. 400 million"))
+
+
 @pytest.mark.db
 def test_a_listed_issues_size_is_read_again_from_its_stored_text_and_held_when_below_its_book(s3):
     src = Source()
     _, tr = go(src, **YEAR)
     assert tr[0] == "success", tr[3] or tr[2]
-    assert checks(tr)["size_covers_book"]["passed"]
+    assert checks(tr)["size_fits_book"]["passed"]
     right = issues()["ZQALPHA"]["issue_rupees"]
     # As the old reader left it. A listed issue's detail record isn't fetched again, so only the stored text can fix it.
     q("update ipo.issue set split_kind = 'ofs_only', fresh_shares = null, fresh_rupees = null, issue_rupees = 1 where symbol = 'ZQALPHA'")
@@ -325,9 +340,17 @@ def test_a_listed_issues_size_is_read_again_from_its_stored_text_and_held_when_b
           where symbol = 'ZQALPHA'""", offered)
     _, tr = go(src, **YEAR)
     assert tr[0] == "success", tr[3] or tr[2]
-    held = checks(tr)["size_covers_book"]
+    held = checks(tr)["size_fits_book"]
     assert not held["passed"] and "ZQALPHA" in held["detail"]
     assert issues()["ZQALPHA"]["issue_rupees"] is None and issues()["ZQALPHA"]["split_kind"] == "both"
+
+    # Too large for its book plus the anchor shares its text names: below_book can't see this one.
+    q("""update ipo.issue set size_text = 'Offer for Sale of 1,000,000 Equity Shares (Including Anchor portion of 100,000 Equity Shares)'
+          where symbol = 'ZQALPHA'""")
+    q("update ipo.subscription set offered = 500000 where issue_id in (select id from ipo.issue where symbol = 'ZQALPHA')")
+    _, tr = go(src, **YEAR)
+    assert tr[0] == "success", tr[3] or tr[2]
+    assert "anchor shares" in checks(tr)["size_fits_book"]["detail"] and issues()["ZQALPHA"]["issue_rupees"] is None
 
 
 @pytest.mark.db
