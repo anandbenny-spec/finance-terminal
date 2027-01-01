@@ -434,6 +434,19 @@ export function formatCount(value: number, market?: Market): string {
 // ---------------------------------------------------------------------------------------------------------------
 // Company figures (module 2; Spec 02A §8). Ratios are stored as fractions (0.18 is 18%); the rupee amounts in full rupees.
 
+/** An amount already in rupees crore (the Union Budget's unit), to the crore, Indian grouping: `5347315` → `53,47,315`.
+ * The column header carries the unit. */
+export function formatCrore(crore: Num): string {
+  if (isMissing(crore)) return NOT_AVAILABLE;
+  return digits(crore, { decimals: 0, locale: "en-IN" });
+}
+
+/** The same, as a signed change: `382473` → `+3,82,473`, `-1434` → `−1,434`. */
+export function formatCroreChange(crore: Num): string {
+  if (isMissing(crore)) return NOT_AVAILABLE;
+  return digits(crore, { decimals: 0, locale: "en-IN", signed: true });
+}
+
 /** A stored fraction as a percentage level, one decimal by default: `0.1834` → `18.3%`, `-0.05` → `−5.0%`. */
 export function formatFraction(fraction: Num, decimals = 1): string {
   if (isMissing(fraction)) return NOT_AVAILABLE;
