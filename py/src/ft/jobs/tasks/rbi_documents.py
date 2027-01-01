@@ -476,21 +476,26 @@ class RbiDocuments(Task):
         awaited = [m for m in to_link if m.decision_date not in minutes_links and m.due <= today]
         awaited += [m for m in to_find["statement"] if m.decision_date not in doc_links["statement"]]
         if (to_get or awaited) and wf != "backfill":                  # the trigger: only while a document is awaited
-            got = f.get(rbi_resolution.RSS, source="rbi")
-            for item in rbi_resolution.parse_rss(got.body if got.body is not None else f.read(got.raw_file_id)):
-                if item.is_resolution and (d := _rss_date(item)) is not None:
-                    rss.setdefault(d, rbi_resolution.page_url(item.link))
-                elif rbi_minutes.TITLE_MARK.lower() in item.title.lower() and "prid=" in item.link.lower():
-                    try:
-                        rss_minutes.setdefault(rbi_calendar.minutes_days(item.title)[1],
-                                               rbi_resolution.page_url(item.link))
-                    except dates.DateParseError:
-                        pass
-                elif rbi_calendar.is_governor_statement(item.title) and "prid=" in item.link.lower():
-                    d = rbi_calendar.title_date(item.title) or (
-                        item.published.astimezone(INDIA).date() if item.published else None)
-                    if d is not None:
-                        rss_statements.setdefault(d, rbi_resolution.page_url(item.link))
+            try:
+                got = f.get(rbi_resolution.RSS, source="rbi")
+                for item in rbi_resolution.parse_rss(got.body if got.body is not None else f.read(got.raw_file_id)):
+                    if item.is_resolution and (d := _rss_date(item)) is not None:
+                        rss.setdefault(d, rbi_resolution.page_url(item.link))
+                    elif rbi_minutes.TITLE_MARK.lower() in item.title.lower() and "prid=" in item.link.lower():
+                        try:
+                            rss_minutes.setdefault(rbi_calendar.minutes_days(item.title)[1],
+                                                   rbi_resolution.page_url(item.link))
+                        except dates.DateParseError:
+                            pass
+                    elif rbi_calendar.is_governor_statement(item.title) and "prid=" in item.link.lower():
+                        d = rbi_calendar.title_date(item.title) or (
+                            item.published.astimezone(INDIA).date() if item.published else None)
+                        if d is not None:
+                            rss_statements.setdefault(d, rbi_resolution.page_url(item.link))
+            except Exception as e:
+                if page_error is None:
+                    raise
+                raise page_error from e                               # the page's failure is the one recorded
 
         if page_error is not None and not (any(m.decision_date in rss for m in to_get)
                                            or any(m.decision_date in rss_minutes for m in to_link)
@@ -1353,7 +1358,7 @@ class RbiDocuments(Task):
         if f.workflow not in ("watch", "backfill"):
             out.append(Check("resolution_missing", not f.missing, "no resolution link yet: " + ", ".join(f.missing),
                              blocking=False))
-        if f.workflow != "watch":
+        if f.workflow != "watch" and (read or f.not_found):          # links from a page not read weren't tried
             out.append(Check("documents_missing", not f.not_found, "; ".join(f.not_found), blocking=False))
         return out
 

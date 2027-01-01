@@ -1068,16 +1068,24 @@ def test_an_unreadable_page_doesnt_block_the_feed_and_still_alerts(s3, roster):
     assert (code, r["status"]) == (1, "failed")
     assert rbi_calendar.ANNUAL_POLICY in r["error"] and "Site under maintenance" in r["error"], r["error"]
     assert state(slugs[0])[0] == "scheduled"
+    # Warnings open from earlier runs about what only the page can show.
+    warnings = {f"check:{KEY}:{n}" for n in ("annual_policy_docs", "documents_missing", "statement_link")}
+    for k in sorted(warnings):
+        q("""insert into ops.alert (task_key, severity, message, dedupe_key) values (null, 'warn', 'earlier', %s)
+             on conflict (dedupe_key) where resolved_at is null and dedupe_key is not null do nothing
+             returning id""", k)
     # The feed lists the resolution: it's loaded, and the unreadable page is an error (the phone still hears of it).
     sites.pages[rbi_resolution.RSS] = feed
     code, r = run_daily(7)
     assert (code, r["status"]) == (0, "success"), r["error"]
     assert state(slugs[0])[:2] == ("held", True)
     assert q("select severity from ops.alert where dedupe_key = %s and resolved_at is null", UNREADABLE) == [("error",)]
-    # The page reads again: the alert closes.
+    assert warnings <= set(alerts(f"check:{KEY}:"))                           # not read, so none of them is closed
+    # The page reads again: the alert closes, and so do the warnings it now passes.
     sites.times = 0
     code, r = run_daily(9)
     assert (code, r["status"]) == (0, "success") and alerts(UNREADABLE) == [], r["error"]
+    assert not warnings & set(alerts(f"check:{KEY}:"))
 
 
 @pytest.mark.db
