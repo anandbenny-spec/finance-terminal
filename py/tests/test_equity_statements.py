@@ -198,6 +198,76 @@ def test_a_bank_s_ratios_are_read_from_the_standalone_filing_only():
     assert inst.values["deposits"] == Decimal(33274489300000)
 
 
+KOTAK_JUN26 = "INTEGRATED_FILING_BANKING_1696291_18072026064707_WEB.xml"    # Q1 FY27, standalone
+
+
+@needs_fixtures
+def test_segment_assets_filed_before_eliminations_take_the_reconciled_total():
+    """Regression (1 Jan 2027): Kotak's Jun 2026 file gives SegmentAssets ₹10,45,964.30 cr, before inter-segment
+    eliminations, and NetSegmentAssets ₹7,75,073.30 cr. SBI's SegmentAssets is below its reconciled total
+    (unallocated assets are outside the segments) and stays as filed."""
+    kotak = by_kind(parse("KOTAKBANK", KOTAK_JUN26))["instant"]
+    assert kotak.values["segment_assets_total"] == Decimal(7750733000000)
+    assert kotak.tags["segment_assets_total"].startswith("NetSegmentAssets (")
+    sbi = by_kind(parse("SBIN", "INTEGRATED_FILING_BANKING_1709644_07082026025925_WEB.xml"))["instant"]
+    assert (sbi.values["segment_assets_total"], sbi.tags["segment_assets_total"]) == (
+        Decimal(75966966800000), "SegmentAssets")
+
+
+@needs_fixtures
+def test_a_reconciled_total_filed_without_a_unit_is_read_unless_it_cant_be_in_rupees():
+    """Kotak's Dec 2023 file gives NetSegmentAssets (₹5,47,948.74 cr) without a unit. It is read, as its SegmentAssets
+    (₹7,37,029.25 cr) is above it. A number a thousandth of that may be in another unit: then neither is stored."""
+    name = "BANKING_101237_1031772_20012024034829.xml"
+    inst = by_kind(parse("KOTAKBANK", name))["instant"]
+    assert inst.values["segment_assets_total"] == Decimal("5479487400000.00")
+    assert inst.tags["segment_assets_total"].endswith("filed without a unit")
+    small = edited(raw("KOTAKBANK", name), "NetSegmentAssets", "OneI", text="5479487400.00")
+    small = edited(small, "NetSegmentLiabilities", "OneI", text="5479487400.00")
+    rows = by_kind(parse("KOTAKBANK", name, small))
+    assert "instant" not in rows or "segment_assets_total" not in rows["instant"].values
+
+
+@needs_fixtures
+def test_a_net_segment_assets_that_doesnt_balance_isnt_the_total():
+    """Kotak's Mar 2019 file gives NetSegmentAssets ₹2,13,746 cr against NetSegmentLiabilities ₹2,56,539 cr, and
+    SegmentAssets ₹3,12,172 cr, equal to its SegmentLiabilities: SegmentAssets is the total and stands."""
+    inst = by_kind(parse("KOTAKBANK", "BANKING_43692_100032_30042019045828_WEB.xml"))["instant"]
+    assert round(inst.values["segment_assets_total"] / Decimal(10**7)) == 312172
+    assert inst.tags["segment_assets_total"].startswith("SegmentAssets")
+
+
+@needs_fixtures
+def test_no_saved_bank_filing_stores_segment_assets_above_its_balanced_total():
+    """The check over every saved bank filing that parses, whatever the bank: the stored total segment assets is never
+    above the balance sheet's total assets, nor above a NetSegmentAssets that balances with NetSegmentLiabilities, by
+    more than ₹10 lakh or 0.5%."""
+    seen = 0
+    for p in sorted(XBRL.glob("*/*BANKING_*.gz")):
+        symbol, name = p.parent.name, p.name[:-3]
+        try:
+            rows = by_kind(parse(symbol, name))
+        except (st.StatementError, KeyError):          # files the parser refuses, or without a header period
+            continue
+        inst = rows.get("instant")
+        stored = inst.values.get("segment_assets_total") if inst else None
+        if stored is None or stored <= 0:
+            continue
+        filed = {el_name: Decimal(el.text)
+                 for el in etree.fromstring(raw(symbol, name), xbrl.PARSER) if isinstance(el.tag, str)
+                 for el_name in [etree.QName(el).localname]
+                 if el_name in ("NetSegmentAssets", "NetSegmentLiabilities")
+                 and el.get("contextRef") in ("OneI", "OneD") and el.text}
+        totals = [inst.values["total_assets"]] if inst.values.get("total_assets") else []
+        net, owed = filed.get("NetSegmentAssets"), filed.get("NetSegmentLiabilities")
+        if net and owed and net > 0 and abs(net - owed) <= net * Decimal("0.005"):
+            totals.append(net)
+        for total in totals:
+            seen += 1
+            assert stored - total <= max(Decimal(1_000_000), total * Decimal("0.005")), (symbol, name)
+    assert seen > 100
+
+
 @needs_fixtures
 def test_an_old_bank_file_dates_its_columns_from_the_header_and_keeps_its_own_face_value():
     """HDFC Bank's Dec 2018 file: no main contexts, no reporting-period start; face value ₹2 as filed (it split to ₹1

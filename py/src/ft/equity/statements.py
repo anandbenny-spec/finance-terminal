@@ -49,8 +49,9 @@ from ft.equity import xbrl
 # Bump it when a change alters what a filing parses to: the task re-parses older filings. 2 (31 Oct 2026, #114): shares
 # held instead of failing the filing; year-to-date-only files fail as `ytd_only`; L&T's PBT before exceptional items.
 # 3 (31 Dec 2026): an NBFC's `Loans` is read as its advances, its investments and borrowing lines as the unsplit
-# totals.
-PARSER_VERSION = 3
+# totals. 4 (1 Jan 2027): a bank's total segment assets filed above the reconciled total (before inter-segment
+# eliminations) are replaced by that total (`_net_segment_assets`).
+PARSER_VERSION = 4
 TAGS = json.loads((Path(__file__).resolve().parents[3] / "config" / "equity" / "xbrl_tags.json").read_text("utf-8"))
 LAKH = Decimal(100_000)
 TIE = Decimal("0.001")      # 0.1%
@@ -340,6 +341,7 @@ def _rows(per: _Periods, sec: dict, filing: Filing, face_value: Decimal | None) 
         _read(inst_row, per, "quarter", {"segment_assets_total": sec["instant"]["segment_assets_total"]},
               note=" (as at the quarter end, filed in the quarter's duration context)")
     if fmt == "bank":
+        _net_segment_assets(inst_row, per, sec)
         if "total_assets" not in inst_row.values and per.unitless("instant", sec["instant"]["total_assets"]):
             # Old bank files (2023-24) file Assets without a unit; the capital-and-liabilities total, in INR, is the
             # same figure (the balance-sheet check compares the two)
@@ -442,6 +444,53 @@ def _add_lines(r: Row, per: _Periods, mapping: dict[str, list[str]]) -> None:
         if got:
             r.values[col] = sum(v for _, v in got)
             r.tags[col] = "+".join(f.name for f, _ in got) + (" (the sum of the filed lines)" if len(got) > 1 else "")
+
+
+def _net_segment_assets(r: Row, per: _Periods, sec: dict) -> None:
+    """A bank's total segment assets can't be above the total its segment table reconciles them to. Kotak Mahindra
+    Bank files SegmentAssets before inter-segment eliminations, about 30% above its total assets, which made its NIM
+    proxy read 2.98% where the reconciled total gives about 4.07% (1 Jan 2027). Where SegmentAssets is above
+    NetSegmentAssets and NetSegmentAssets balances with NetSegmentLiabilities, as a balance-sheet total must, that total
+    is stored. Kotak's 2018 to mid-2019 files use NetSegmentAssets for something else (it doesn't balance, and
+    SegmentAssets is the total), so they stand. At or below it (unallocated assets left out: SBI, ICICI and HDFC Bank
+    at some quarter ends) the filed SegmentAssets stands too."""
+    have = r.values.get("segment_assets_total")
+    if have is None:
+        return
+    names = sec["tie"]["segment_reconciled"]
+    assets = _segment_total(per, names)
+    liabilities = _segment_total(per, sec["tie"]["segment_reconciled_liabilities"])
+    if assets is None or liabilities is None:
+        return
+    (net, with_unit), (owed, _) = assets, liabilities
+    if net <= 0 or have - net <= max(OWNERS_FLOOR, net * OWNERS_SHARE):
+        return
+    if abs(net - owed) > max(OWNERS_FLOOR, net * OWNERS_SHARE):
+        return
+    if not with_unit and have > 2 * net:         # a number with no unit that far off may be in another unit
+        del r.values["segment_assets_total"], r.tags["segment_assets_total"]
+        return
+    r.values["segment_assets_total"] = net
+    r.tags["segment_assets_total"] = (f"{names[0]} (SegmentAssets is filed above it: before inter-segment eliminations)"
+                                      + ("" if with_unit else "; filed without a unit"))
+
+
+def _segment_total(per: _Periods, names: list[str]) -> tuple[Decimal, bool] | None:
+    """A segment table's total at the quarter end and whether it is filed with a unit: at the instant or, in files
+    before the integrated format, in the quarter's contexts; some 2023-24 bank files give it no unit, as some do
+    Assets."""
+    for kind in ("instant", "quarter"):
+        got = per.get(kind, names, "segment_assets_total")
+        if got is not None:
+            if (got[0].unit or "").upper() != "INR":
+                raise StatementError("unit", f"{got[0].name} (segment_assets_total) is in "
+                                             f"{got[0].unit or 'no unit'}, not INR")
+            return got[1], True
+    for kind in ("instant", "quarter"):
+        value = per.unitless(kind, names)
+        if value is not None:
+            return value, False
+    return None
 
 
 def _shareholders_funds(r: Row, per: _Periods, sec: dict) -> None:
