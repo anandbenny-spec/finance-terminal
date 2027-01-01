@@ -5,6 +5,7 @@ runner.
 The filings are in data/fixtures/equity (the private fixtures repo; the tests skip without it, and CI checks it out).
 No NSE data is kept in this repo (CLAUDE.md §4)."""
 import functools
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -110,9 +111,45 @@ def test_hdfc_bank_and_federal_bank_file_roa_quarterly_shown_times_four(symbol):
 def test_a_roa_whose_scale_cant_be_decided_is_held_with_its_ratio():
     """Kotak's filed ROA is about 1.35 times quarter PAT ÷ segment assets: neither scale, so held (the decided
     fallback for one bank; Brief §6.3)."""
-    roa = one(values("KOTAKBANK"), "roa", "quarter", D(2026, 6, 30))
+    # Since parser version 4 Kotak's own filing classes (the test below), so the gross figure that made its ratio
+    # unclear, SegmentAssets before inter-segment eliminations, is put back here: the held path is checked as before.
+    gross = [replace(f, values={**f.values, "segment_assets_total": Decimal(10459643000000)})
+             if f.basis == "standalone" and f.kind == "instant" and f.end == D(2026, 6, 30) else f
+             for f in fins("KOTAKBANK")]
+    roa = one(values("KOTAKBANK", rows=gross), "roa", "quarter", D(2026, 6, 30))
     assert roa.value is None and roa.held == "The filed return on assets' scale can't be decided."
     assert roa.inputs["scale"] == {"ratio": "1.3446", "class": "unclear"}
+
+
+@needs_fixtures
+def test_kotak_nim_proxy_and_roa_use_segment_assets_net_of_inter_segment_eliminations():
+    """Regression (1 Jan 2027). Kotak files SegmentAssets before inter-segment eliminations at most quarter ends
+    (₹10,45,964.30 cr at 30 Jun 2026) and NetSegmentAssets after them (₹7,75,073.30 cr, its total assets); at 31 Mar
+    2026 both read ₹7,83,002.76 cr. Reading the first made Jun 2026's NIM proxy 3.47%. NII ₹7,928.43 cr × 4 ÷ the
+    average of ₹7,83,002.76 cr and ₹7,75,073.30 cr = 4.0709%, and the filed ROA 0.53% ÷ (PAT ÷ segment assets) =
+    0.9963, so it classes as quarterly like the other banks' does."""
+    v = values("KOTAKBANK")
+    nim = one(v, "nim_proxy", "quarter", D(2026, 6, 30))
+    assert nim.held is None and round(nim.value, 6) == Decimal("0.040709")
+    roa = one(v, "roa", "quarter", D(2026, 6, 30))
+    assert roa.held is None and roa.value == Decimal("0.0212")
+    assert roa.inputs["scale"] == {"ratio": "0.9963", "class": "quarterly"}
+
+
+@needs_fixtures
+def test_segment_assets_above_total_assets_hold_roa_and_the_nim_proxy():
+    """The check on the whole kind: a bank's segment assets above its total assets are before eliminations or
+    otherwise wrong, whatever the filing's tags, so nothing is computed from them. SBI's saved 31 Mar 2026 balance
+    sheet, with the segment figure raised 1% over total assets."""
+    end = D(2026, 3, 31)
+    rows = [replace(f, values={**f.values, "segment_assets_total": f.values["total_assets"] * Decimal("1.01")})
+            if f.basis == "standalone" and f.kind == "instant" and f.end == end else f for f in fins("SBIN")]
+    v = values("SBIN", rows=rows)
+    over = "Total segment assets are filed above the bank's total assets for the quarter end."
+    assert one(v, "roa", "quarter", end).held == over
+    assert one(v, "nim_proxy", "quarter", end).held == over
+    assert one(v, "nim_proxy", "quarter", D(2026, 6, 30)).held == over          # the average needs Mar 2026's
+    assert one(values("SBIN"), "nim_proxy", "quarter", end).held is None
 
 
 @needs_fixtures

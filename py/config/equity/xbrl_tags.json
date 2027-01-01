@@ -77,7 +77,7 @@
     }
   },
   "bank": {
-    "_comment": "Banks (the banking taxonomy, Data Audit 02a finding 4). Revenue is the filed total income (Income: interest earned plus other income), which is what X1's reference reads for banks (the kit reached it through its fuzzy match on SegmentRevenueFromOperations, equal to Income in every saved bank filing). Total assets = Assets; equity = Capital + ReservesAndSurplus (no equity total is filed). The ratios are fractions as filed; consolidated filings carry them as 0, so they are read only from the standalone filing, and a 0 there is treated as not filed for the NPA ratios, ROA and CET1 (the kit's rule; a bank with no AT1 capital files a true 0 AT1 ratio, which is kept). Total segment assets are as at the quarter end: the instant, or, in files before the integrated format, the quarter's duration context they were filed in.",
+    "_comment": "Banks (the banking taxonomy, Data Audit 02a finding 4). Revenue is the filed total income (Income: interest earned plus other income), which is what X1's reference reads for banks (the kit reached it through its fuzzy match on SegmentRevenueFromOperations, equal to Income in every saved bank filing). Total assets = Assets; equity = Capital + ReservesAndSurplus (no equity total is filed). The ratios are fractions as filed; consolidated filings carry them as 0, so they are read only from the standalone filing, and a 0 there is treated as not filed for the NPA ratios, ROA and CET1 (the kit's rule; a bank with no AT1 capital files a true 0 AT1 ratio, which is kept). Total segment assets are as at the quarter end: the instant, or, in files before the integrated format, the quarter's duration context they were filed in. Where SegmentAssets is above NetSegmentAssets and NetSegmentAssets balances with NetSegmentLiabilities (SegmentAssets is then before inter-segment eliminations, as Kotak files it), NetSegmentAssets is stored.",
     "duration": {
       "revenue": ["Income"],
       "other_income": ["OtherIncome"],
@@ -123,6 +123,8 @@
     "tie": {
       "reserves": ["ReservesAndSurplus"],
       "capital_and_liabilities": ["CapitalAndLiabilities"],
+      "segment_reconciled": ["NetSegmentAssets"],
+      "segment_reconciled_liabilities": ["NetSegmentLiabilities"],
       "extraordinary": ["ExtraordinaryItems"]
     },
     "zero_is_not_filed": ["gnpa_ratio", "nnpa_ratio", "roa_filed", "cet1_ratio"]
