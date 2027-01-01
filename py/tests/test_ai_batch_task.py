@@ -390,6 +390,8 @@ def test_a_daily_run_after_the_statement_doesnt_stand_in_for_the_decision_day_st
 def test_the_monthly_budget_stops_requests_with_an_alert():
     (s0, s1), _, new = two_statements(date(2047, 1, 30), date(2047, 3, 20))
     fake = FakeClaude(["ok"])
+    x("""insert into ops.alert (task_key, severity, message, dedupe_key)
+         values (null, 'error', 'an earlier month', 'ai_budget:2000-01')""")
     x("update ops.setting set value = '0' where key = 'ai_monthly_budget_usd'")
     try:
         _, code = watch_once(task([s0, s1], fake), decision_day(date(2047, 3, 20)))
@@ -398,10 +400,7 @@ def test_the_monthly_budget_stops_requests_with_an_alert():
     r = last_run()
     assert code == 0 and fake.requests == [] and outputs(new) == [] and not r["checks"]["ai_spend"]["passed"]
     assert '"stopped": "budget"' in r["checks"]["ai_spend"]["detail"]
-    month = datetime.now(UTC).strftime("%Y-%m")
-    assert q("select severity from ops.alert where dedupe_key = %s and resolved_at is null", f"ai_budget:{month}") == [
-        ("error",)]
-    x("update ops.alert set resolved_at = now() where dedupe_key = %s", f"ai_budget:{month}")
+    assert q("select dedupe_key from ops.alert where dedupe_key like %s and resolved_at is null", "ai_budget:%") == []
 
 
 @pytest.mark.db
@@ -640,10 +639,7 @@ def test_the_run_estimate_and_the_budget_stop_a_batch_before_it_is_sent(monkeypa
     r = last_run()
     assert fake.create_calls == 0 and '"stopped": "budget"' in r["checks"]["ai_spend"]["detail"]
     assert q("select count(*) from ops.alert where dedupe_key = 'ai_run_estimate' and resolved_at is null") == [(0,)]
-    month = datetime.now(UTC).strftime("%Y-%m")
-    assert q("select severity from ops.alert where dedupe_key = %s and resolved_at is null", f"ai_budget:{month}") == [
-        ("error",)]
-    x("update ops.alert set resolved_at = now() where dedupe_key = %s", f"ai_budget:{month}")
+    assert q("select dedupe_key from ops.alert where dedupe_key like %s and resolved_at is null", "ai_budget:%") == []
     assert batch_requests([doc]) == []                                     # nothing was claimed either
 
 
@@ -849,6 +845,8 @@ def test_the_worst_case_of_what_waits_in_open_batches_counts_against_the_budget(
     spend = json.loads(last_run()["checks"]["ai_spend"]["detail"])
     assert fake.create_calls == 1 and spend["stopped"] == "budget"
     assert Decimal(spend["in_batches_worst_usd"]) >= Decimal("0.008")
+    assert q("select severity from ops.alert where dedupe_key = %s and resolved_at is null",
+             f"ai_budget:{datetime.now(UTC):%Y-%m}") == [("error",)]
     x("update ops.alert set resolved_at = now() where dedupe_key = %s and resolved_at is null",
       f"ai_budget:{datetime.now(UTC):%Y-%m}")
     fake.ends_after = 1
