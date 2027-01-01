@@ -1,6 +1,6 @@
 // lib/budget.ts: the gate, the names, the year before and the source line.
 import { describe, expect, it } from "vitest";
-import { budgetShown, latestBudget, lineName, previousYear, sourceText } from "@/lib/budget";
+import { budgetShown, budgets, lineName, previousYear, sourceText } from "@/lib/budget";
 import type { BudgetRow } from "@/lib/queries/api";
 
 describe("the Budget page's helpers", () => {
@@ -23,8 +23,14 @@ describe("the Budget page's helpers", () => {
     expect(previousYear("2100-01")).toBe("2099-00");
   });
 
-  it("has no Budget when nothing is stored", () => {
-    expect(latestBudget([])).toBeNull();
+  it("lists the stored Budgets newest first, each in its papers' order", () => {
+    expect(budgets([])).toEqual([]);
+    const row = (budget_year: string, line: string, position: number) => ({ budget_year, kind: "headline", line, position }) as BudgetRow;
+    const got = budgets([row("2025-26", "b", 2), row("2026-27", "a", 1), row("2025-26", "a", 1)]);
+    expect(got.map((g) => [g.year, g.headline.map((r) => r.line)])).toEqual([
+      ["2026-27", ["a"]],
+      ["2025-26", ["a", "b"]],
+    ]);
   });
 
   it("gives one source when both figures are on one page", () => {

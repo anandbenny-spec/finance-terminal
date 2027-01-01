@@ -49,6 +49,7 @@ budget.papers:
   # Not under policy.: the accuracy page counts every task of that module, and this page is hidden (quality.yaml).
   # Hand-run only: the task's due() refuses the daily, weekly and watch workflows, so the `weekly` rule only satisfies
   # config's "one every rule". Started with refresh --task budget.papers, on Budget day and until the papers agree.
+  # A past year is one backfill run: --task budget.papers --since 2025-02-01 reads 2025-26.
   description: The Union Budget's headline figures and each ministry's net total, from the four Budget papers (started by hand)
   workflows: {weekly: every 6 days}
   hand_run: true

@@ -3,6 +3,8 @@
 // the Budget's papers.
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BudgetYears } from "@/components/budget/BudgetYears";
+import { budgets } from "@/lib/budget";
 import { SUGGESTED_PAGES } from "@/lib/cmdbar";
 import type { BudgetRow } from "@/lib/queries/api";
 import { NAV } from "@/lib/shell/nav";
@@ -111,9 +113,27 @@ describe("/budget", () => {
       expect(words).toContain("Held");
       expect(words).toContain("Expenditure Budget, p. 3; 2097-98: Expenditure Profile, pp. 301–302");
       expect(words).not.toContain("999");
+      expect(markup).toContain('aria-label="Budget year"');
+      expect(markup).toMatch(/aria-pressed="true"[^>]*>2098-99</);
+      expect(markup).toMatch(/aria-pressed="false"[^>]*>2097-98</);
       expect(markup).not.toContain("indiabudget.gov.in");
       expect(bannedWordsIn(words)).toEqual([]);
     }
+  });
+
+  it("offers no year buttons while only one Budget is stored", async () => {
+    readBudgetPage.mockResolvedValue(shown("shown", ROWS.filter((r) => r.budget_year === "2098-99")));
+    expect(renderToStaticMarkup(await page.default())).not.toContain('aria-label="Budget year"');
+  });
+
+  it("shows a past year's rows when it is the one chosen", () => {
+    const words = text(
+      renderToStaticMarkup(<BudgetYears budgets={budgets(ROWS)} description="d" footer={null} initialYear="2097-98" />),
+    );
+    expect(words).toContain("Union Budget 2097-98");
+    expect(words).toContain("Revised 2096-97");
+    expect(words).toContain("999");
+    expect(words).not.toContain("1,10,000");
   });
 
   it("says so when there is no figure, and when the figures can't be read", async () => {
