@@ -1017,6 +1017,69 @@ def test_the_old_site_unreachable_for_3_days_raises_an_alert_that_the_next_good_
     assert RbiDocuments().failure_alerts(None, "failed", "ResolutionError: no tableheader cells") == []
 
 
+# ---------------------------------------------------------------------------------------------- an unreadable page
+# 1 Jan 2027: one answer to Annualpolicy.aspx had no div#annualPolicy and the whole task failed, before the feed was read.
+NOT_THE_PAGE = "<html><head><title>Site under maintenance</title></head><body>Please try again later.</body></html>"
+
+
+class Garbled(Sites):
+    """The Annual Policy page answering 200 with another page, for its first `times` requests."""
+    times = 1
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) == rbi_calendar.ANNUAL_POLICY and request.method == "GET" and self.times:
+            self.times -= 1
+            self.seen.append(str(request.url))
+            return httpx.Response(200, text=NOT_THE_PAGE, headers={"Content-Type": "text/html; charset=utf-8"})
+        return super().__call__(request)
+
+
+UNREADABLE = "rbi_annual_policy_unreadable"
+
+
+@pytest.mark.db
+def test_one_bad_answer_from_the_annual_policy_page_is_downloaded_again(s3, roster):
+    d = date(2039, 8, 5)
+    slugs = [meeting(d)]
+    sites = Garbled({rbi_calendar.ANNUAL_POLICY: annual((d, 94101), years={"2039-2040": "2040"}),
+                     rbi_resolution.RSS: rss(), PR + "94101": resolution(d, hold_body("6.25", "6.00", "6.50", [UNANIMOUS]))})
+    code, r = go(sites, task(roster, slugs, date(2039, 9, 1)), "daily", datetime(2039, 8, 6, tzinfo=UTC))
+    assert (code, r["status"]) == (0, "success"), r["error"]
+    assert state(slugs[0])[:2] == ("held", True) and sites.seen.count(rbi_calendar.ANNUAL_POLICY) == 2
+    assert alerts(UNREADABLE) == []
+
+
+@pytest.mark.db
+def test_an_unreadable_page_doesnt_block_the_feed_and_still_alerts(s3, roster):
+    d = date(2038, 8, 5)
+    slugs = [meeting(d)]
+    link = PR + "95101"
+    title = f"Monetary Policy Statement, 2038-39 Resolution of the Monetary Policy Committee (MPC) {days_of(d)}"
+    feed = rss((title, link, f"{d:%a, %d %b %Y} 10:00:00"))
+    page = annual((d, 95101), years={"2038-2039": "2039"})
+    sites = Garbled({rbi_calendar.ANNUAL_POLICY: page, rbi_resolution.RSS: rss(),
+                     link: resolution(d, hold_body("6.25", "6.00", "6.50", [UNANIMOUS]))})
+    sites.times = 10 ** 6                                                      # it stays unreadable
+
+    def run_daily(day: int):
+        return go(sites, task(roster, slugs, date(2038, 9, 1)), "daily", datetime(2038, 8, day, tzinfo=UTC))
+    # The feed has nothing awaited: the task fails, as it always did, and says which page and what came back.
+    code, r = run_daily(6)
+    assert (code, r["status"]) == (1, "failed")
+    assert rbi_calendar.ANNUAL_POLICY in r["error"] and "Site under maintenance" in r["error"], r["error"]
+    assert state(slugs[0])[0] == "scheduled"
+    # The feed lists the resolution: it's loaded, and the unreadable page is an error (the phone still hears of it).
+    sites.pages[rbi_resolution.RSS] = feed
+    code, r = run_daily(7)
+    assert (code, r["status"]) == (0, "success"), r["error"]
+    assert state(slugs[0])[:2] == ("held", True)
+    assert q("select severity from ops.alert where dedupe_key = %s and resolved_at is null", UNREADABLE) == [("error",)]
+    # The page reads again: the alert closes.
+    sites.times = 0
+    code, r = run_daily(9)
+    assert (code, r["status"]) == (0, "success") and alerts(UNREADABLE) == [], r["error"]
+
+
 # ---------------------------------------------------------------------------------------------- part 3, daily
 @pytest.mark.db
 def test_daily_takes_the_statement_from_the_feed_and_the_transcript_days_later_and_a_bad_one_waits_with_an_alert(
