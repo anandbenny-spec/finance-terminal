@@ -115,13 +115,13 @@ def _value(token: str) -> Decimal | None:
     return Decimal(token.replace("(-)", "-").replace(",", ""))
 
 
-def _split(line: str) -> tuple[str, list[Decimal | None]]:
+def _split(line: str, width: int = 4) -> tuple[str, list[Decimal | None]]:
     """A row's label and the run of numbers that ends it."""
     tokens = line.split(" ")
     cut = len(tokens)
     while cut and NUMBER.fullmatch(tokens[cut - 1]):
         cut -= 1
-    if len(tokens) - cut == 5 and re.fullmatch(r"\d", tokens[cut]) and cut and tokens[cut - 1].endswith(")"):
+    if len(tokens) - cut == width + 1 and re.fullmatch(r"\d", tokens[cut]) and cut and tokens[cut - 1].endswith(")"):
         cut += 1                # "(Net to Centre) 1", with the footnote's 1 on the same line
     return " ".join(tokens[:cut]), [_value(t) for t in tokens[cut:]]
 
@@ -130,7 +130,7 @@ def _row(lines: list[str], pattern: str, width: int, paper: str, what: str) -> t
     """The one row whose label matches and that ends in exactly `width` numbers: its index and its values."""
     found = []
     for i, line in enumerate(lines):
-        label, values = _split(line)
+        label, values = _split(line, width)
         if len(values) == width and re.search(pattern, label):
             found.append((i, values))
     if len(found) != 1:
@@ -138,29 +138,41 @@ def _row(lines: list[str], pattern: str, width: int, paper: str, what: str) -> t
     return found[0]
 
 
-def _column_years(lines: list[str], at: int) -> list[int] | None:
-    """The four years over the columns. A paper prints them beside, under or above the words Actuals, Budget...:
+def _column_years(lines: list[str], at: int, count: int) -> list[int] | None:
+    """The years over the `count` columns. A paper prints them beside, under or above the words Actuals, Budget...:
     look from that line downwards first, then upwards."""
     for window in (lines[at:at + 3], lines[max(at - 4, 0):at + 1]):
         starts = [int(a) for line in window for a, _ in YEARS.findall(line)]
-        if len(starts) == 4:
+        if len(starts) == count:
             return starts
     return None
 
 
-def _check_columns(lines: list[str], year: int, paper: str) -> None:
+def _check_columns(lines: list[str], year: int, paper: str, provisional: bool = False) -> int:
     """The columns must be Actuals of year-2, Budget and Revised of year-1, Budget of year, in that order: a figure is
-    labelled by its position, so a moved or added column must stop the read."""
+    labelled by its position, so a moved or added column must stop the read. Returns how many numbers a row has.
+
+    One more is allowed where `provisional` says so: the summary presented in July 2024 also prints the year before's
+    provisional actuals, between Revised and Budget, and says so in the heading."""
     at = next((i for i, line in enumerate(lines) if COLUMNS.search(line)), None)
     if at is None:
         raise BudgetError(f"{paper}: the columns are not Actuals, Budget, Revised, Budget")
-    starts = _column_years(lines, at)
+    wanted = [year - 2, year - 1, year - 1, year]
+    if provisional and re.search(r"Revised.*Provisional.*Budget", lines[at]):
+        wanted.insert(3, year - 1)
+    starts = _column_years(lines, at, len(wanted))
     if starts is None:
         raise BudgetError(f"{paper}: no four years over the columns")
     if max(starts) < year:
         raise NotPublished(f"{paper}: this is an earlier year's Budget")
-    if starts != [year - 2, year - 1, year - 1, year]:
+    if starts != wanted:
         raise BudgetError(f"{paper}: the columns are not the expected four years")
+    return len(wanted)
+
+
+def _without_provisional(values: list) -> list:
+    """A row's four columns: the provisional actuals, fourth of five, are not read."""
+    return values[:3] + values[4:] if len(values) == 5 else values
 
 
 def _find(pages: Iterable[str], wanted: dict[str, tuple[str, ...]], paper: str) -> dict[str, tuple[int, list[str]]]:
@@ -219,13 +231,13 @@ BORROWING_PARTS = ("market_buyback", "market_switching", "market_switching_payme
 
 
 def _rows(lines: list[str], patterns: dict[str, str], paper: str,
-          optional: tuple[str, ...] = ()) -> dict[str, tuple[int, list[Decimal | None]]]:
-    """Every four-column row of a table. All the rows it can't find are named together: on Budget day one run has to
+          optional: tuple[str, ...] = (), width: int = 4) -> dict[str, tuple[int, list[Decimal | None]]]:
+    """Every `width`-column row of a table. All the rows it can't find are named together: on Budget day one run has to
     show the whole of what changed. An `optional` row that can't be read is left out."""
     found, missing = {}, []
     for key, pattern in patterns.items():
         try:
-            found[key] = _row(lines, pattern, 4, paper, key)
+            found[key] = _row(lines, pattern, width, paper, key)
         except BudgetError:
             if key in optional:
                 continue
@@ -252,10 +264,11 @@ class _Glance:
     net_borrowing: dict[str, Decimal]
 
 
-def _shares(lines: list[str], at: int) -> dict[str, Decimal] | None:
+def _shares(lines: list[str], at: int, width: int) -> dict[str, Decimal] | None:
     for line in lines[at + 1:at + 4]:
         printed = re.findall(r"\((\d+\.\d)\)", line)
-        if len(printed) == 4:
+        if len(printed) == width:
+            printed = _without_provisional(printed)
             return {"BE": Decimal(printed[3]), "RE": Decimal(printed[2])}
     return None
 
@@ -265,7 +278,7 @@ def _gdp(lines: list[str], year: int) -> dict[str, Decimal]:
     text = " ".join(lines)
     found = {}
     for estimate, pattern in (
-            ("BE", rf"GDP for FY {fiscal_year(year)} is estimated at ₹ ?([\d,]+) crore"),
+            ("BE", rf"GDP for (?:Budget )?FY {fiscal_year(year)} (?:\(Regular\) )?is estimated at .{{0,200}}?[₹`] ?([\d,]+) crore"),
             ("RE", rf"Estimates for FY {fiscal_year(year - 1)} of .{{0,250}}?₹ ?([\d,]+) crore")):
         m = re.search(pattern, text)
         if m:
@@ -283,21 +296,21 @@ def read_glance(pages: Iterable[str], year: int) -> _Glance:
     found = _find(pages, {"summary": ("Effective Capital", "Primary Deficit", "Total Receipts"),
                           "financing": ("Sources of Financing Fiscal Deficit",)}, GLANCE)
     page, lines = found["summary"]
-    _check_columns(lines, year, GLANCE)
+    width = _check_columns(lines, year, GLANCE, provisional=True)
     rows, shares = {}, {}
-    for key, (at, values) in _rows(lines, GLANCE_ROWS, GLANCE).items():
-        rows[key] = _required(_columns(values), GLANCE, key)
+    for key, (at, values) in _rows(lines, GLANCE_ROWS, GLANCE, width=width).items():
+        rows[key] = _required(_columns(_without_provisional(values)), GLANCE, key)
         if key in ("fiscal_deficit", "revenue_deficit"):
-            printed = _shares(lines, at)
+            printed = _shares(lines, at, width)
             if printed:
                 shares[key] = printed
     borrowing_page, financing = found["financing"]
     title = next((i for i, line in enumerate(financing) if "Sources of Financing Fiscal Deficit" in line), 0)
     financing = financing[title:]        # the deficit table above it has its own columns
-    _check_columns(financing, year, GLANCE)
-    _, values = _row(financing, r"\. ?Market Borrowings$", 4, GLANCE, "market borrowings")
+    width = _check_columns(financing, year, GLANCE, provisional=True)
+    _, values = _row(financing, r"\. ?Market Borrowings$", width, GLANCE, "market borrowings")
     return _Glance(page, rows, shares, _gdp(lines, year), borrowing_page,
-                   _required(_columns(values), GLANCE, "market borrowings"))
+                   _required(_columns(_without_provisional(values)), GLANCE, "market borrowings"))
 
 
 def read_receipts(pages: Iterable[str], year: int) -> tuple[int, dict[str, dict[str, Decimal]]]:

@@ -415,3 +415,28 @@ def test_a_changed_grand_total_in_the_real_summary_stops_the_read(papers):
 def test_the_real_2026_27_papers_are_not_next_years_budget(papers):
     with pytest.raises(reader.NotPublished):
         reader.read_budget(papers, 2027)
+
+
+def july_2024_layout(named: bool = True) -> dict[str, list[str]]:
+    """The made-up Budget with the fifth column the July 2024 summary has: provisional actuals (a 7 nobody should
+    read) between Revised and Budget, in the summary and the financing table."""
+    head = f"Actuals Budget Revised {'Provisional' if named else 'Other'} Budget"
+
+    def widen(page: str) -> str:
+        page = page.replace(YEARS, "2024-2025 2025-2026 2025-2026 2025-2026 2026-2027").replace(FOUR, head)
+        page = re.sub(r"(?m)^((?:\d+\. ?|i\. )[^\n]*\d) (\d+)$", r"\1 7 \2", page)
+        return re.sub(r"\((\d\.\d)\) \((\d\.\d)\)$", r"(\1) (7.7) (\2)", page, flags=re.MULTILINE)
+
+    pages = made_up()
+    pages["glance"] = [widen(p) for p in pages["glance"]]
+    return pages
+
+
+def test_a_fifth_column_of_provisional_actuals_is_not_read():
+    plain, wide = reader.read_budget(made_up(), 2026), reader.read_budget(july_2024_layout(), 2026)
+    assert wide.figures == plain.figures and wide.ministries == plain.ministries and wide.held == plain.held
+
+
+def test_a_fifth_column_the_heading_does_not_name_stops_the_read():
+    with pytest.raises(reader.BudgetError):
+        reader.read_budget(july_2024_layout(named=False), 2026)

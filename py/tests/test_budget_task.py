@@ -3,10 +3,11 @@ job_writer, with a made-up Budget (tests/test_budget_reader.py), a mock transpor
 the saved 2026-27 papers on this machine the task also runs on them, and every stored figure is looked up on the page
 it names. No figure from the real papers is written here."""
 import copy
+import dataclasses
 import itertools
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import boto3
@@ -21,7 +22,7 @@ from ft.budget import reader
 from ft.jobs import config
 from ft.jobs.fetch import HttpClient
 from ft.jobs.runner import run
-from ft.jobs.tasks.budget import HEADLINE, BudgetPapers, budget_year, expected_keys, rows_of
+from ft.jobs.tasks.budget import HEADLINE, BudgetPapers, budget_year, expected_keys, rows_of, year_of
 
 JOB, ADMIN = dsn("job_writer"), dsn("postgres")
 PORT, BUCKET = 5651, "budget-raw"
@@ -42,6 +43,11 @@ _runs = itertools.count(1)
 ])
 def test_the_budget_asked_for_turns_over_on_1_february_in_india(utc, year):
     assert budget_year(utc) == year
+
+
+@pytest.mark.parametrize("day, year", [(date(2025, 1, 31), 2024), (date(2025, 2, 1), 2025), (date(2026, 1, 1), 2025)])
+def test_since_names_the_budget_presented_by_that_day(day, year):
+    assert year_of(day) == year
 
 
 def test_a_full_read_stores_every_line_for_both_years():
@@ -88,9 +94,10 @@ class Site:
     """The Budget website as a mock transport. Each instance's bytes are its own, so no run is deduplicated by hash."""
 
     def __init__(self, bodies=None):
-        self.n, self.bodies, self.seen = next(_runs), bodies, []
+        self.n, self.bodies, self.seen, self.paths = next(_runs), bodies, [], []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.paths.append(request.url.path)
         name = request.url.path.rsplit("/", 1)[-1]
         self.seen.append(name)
         body = self.bodies[PDF_NAMES[name]] if self.bodies else f"%PDF-1.7 {name} {self.n}".encode()
@@ -133,13 +140,14 @@ def q(sql, *a):
         return c.execute(sql, a).fetchall()
 
 
-def go(site, now=NOW):
+def go(site, now=NOW, since=None, until=None):
     class T(BudgetPapers):
         key = KEY
     t = T()
     t.workflows = ("refresh",)
     http = HttpClient(transport=httpx.MockTransport(site), sleep=lambda s: None, clock=lambda: now)
-    code = run(JOB, "refresh", [t], only=KEY, force=True, http=http, storage=storage, clock=lambda: now)
+    code = run(JOB, "backfill" if since else "refresh", [t], only=KEY, force=True, http=http, storage=storage,
+               clock=lambda: now, since=since, until=until)
     return code, q("""select status, rows_written, checks, error from ops.task_run where task_key = %s
                       order by id desc limit 1""", KEY)[0]
 
@@ -231,6 +239,59 @@ def test_a_switched_off_source_is_not_fetched(empty):
     site = Site()
     code, tr = go(site)
     assert code == 0 and site.seen == [] and passed(tr) == {"published": False}, tr
+
+
+@pytest.mark.db
+def test_a_past_year_is_read_from_its_archive_folder_and_leaves_the_current_one(empty, monkeypatch):
+    reads(monkeypatch, made_up())
+    site = Site()
+    assert go(site)[0] == 0
+    assert all(p.startswith("/doc/") for p in site.paths)
+    asked = []
+
+    def past(files, year):
+        asked.append(year)
+        read = reader.read_budget(copy.deepcopy(made_up()), 2026)
+        # The made-up papers are 2026-27's: every figure is moved to the year asked for, as a real read labels it.
+        years = {"BE": reader.fiscal_year(year), "RE": reader.fiscal_year(year - 1)}
+        read.fiscal_year = years["BE"]
+        read.figures = [dataclasses.replace(f, fiscal_year=years[f.estimate]) for f in read.figures]
+        read.ministries = [dataclasses.replace(m, fiscal_year=years[m.estimate]) for m in read.ministries]
+        return read
+
+    monkeypatch.setattr(reader, "read_pdfs", past)
+    site = Site()
+    code, tr = go(site, since=date(2025, 2, 1))
+    assert code == 0 and tr[0] == "success" and asked == [2025], tr
+    assert len(site.paths) == 4 and all(p.startswith("/budget2025-26/doc/") for p in site.paths)
+    assert q("select budget_year, count(*) from policy.budget_figure where state = 'ok' group by 1 order by 1") == [
+        ("2025-26", 24), ("2026-27", 24)]
+
+
+@pytest.mark.db
+def test_an_archive_folder_holding_older_papers_fails(empty, monkeypatch):
+    def older(files, year):
+        raise reader.NotPublished("Budget at a Glance: this is an earlier year's Budget")
+
+    monkeypatch.setattr(reader, "read_pdfs", older)
+    code, tr = go(Site(), since=date(2025, 2, 1))
+    assert code == 1 and tr[0] == "failed" and q(COUNT) == [(0,)], tr
+
+
+@pytest.mark.db
+def test_a_year_not_yet_presented_is_refused_without_a_fetch(empty):
+    site = Site()
+    code, tr = go(site, since=date(2028, 2, 1))
+    assert code == 1 and tr[0] == "failed" and site.seen == [] and "not been presented" in tr[3], tr
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("since, until", [(date(2025, 1, 1), None), (date(2019, 1, 1), None),
+                                          (date(2025, 2, 1), date(2026, 12, 31))])
+def test_a_date_that_could_mean_another_year_is_refused_without_a_fetch(empty, since, until):
+    site = Site()
+    code, tr = go(site, since=since, until=until)
+    assert code == 1 and tr[0] == "failed" and site.seen == [] and "-02-01" in tr[3], tr
 
 
 # ---------------------------------------------------------------------------------------------- the real papers

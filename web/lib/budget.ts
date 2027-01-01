@@ -39,13 +39,16 @@ export function previousYear(year: string): string {
   return `${start}-${String((start + 1) % 100).padStart(2, "0")}`;
 }
 
-/** The newest Budget's rows, split by kind and kept in the papers' order; null when none is stored. */
-export function latestBudget(rows: readonly BudgetRow[]): { year: string; headline: BudgetRow[]; ministries: BudgetRow[] } | null {
-  const year = rows.map((r) => r.budget_year).sort().at(-1);
-  if (!year) return null;
-  const of = (kind: BudgetRow["kind"]) =>
-    rows.filter((r) => r.budget_year === year && r.kind === kind).sort((a, b) => a.position - b.position);
-  return { year, headline: of("headline"), ministries: of("ministry") };
+export type Budget = { year: string; headline: BudgetRow[]; ministries: BudgetRow[] };
+
+/** Every stored Budget, newest first: each one's rows split by kind and kept in its papers' order. */
+export function budgets(rows: readonly BudgetRow[]): Budget[] {
+  const years = [...new Set(rows.map((r) => r.budget_year))].sort().reverse();
+  return years.map((year) => {
+    const of = (kind: BudgetRow["kind"]) =>
+      rows.filter((r) => r.budget_year === year && r.kind === kind).sort((a, b) => a.position - b.position);
+    return { year, headline: of("headline"), ministries: of("ministry") };
+  });
 }
 
 function paperAndPage(paper: string | null, page: number | null, last: number | null): string | null {
