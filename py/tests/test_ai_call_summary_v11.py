@@ -77,7 +77,8 @@ def json_reply(got, stop: str = "end_turn") -> Reply:
 # ------------------------------------------------------------------------------------------------ what a version names
 def test_v11_names_opus_at_high_effort_with_16000_tokens_and_no_earlier_version_names_anything():
     assert OPUS == "claude-opus-5-5"
-    assert cs.MODEL_OF == {"v11": OPUS} and cs.EFFORT_OF == {"v11": "high"} and cs.MAX_TOKENS_OF == {"v11": 16_000}
+    assert cs.MODEL_OF == {"v11": OPUS, "v13": OPUS, "v14": OPUS} and cs.EFFORT_OF == {"v11": "high", "v13": "high", "v14": "high"}
+    assert cs.MAX_TOKENS_OF == {"v11": 16_000, "v13": 16_000, "v14": 16_000}
     assert (cs.model_of("v11"), cs.effort_of("v11"), cs.max_tokens_of("v11")) == (OPUS, "high", 16_000)
     for n in range(1, 11):
         v = f"v{n}"

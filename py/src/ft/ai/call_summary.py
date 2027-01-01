@@ -69,6 +69,35 @@ From v11 (`STRICT_FROM`, `strict_of`) a reply is also checked as follows, and an
   and the reply takes the retry with a note. #542's judges found a six-word lead-in that named no topic (2249/6), which passed because six
   words is exactly `MIN_CUT_WORDS`; #185's final-half judge reported two more (2176/1, 2171/6). A clean cut still passes, cut.
 
+**v13: coverage** (27 Dec 2026; Anand's decision of 27 Dec, 17:18 IST, "Write v13"). A blind Sonnet round over the 13 Duet calls (v11's
+rules, written on Opus) passed none: 72 of 88 bullets passed, and 12 calls left out the call's headline figure or management's outlook,
+which no version had asked for (v11 said "usually 3 or 4" management bullets, and the writers filled them with past results). v13 is v11's
+text plus the Duet round's subsidiary rule, a management list in order (the headline result, then each outlook with a figure or a
+direction, from the opening remarks or an answer, then the rest), and "some" as an extent word in the prompt only (as a code check it
+caught 1 true slip among the round's 88 bullets and 7 sound ones). Its one code change is check E's exception (`SHORT_ANSWER_FROM`,
+`own_terms`): from v13 a management bullet on a short answer passes when its quote names its own figure and period. It runs as v11
+(`MODEL_OF`, `EFFORT_OF`, `MAX_TOKENS_OF`), and the task's current version stays v11 (`equity_calls_ai.PROMPT_VERSION`), so nothing
+asks for v13 until a run is approved.
+
+**v14: one rubric** (27 Dec 2026; Anand's decision of 27 Dec, 18:16 IST, "Build the rubric"). Both judged rounds failed for one cause: the
+writer prompt and the judge brief defined a good summary in two texts, so 24 of the judge's 26 findings were rules the writer never saw in
+the same words. From v14 every criterion is one numbered line of `rubric-v14.md`, sent word for word in the prompt and in the judge brief
+(`judge_brief`), with a test that both copies match; the judge fails a bullet only on a rubric line and marks anything else NOTE, for Anand
+to turn into a rubric line or not. The two lines a word can mark are code from `RUBRIC_FROM`: line 7, a copied run of 10 or more words
+(`copied_run_problem`), and line 6, an analysts bullet whose analyst quotes hold neither a question mark nor one of the rubric's request
+phrases (`question_problem`). Revised in place (Anand, 27 Dec, 20:08 IST, "Build the root-cause fix") after two blind Sonnet judges of
+the rubric pinned at 9463da9 split on 17 of 99 verdicts over old summaries: the rubric now defines the passage (the quote's sentences and
+the sentence either side, in one turn), the reader and one rule for doubt for every line, holds every rule v13's prompt stated, and the
+judge brief asks each judge to list every reading it had to choose; from v14 the request no longer restates the quote rules of line 6.
+After the blind round 3 (rubric at 84883ce) split on 9 of 99 verdicts, 8 of them on parts a word can mark, those parts are code too
+(Anand, 27 Dec 2026, 23:17 IST, "Yes, build and test"): line 5's base of a change given with a figure (`base_problem`), line 3's hedges
+kept and never made weaker (`hedge_problem`) beside the extent words, and line 7's count as PASS, BORDERLINE or FAIL (`copied_run_verdict`);
+`code_lines` gives a judge round the code's verdicts, and the brief tells the judges not to rule on these parts.
+After the 8-call run passed 2 of 8 calls (Anand, 28 Dec 2026, 17:50 IST, "yes go ahead"), rubric line 4 says a bullet reports what
+happened or what is expected, never both, line 8 (c) requires every outlook with a figure that management gives or agrees with, and a
+checking pass reads each bullet cold against the rubric (`check_request`, `apply_check`, prompt `check-v14.md`): its FAILs go into the
+one retry. The batch runner doesn't send it yet; it is tested on stored calls before that wiring.
+
 **Copied text** (2B-11c, #301; `apply_echo`). Visitors see only the quotes of verified citations, never a transcript's text
 (`CLAUDE.md` §1), and the Earnings calls tab shows a bullet in full, so a bullet may not carry the transcript's own words
 (on dev, 65% of v5's bullets were a short paraphrase followed by the cited passage verbatim). A run of more than
@@ -91,7 +120,7 @@ from datetime import date
 
 from ft.ai import summaries
 from ft.ai.citations import locate_quote
-from ft.ai.client import OPUS, Prompt, Reply, Request, Source
+from ft.ai.client import OPUS, PROMPTS, Prompt, Reply, Request, Source, load_prompt, load_schema
 from ft.ai.summaries import Bullet, Checked, Cited
 from ft.engines.document.text import normalize_inline
 
@@ -113,13 +142,33 @@ MAX_QUOTES = 3                                        # quotes a bullet may rest
 # version up to v9 runs on the task's own settings (Haiku 5.5, effort low, 8,000 tokens): a version listed here names its own, and
 # every other version is exactly as it ran. **v11 is v9's text plus the Fable review's picks, on Opus 5.5 at effort high with 16,000
 # tokens** (adaptive thinking counts towards them), the last round of the summary gate.
-MODEL_OF = {"v11": OPUS}                              # the model of a prompt version that doesn't run on the task's (Haiku 5.5)
-EFFORT_OF = {"v11": "high"}                           # its `output_config.effort` where it isn't the task's (low); Opus 5.5's default is medium
-MAX_TOKENS_OF = {"v11": 16_000}                       # its `max_tokens` where it isn't the task's (8,000)
+MODEL_OF = {"v11": OPUS, "v13": OPUS, "v14": OPUS}    # the model of a prompt version that doesn't run on the task's (Haiku 5.5)
+EFFORT_OF = {"v11": "high", "v13": "high", "v14": "high"}  # its `output_config.effort` where it isn't the task's (low); Opus 5.5's default is medium
+MAX_TOKENS_OF = {"v11": 16_000, "v13": 16_000, "v14": 16_000}  # its `max_tokens` where it isn't the task's (8,000)
 STRICT_FROM = 11                                      # prompt versions from v11 get checks A to G below and state the required lists plainly
 ONE_PASSAGE_LISTS = ("management", "unknown")         # checks F and G: the lists whose bullets state what a speaker claims (an analysts bullet keeps the question and its answer)
 SHORT_TURN = 1_000                                    # check D: a cited turn of at most this many characters is searched whole for an extent word
 ONE_LINE = 150                                        # check E: a management bullet whose longest cited turn is under this many characters rests on a one-line answer
+# Check E's one exception, from v13 (Anand's decision of 27 Dec 2026, 17:18 IST, "Write v13", after the blind Sonnet round of the 13 Duet
+# calls: one call's main guidance was a 138-character answer that named its own figure and period, and no list could hold it). A short answer whose quote names its own figure (a digit) and its own period (`SHORT_ANSWER_PERIOD`) restates the condition
+# the question set, so it stands as a management bullet; a bare "yes, mostly" or "no, that is a one-off" still fails. Narrowed with his OK
+# (CLAUDE.md §7). v11 and v12 keep check E exactly as it was.
+SHORT_ANSWER_FROM = 13
+# The rubric (27 Dec 2026; Anand's decision of 27 Dec, 18:16 IST, "Build the rubric"). From v14 every criterion a summary is judged on is one
+# numbered line of config/prompts/call_summary/rubric-<version>.md, sent word for word in the prompt and in the judge brief (`judge_brief`),
+# and the two lines a word can mark are also code: line 7 (`copied_run_problem`: a run of `MAX_COPIED_WORDS` + 1 or more words of the
+# transcript in the text) and line 6 (`question_problem`: an analysts bullet's analyst quotes hold no question mark). Measured on the 120
+# bullets of the two judged rounds: line 7 fails 13 (the v13 judge failed or flagged each it saw; the v11 judge, with no number, passed
+# its 10), and line 6 fails exactly the one bullet a judge failed for quoting an analyst's lead-in. Line 6 takes a clear request as well as a
+# question mark (Anand, 27 Dec 2026, 18:34 IST: on dev, 437 of 5,764 analyst turns of 25 words or more have no question mark, and 139 of
+# those use request wording).
+RUBRIC_FROM = 14
+PROMPTS_DIR = PROMPTS / "call_summary"
+MAX_COPIED_WORDS = 9                                  # rubric line 7: 10 or more words in a row of the transcript fail (the prompt asks for 7 at most)
+_WORD = re.compile(r"[a-z0-9]+(?:[.,'][a-z0-9]+)*")       # a hyphen splits a word, as rubric line 7 says ("year-on-year" is 3)
+REQUEST = re.compile(r"\b(?:could you|can you|would you|wanted to understand|help us understand)\b", re.IGNORECASE)   # rubric line 6, its words
+SHORT_ANSWER_FIGURE = re.compile(r"\d")
+SHORT_ANSWER_PERIOD = re.compile(r"\b(?:FY\s?'?\d{2,4}|F'\d{2}|Q[1-4]|H[12]|(?:first|second)\s+half|full[- ]year|(?:this|next|coming|current)\s+(?:financial\s+|fiscal\s+)?(?:year|quarter|half)|(?:next|coming)\s+(?:few|couple\s+of|two|three)\s+(?:quarters|years|months)|for\s+the\s+year|(?:19|20)\d{2})\b", re.IGNORECASE)
 # A firm guidance verb in a bullet's text needs a quote in which a speaker is that firm (#178, the v8 round, 8 Nov 2026; Anand's ruling
 # of 8 Nov: "a bullet with a firm guidance verb, such as expects, will, targets or guided, whose cited passages contain no firm verb is
 # rejected"). The text's verbs are the ones the v7 re-draw's two fails turned on; the quote's side is wide on purpose, so the check
@@ -148,7 +197,7 @@ TIMING_QUOTE = re.compile(                                                      
     r"|going\s+forward\b|second\s+half\b|H2\b"
     r"|from\s+(?:next\b|the\s+coming\b|(?:the\s+)?\d{1,2}(?:st|nd|rd|th)\b|\d{1,2}\s+(?:of\s+)?" + _MONTH + r"|" + _MONTH + r"))",
     re.IGNORECASE)
-TIMING_TEXT = re.compile(r"\b(next|coming|forward|second half|later|ahead|upcoming|subsequent|following|rest of|remaining"       # B: the text's side:
+TIMING_TEXT = re.compile(r"\b(next|coming|forward|second[- ]half|later|ahead|upcoming|subsequent|following|rest of|remaining"       # B: the text's side:
                          r"|quarters|months|years|from)\b", re.IGNORECASE)                                            # any one clears it
 CAUSE_TEXT = re.compile(r"\b(?:due to|because|driven by|linked|attribut\w*|owing to|on account of|led by|thanks to|as a result of"
                         r"|result of|reflecting|reflects|reflected|caused|stemm\w*)\b", re.IGNORECASE)               # C: the text's side
@@ -295,7 +344,7 @@ def structured_request(call: CallDoc, prompt: Prompt, schema: dict | None, *, no
     elif strict:                                      # v11 (#178, pick 6): the required lists, stated plainly
         lines.append(f'This call\'s roles are read, so the reply must hold at least {rng[0][0]} "management" bullets and at least '
                      f'{rng[1][0]} "analysts" bullets, or it can\'t be published.')
-    if strict:
+    if strict and (version_no(prompt.version) or 0) < RUBRIC_FROM:     # from v14 rubric line 6 states this, and only there
         lines.append("An \"analysts\" bullet's quote is the analyst's question itself. A \"management\" or \"unknown\" bullet has "
                      "exactly one quote, from one turn.")
     if has_unknown and not call.role_held:
@@ -596,11 +645,387 @@ def short_turn_extent_problem(text: str, turns: Sequence[str]) -> str | None:
     return None
 
 
-def one_line_answer_problem(kind: str, turns: Sequence[Turn]) -> str | None:
+def own_terms(passage: str) -> bool:
+    """Whether a quote names its own figure and its own period (check E's exception from v13, `SHORT_ANSWER_FROM`)."""
+    if not SHORT_ANSWER_PERIOD.search(passage):
+        return False
+    return bool(SHORT_ANSWER_FIGURE.search(SHORT_ANSWER_PERIOD.sub(" ", passage)))      # a period's own digits ("H2", "FY27") aren't a figure
+
+
+def _words(s: str) -> list[str]:
+    return _WORD.findall(summaries.match_form(s).lower())
+
+
+class WordIndex:
+    """The transcript's words (`_words`) with where each word stands, for `copied_run`."""
+    def __init__(self, transcript: str):
+        self.words = _words(transcript)
+        self.at: dict[str, list[int]] = {}
+        for j, w in enumerate(self.words):
+            self.at.setdefault(w, []).append(j)
+
+
+def copied_run(text: str, index: WordIndex) -> int:
+    """The longest run of words in a row that `text` shares with the transcript (case, curly quotes and dashes folded)."""
+    w, tw, best = _words(text), index.words, 0
+    for i in range(len(w)):
+        for j in index.at.get(w[i], ()):
+            k = 0
+            while i + k < len(w) and j + k < len(tw) and w[i + k] == tw[j + k]:
+                k += 1
+            best = max(best, k)
+    return best
+
+
+def copied_run_problem(text: str, index: WordIndex) -> str | None:
+    """Rubric line 7 (v14 on): why a bullet's text copies too many words of the transcript in a row, or None."""
+    n = copied_run(text, index)
+    return f"copies {n} words in a row from the transcript (rubric line 7: 10 or more fail)" if n > MAX_COPIED_WORDS else None
+
+
+def question_problem(kind: str, cited: Sequence[Cited], turns: Sequence[Turn], text: str) -> str | None:
+    """Rubric line 6 (v14 on): why an analysts bullet doesn't quote the analyst's question, or None: none of its quotes that lie in an
+    analyst's turn holds a question mark or one of the rubric's request phrases (`REQUEST`; `text`: the call's canonical text)."""
+    if kind != "analysts":
+        return None
+    asked = [text[c.start:c.end] for c in cited
+             if any(t.role == "analyst" and t.char_start <= c.start < t.char_end for t in turns)]
+    if any("?" in q or REQUEST.search(q) for q in asked):
+        return None
+    return "quotes no question or request of the analyst's (rubric line 6: a question mark or a clear request is in a quote)"
+
+
+# ---------------------------------------------------------------------------------------- the rubric's counted parts (v14)
+# Anand's decision of 27 Dec 2026, 23:17 IST ("Yes, build and test"), after the blind round 3 of the rubric at 84883ce: two Sonnet judges
+# split on 9 of 99 verdicts, 8 of them on parts of a line that words can settle (6 on whether a change needs a base, 2 on which words are
+# extent words, 1 on a copied-run count). Those parts are code from `RUBRIC_FROM`, so every judge and every run decide them the same way,
+# and the judges rule only on what needs judgement. His two calls with it: a direction with no figure ("worsening", "a slowdown") names no
+# base, which loosens line 5 as one round 3 judge read it (CLAUDE.md §7; this is the reason, written next to the check), and "some" is
+# not an extent word. Measured before it went in: on the 171 calibration bullets every bullet these checks fail was failed by both judges,
+# and on 600 unseen stored bullets (v8 and v9) the base check fails 51, of which 5 are false alarms by the rubric's own words.
+CHANGE_WORD = re.compile(
+    r"\b(rose|rise|rises|risen|rising|grew|grow|grows|growing|grown|growth|increased?|increases|increasing|up|down|fell|fall|falls|fallen"
+    r"|falling|declined?|declines|declining|dropped|drop|drops|higher|lower|improved?|improves|improvement|expanded|expansion|contracted"
+    r"|contraction|jumped|jump|surged?|climbed|slipped|eased|moderated|compressed|compression|flat|unchanged|held|steady|stable)\b",
+    re.IGNORECASE)
+FLAT_WORDS = frozenset({"flat", "unchanged", "held", "steady", "stable"})
+FIGURE = re.compile(r"(?:(?<![A-Za-z0-9-])|(?<=INR)|(?<=Rs\.)|(?<=Rs)|(?<=USD)|(?<=US\$)|(?<=₹)|(?<=\$))\d")   # not the 6 of "KG-D6"
+BASE_WORDS = re.compile(
+    r"\b(?:year[- ](?:on|over)[- ]year|y-?o-?y|y-on-y|quarter[- ](?:on|to|over)[- ]quarter|q-?o-?q|q-on-q|q[- ]to[- ]q|sequential(?:ly)?"
+    r"|on a yearly basis|annual(?:ly)?|(?:on )?an? (?:quarterly|yearly|monthly|annual) basis|(?:a|per|every|each) (?:quarter|year|month|annum)"
+    r"|from\s+(?:\S+\s+){0,3}?(?:rs\.?\s?|inr\s?|usd\s?|₹\s?|\$\s?)?\S*\d|(?:a|one) year (?:earlier|ago|before)"
+    r"|(?:earlier|previous|prior|preceding|last) (?:year|quarter|period|guidance|guide|level|figure|estimate)|same (?:quarter|period)"
+    r"|than (?:in|the|a|last|q[1-4]|fy)|compared (?:with|to)|against|versus|vs\.?|over (?:the )?(?:last|previous|past|prior)"
+    r"|(?:over|against|from|than|vs\.?) (?:the )?[1-4]q|q[1-4] to q[1-4]|over q[1-4]|between q[1-4] and q[1-4]"
+    r"|full[- ]year|for the (?:full |entire |whole )?year|(?:the )?(?:entire|whole) year|over the year|this year|next year|current year|(?:this|next|coming|current|the) (?:financial|fiscal) year"
+    r"|(?:for|in|over|during|of) (?:the )?(?:fy|financial year|fiscal)|cagr|times (?:nominal )?gdp"
+    r"|(?:in line with|ahead of|above|below) (?:the )?(?:industry|market|gdp)|(?:industry|market|system|sector)(?: growth)? plus)\b",
+    re.IGNORECASE)
+FULL_YEAR = re.compile(r"(?<!q[1-4] )(?<!h[12] )\bfy\s?'?\d{2,4}\b", re.IGNORECASE)     # FY27 is a full year; Q2 FY27 is not
+_CLAUSE = re.compile(r",\s*(?:and|while|but|with|whereas)\s+|;\s*|\s+and\s+", re.IGNORECASE)
+_GUIDE = re.compile(r"\b(?:guid\w*|target\w*|aspiration\w*|outlook|plan\w*|policy|range|band)\b", re.IGNORECASE)
+_PART_OF = re.compile(r"\bof (?:the|this|that) (?:fall|rise|growth|increase|decline|drop|gain|improvement)\b|\bwould have been\b", re.IGNORECASE)
+_RESTATED = re.compile(r"\b(?:adjusted|excluding|constant currency|like[- ]for[- ]like|underlying|reported basis)\b", re.IGNORECASE)
+_NOT_A_FIGURE = re.compile(r"\b(?:fy\s?'?\d{2,4}|q[1-4]|h[12]|(?:19|20)\d{2}|tier[- ]?\d"
+                           r"|\d+(?:\s?(?:to|-)\s?\d+)?\s(?:months?|years?|quarters?|days|weeks))\b", re.IGNORECASE)
+_PHRASAL = re.compile(r"\b(?:keeps?|kept|keeping|step(?:s|ped)?|sets?|made|makes?|making|pick(?:s|ed)?|ramp(?:s|ed)?|takes?|took|catch(?:es)?"
+                      r"|caught|signs?|signed|shows?|showed|lines?|lined|ends?|ended|ties?|tied|opens?|opened|breaks?|broke|scaled?|scales"
+                      r"|speeds?|sped)[ -]up\b|\bheld (?:back|up)\b|\b(?:up|down) to\b|\bup front\b|\bramp-up\b|\bup-?gradation\b", re.IGNORECASE)
+_MARGIN = re.compile(r"\b(?:margins?|ebitda|ebit|nims?|spreads?|multiple)\b", re.IGNORECASE)
+_GROWTH_AS_NOUN = re.compile(r"(?:opportunit|plan|strateg|capex|project|story|trajector|momentum|lever|engine|driver|path|ambition|agenda"
+                             r"|investment)", re.IGNORECASE)
+NEAR = 6                                              # line 5: a change is sized when a figure stands within this many words of it
+
+
+def _sized_change(clause: str) -> str | None:
+    """The change word of a clause that has a figure near it ("rose 26.5%", "a 1,047 crores rise"), or None. A period's label (FY27, Q2,
+    2026, Tier 2, "6 months") is no figure; "made up", "up to" and the like are no change; an expansion counts only for a margin."""
+    w = _PHRASAL.sub(" ", _NOT_A_FIGURE.sub(" ", clause)).split()
+    for i, x in enumerate(w):
+        m = CHANGE_WORD.search(x)
+        if m is None:
+            continue
+        word, nxt = m.group(1).lower(), (w[i + 1].lower() if i + 1 < len(w) else "")
+        if word in ("expanded", "expansion", "contracted", "contraction") and not _MARGIN.search(" ".join(w[max(0, i - 3):i])):
+            continue                                  # an expansion project or capacity, not a measure that grew
+        if word == "growth" and _GROWTH_AS_NOUN.match(nxt):
+            continue                                  # "growth opportunities", not a measure that grew
+        if word in ("fall", "falls") and nxt in ("between", "within", "in", "somewhere"):
+            continue                                  # a figure that will fall in a range lands there
+        if any(FIGURE.search(y) for y in w[max(0, i - NEAR):i + NEAR + 1]):
+            return word
+    return None
+
+
+# A full year is a base ("rose 15% this year"), part of one isn't ("in the first 45 days of this year"; Coal India's round 3 bullet 5,
+# Anand's "yes fix", 28 Dec 2026, 14:25 IST): where a clause names part of a year, its year words name no base.
+_PART_YEAR = re.compile(r"\b(?:(?:first|last|past|next|initial|opening)\s+(?:\d+|few|couple of|two|three|four|five|six|seven|eight|nine|ten)"
+                        r"\s+(?:days|weeks|months)|(?:first|second) half|first (?:quarter|nine months)|so far|year[- ]to[- ]date|ytd)\b",
+                        re.IGNORECASE)
+_YEAR_ONLY = re.compile(r"\b(?:full[- ]year|for the (?:full )?year|over the year|(?:this|next|current) year"
+                        r"|(?:this|next|coming|current|the) (?:financial|fiscal) year|(?:for|in|over|during|of) (?:the )?(?:fy|financial year|fiscal))\b"
+                        r"|(?<!q[1-4] )(?<!h[12] )\bfy\s?'?\d{2,4}\b", re.IGNORECASE)
+_ELIDED = re.compile(r"^\s*(?:by\s+)?(?:more than|about|around|nearly|over|close to|almost|roughly)?\s*[\d₹$]", re.IGNORECASE)
+
+
+def _names_base(clause: str) -> bool:
+    """Whether a clause names a base, its year words not counting where it names part of a year."""
+    if _PART_YEAR.search(clause):
+        clause = _YEAR_ONLY.sub(" ", clause)
+    return bool(BASE_WORDS.search(clause) or FULL_YEAR.search(clause))
+
+
+def base_problem(kind: str, text: str) -> str | None:
+    """Rubric line 5's base, the counted part (v14 on): why a management or unknown bullet gives a change with a figure ("rose 26.5%") and
+    names no base, or None. A base is a comparison word (year on year, sequentially, against Q1, from a figure, a full year such as FY27)
+    in the change's clause or after it, so a list that ends "year on year" carries its base; a base given before a second change doesn't
+    carry to it, and part of a year ("the first 45 days of this year") is no base. A clause that only goes on with the change before it
+    ("and by more than 15%") is that change again. A direction with no figure ("worsening", "a slowdown") needs no base (Anand, 27 Dec
+    2026, 23:17 IST), nor does a guide said to be unchanged, a part of a change named before it ("15 bps of the fall"), or the same
+    change restated on another basis (adjusted, in constant currency). An analysts bullet reports a question, so it isn't checked."""
+    if kind not in FIRM_LISTS:
+        return None
+    starts = [0] + [m.end() for m in _CLAUSE.finditer(text)]
+    ends = [m.start() for m in _CLAUSE.finditer(text)] + [len(text)]
+    clauses = [text[st:en] for st, en in zip(starts, ends)]
+    based, last, last_ok = False, None, False
+    for i, clause in enumerate(clauses):
+        has = _names_base(clause)
+        word = _sized_change(clause)
+        if word is None and last is not None and _ELIDED.match(clause) and not CHANGE_WORD.search(clause):
+            if last_ok and not (_PART_YEAR.search(clause) or _YEAR_ONLY.search(clause)):
+                continue                              # "... up 39% year on year, and 3.47% ...": it goes on with the change before
+            word = last                               # "grew 32% last year and by more than 15% in the first 45 days": a period of its own
+        if CHANGE_WORD.search(clause) or word:
+            last, last_ok = word, False
+        if word is None:
+            based = based or has
+            continue
+        last_ok = True
+        if (word in FLAT_WORDS and _GUIDE.search(clause)) or _PART_OF.search(clause) or (based and _RESTATED.search(clause)):
+            continue
+        if _GUIDE.search(clause) and (FULL_YEAR.search(text) or BASE_WORDS.search(text)):
+            continue                                  # a growth guide for a named year carries its base
+        if _GUIDE.search(text[:starts[i]]) and FIGURE.search(text[:starts[i]]):
+            continue                                  # a rise against a guide given just before ("guidance of 2% ... may go up by 30 bps")
+        if not any(_names_base(c) for c in clauses[i:]):
+            return f'a change ("{word}") given with a figure and no base (rubric line 5)'
+        based = based or has
+    return None
+
+
+# Rubric line 3's hedges, the counted part (v14 on). The quote's side is the rubric's list; the text's side is wide, so only a text that
+# keeps no sign of doubt at all fails, except for the stance words (probably, we think...), which need a word of their own kind.
+HEDGE_QUOTE = re.compile(r"\b(we think|i think|we believe|i believe|we feel|should|could|might|likely|we hope|i hope|hopefully|possible"
+                         r"|possibly|probably|perhaps|early days)\b", re.IGNORECASE)
+HEDGE_TEXT = re.compile(r"\b(?:can|think|thinks|believe|believes|feel|feels|should|could|might|may|likely|unlikely|hope|hopes|hoped|hoping"
+                        r"|possible|possibly|probably|perhaps|early|not sure|uncertain|potential|tentative|estimates?|view|sees|aims?|try"
+                        r"|tries|trying|hopeful)\b", re.IGNORECASE)
+_STANCE = re.compile(r"\b(probably|likely|possibly|perhaps|hopefully|we think|i think|we believe|i believe|early days)\b", re.IGNORECASE)
+_DOUBT = r"\b(?:probabl|likel|possib|perhaps|may\b|might|could|uncertain|estimat|tentativ)"
+_BELIEF = r"\b(?:can|think|thinks|believ|feel|view|sees|could|might|may|should|likel|probabl|expects to)"
+_STANCE_KIN = {"probably": _DOUBT, "likely": _DOUBT, "possibly": _DOUBT, "perhaps": _DOUBT, "hopefully": r"\bhop|\baim|\btry",
+               "think": _BELIEF, "believe": _BELIEF, "days": r"\bearly"}
+WEAK_TEXT = re.compile(r"\b(could|might|may|possibly|possible|maybe)\b", re.IGNORECASE)
+WEAK_QUOTE = re.compile(r"\b(?:could|might|may|maybe|possib\w*|perhaps|uncertain\w*|not sure|chance|risk|potential\w*|can(?! you))\b",
+                        re.IGNORECASE)
+_NEGATED = re.compile(r"\b(?:could|might|may|can)\s*not\b|\bcouldn't\b|\bcannot\b|\bcan't\b", re.IGNORECASE)
+
+
+def hedge_problem(kind: str, text: str, passages: Sequence[str]) -> str | None:
+    """Rubric line 3's hedges, the counted part (v14 on): why a management or unknown bullet drops a hedge its quotes hold (`HEDGE_QUOTE`)
+    or says a point more weakly than they do ("could" for a speaker who said "we expect"), or None. A request ("could you") is no hedge.
+    An analysts bullet's limits stay with the judge, as do a warning or limit in the passage outside the quote."""
+    if kind not in FIRM_LISTS:
+        return None
+    quotes = [REQUEST.sub(" ", p) for p in passages]
+    for q in quotes:
+        if (m := HEDGE_QUOTE.search(q)) and not HEDGE_TEXT.search(text):
+            return f'a hedge ("{m.group(1).lower()}") in a quote that its text leaves out (rubric line 3)'
+        for m in _STANCE.finditer(q):
+            if not re.search(_STANCE_KIN[m.group(1).lower().split()[-1]], text, re.IGNORECASE):
+                return f'a hedge ("{m.group(1).lower()}") in a quote that its text leaves out (rubric line 3)'
+    if (w := WEAK_TEXT.search(_NEGATED.sub(" ", text))) and not any(WEAK_QUOTE.search(q) for q in quotes):
+        return f'a weaker word ("{w.group(1).lower()}") than its quotes say (rubric line 3)'
+    if re.search(r"\bshould\b", text, re.IGNORECASE) and not any(HEDGE_QUOTE.search(q) or WEAK_QUOTE.search(q) for q in quotes):
+        return 'a weaker word ("should") than its quotes say (rubric line 3)'
+    return None
+
+
+BORDERLINE_FROM = 8                                   # rubric line 7: 8 or 9 copied words in a row are BORDERLINE
+
+
+def copied_run_verdict(text: str, index: WordIndex) -> str:
+    """Rubric line 7's count as a verdict: PASS, BORDERLINE (8 or 9 words in a row) or FAIL (10 or more, `copied_run_problem`)."""
+    n = copied_run(text, index)
+    return "FAIL" if n > MAX_COPIED_WORDS else "BORDERLINE" if n >= BORDERLINE_FROM else "PASS"
+
+
+def code_lines(kind: str, text: str, passages: Sequence[str], index: WordIndex) -> list[tuple[int, str, str]]:
+    """Every counted part of the rubric that a bullet breaks, as (line, verdict, reason), for a judge round's code verdicts: the judges
+    don't rule on these parts, and a round's verdict on a bullet is the code's FAIL or BORDERLINE where it gives one. Line 6's question
+    form needs the call's turns, so `question_problem` is run where they are."""
+    out = []
+    if extra := summaries.unsupported_figures(text, list(passages)):
+        out.append((1, "FAIL", "numbers not in its cited passages: " + ", ".join(extra)))
+    for p in (firm_verb_problem(kind, text, passages), extent_word_problem(text, passages), hedge_problem(kind, text, passages)):
+        if p:
+            out.append((3, "FAIL", p))
+    if p := base_problem(kind, text):
+        out.append((5, "FAIL", p))
+    if (v := copied_run_verdict(text, index)) != "PASS":
+        out.append((7, v, f"copies {copied_run(text, index)} words in a row from the transcript"))
+    return out
+
+
+def rubric(version: str) -> str:
+    """The rubric a version is judged on (v14 on), as sent in its prompt and its judge brief."""
+    return (PROMPTS_DIR / f"rubric-{version}.md").read_text(encoding="utf-8")
+
+
+def judge_brief(version: str, round_label: str) -> str:
+    """The judge brief of a version's round: its template with the version's rubric put in word for word, so the judge scores the lines
+    the writer was given and nothing else (`round_label`: the round's name and date, as the brief's title shows it)."""
+    template = (PROMPTS_DIR / f"judge-brief-{version}.md").read_text(encoding="utf-8")
+    if template.count("{{RUBRIC}}") != 1:
+        raise ValueError(f"judge-brief-{version}.md must hold the rubric's place exactly once")
+    return template.replace("{{RUBRIC}}", rubric(version).strip()).replace("{{ROUND}}", round_label)
+
+
+# ---------------------------------------------------------------------------------------------- the checking pass (v14 on)
+# Anand, 28 Dec 2026, 17:50 IST, "yes go ahead": after the 8-call v14 run passed 2 of 8 calls, a separate request reads each bullet
+# cold against the rubric before the summary is stored. The run's 9 failing bullets and 2 missed guides came from four causes, and the
+# writer can't see any of them in its own reply: it checks its bullets with the whole call in mind, so an "it" or a "this range" looks
+# clear to it (5 bullets); it joined a result and an expectation that rubric line 4 now defines (4); it weakened a firm word in an
+# analyst's answer, which code doesn't check (1); and nothing compared the management list with every outlook in the call, one of them
+# an analyst's statement that management agreed with (2 calls). The check gets the rubric word for word, the parts code already
+# decided (`code_parts`), the bullets as they would be stored, and the outlooks code finds (`guide_candidates`); a FAIL becomes the
+# bullet's problem and a missing item the reply's, so the one retry the task makes carries them (`summaries.retry_note`).
+CHECK_OF = {"v14": "check-v14"}                       # a writer version's checking prompt (config/prompts/call_summary/<name>.md)
+CHECK_MAX_TOKENS = 8_000
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
+_GUIDE_CUE = re.compile(r"\b(?:guid\w*|target\w*|outlook|expect\w*|aspir\w*|aim\w*|full[- ]year|for the (?:full |whole |entire )?year"
+                        r"|fy\s?'?\d{2,4}|next (?:year|quarter|few quarters|two years)|going forward|medium[- ]term|long[- ]term"
+                        r"|mid[- ]teens|double[- ]digits?)\b", re.IGNORECASE)
+_CUE_FIGURE = re.compile(r"\d|\bteens\b|\b(?:double|single|high single|low single)[- ]digits?\b", re.IGNORECASE)
+_AGREES = re.compile(r"^\W*(?:yes|yeah|yep|that's right|that is right|right|correct|absolutely|true)\b", re.IGNORECASE)
+_SPOKEN = ("management", "unknown")
+
+
+def _body(call: CallDoc, t: Turn) -> str:
+    """A turn's words without the speaker's label that opens it."""
+    text = call.text[t.char_start:t.char_end].strip()
+    if t.speaker and text.startswith(t.speaker):
+        text = text[len(t.speaker):].lstrip(" :\u2013\u2014-")
+    return " ".join(text.split())
+
+
+def _cued(text: str) -> list[str]:
+    return [x for x in _SENTENCE_END.split(text) if _GUIDE_CUE.search(x) and _CUE_FIGURE.search(x)]
+
+
+def guide_candidates(call: CallDoc) -> list[str]:
+    """The sentences that may state an outlook rubric line 8 (c) requires, for the checking pass: each sentence of a management or
+    unknown turn with an outlook word and a figure, and each such sentence of an analyst's turn that the management or unknown turn
+    directly after it answers by agreeing (yes, that's right). A candidate is a place to look, never a verdict."""
+    turns = sorted(call.turns, key=lambda t: t.turn_no)
+    out = []
+    for i, t in enumerate(turns):
+        body = _body(call, t)
+        if t.role in _SPOKEN:
+            out += [f'turn {t.turn_no} ({t.role}, {t.speaker}): "{x}"' for x in _cued(body)]
+        elif t.role == "analyst" and i + 1 < len(turns) and turns[i + 1].role in _SPOKEN:
+            nxt = turns[i + 1]
+            reply = _body(call, nxt)
+            if _AGREES.match(reply):
+                said = " ".join(reply.split()[:12])
+                out += [f'turn {t.turn_no} (analyst, {t.speaker}), and turn {nxt.turn_no} ({nxt.role}, {nxt.speaker}) agreeing '
+                        f'("{said}"): "{x}"' for x in _cued(body)]
+    return out
+
+
+def code_parts(version: str) -> str:
+    """The rubric's parts that code decides, as the judge brief lists them (its "What code decides" lines), for the checking pass:
+    one list in one place, so the check and the judges leave the same parts to code."""
+    template = (PROMPTS_DIR / f"judge-brief-{version}.md").read_text(encoding="utf-8")
+    section = template.split("## What code decides", 1)[1].split("\n## ", 1)[0]
+    lines = [ln for ln in section.splitlines() if ln.startswith("- Line ")]
+    if not lines:
+        raise ValueError(f"judge-brief-{version}.md lists no part that code decides")
+    return "\n".join(lines)
+
+
+def check_prompt(version: str) -> Prompt:
+    """The checking pass's system prompt for a writer version: its template with the rubric and the parts code decides put in."""
+    p = load_prompt(TASK, CHECK_OF[version])
+    for place in ("{{RUBRIC}}", "{{CODE_PARTS}}"):
+        if p.text.count(place) != 1:
+            raise ValueError(f"{CHECK_OF[version]}.md must hold {place} exactly once")
+    return Prompt(TASK, p.version, p.text.replace("{{RUBRIC}}", rubric(version).strip()).replace("{{CODE_PARTS}}", code_parts(version)))
+
+
+def check_request(call: CallDoc, c: Checked, version: str) -> Request:
+    """The checking pass's request about a reply whose bullets all passed the code checks (`c`): the transcript as the writer had
+    it, then each bullet numbered in stored order with its list, text and quotes, then the guide candidates."""
+    # imported here, as structured_request does: guidance_extraction imports this module
+    from ft.ai.guidance_extraction import marked_text
+    quarter = f" · {call.fiscal_label}" if call.fiscal_label else ""
+    src = Source(call.document_id, marked_text(call), call.title, context=f"{call.company} · Earnings call{quarter} · {_when(call.day)}")
+    lines = [f"The summary to check ({call.title}):", ""]
+    for i, b in enumerate(c.bullets, 1):
+        lines.append(f"Bullet {i} ({b.section}): {b.text}")
+        lines += [f'- quote: "{call.text[x.start:x.end]}"' for x in b.citations]
+        lines.append("")
+    cands = guide_candidates(call)
+    lines.append("Guide candidates:" if cands else "Guide candidates: none found by code.")
+    lines += [f"- {x}" for x in cands]
+    lines.append("")
+    lines.append(f"Answer for each of the {len(c.bullets)} bullets, in order, and list the missing items, as the schema's JSON.")
+    name = CHECK_OF[version]
+    return Request(TASK, check_prompt(version), (src,), "\n".join(lines), model=model_of(version),
+                   schema=load_schema(TASK, name), route="json", effort=effort_of(version), max_tokens=CHECK_MAX_TOKENS)
+
+
+def apply_check(c: Checked, answer) -> None:
+    """The checking pass's answer on `c`: a bullet it fails gets the reason as its problem, one it gives no verdict for fails too, and
+    each missing item is a problem of the reply. An answer that isn't the schema's fails the reply."""
+    rows = answer.get("verdicts") if isinstance(answer, dict) else None
+    missing = answer.get("missing") if isinstance(answer, dict) else None
+    if not isinstance(rows, list) or not isinstance(missing, list):
+        c.problems.append("not checked against the rubric: the check's answer isn't the schema's JSON")
+        return
+    by: dict[int, dict] = {}
+    for r in rows:
+        if isinstance(r, dict) and isinstance(r.get("bullet"), int) and not isinstance(r.get("bullet"), bool):
+            by.setdefault(r["bullet"], r)
+    for i, b in enumerate(c.bullets, 1):
+        r = by.get(i)
+        if r is None:
+            b.problem = b.problem or "the check against the rubric gave no verdict for it"
+        elif r.get("verdict") != "PASS":
+            line = r.get("line")
+            why = _short(" ".join(str(r.get("reason") or "").split()), 300) or "no reason given"
+            b.problem = b.problem or (f"a check against the rubric found it breaks line {line}: {why}" if isinstance(line, int)
+                                      else f"a check against the rubric found: {why}")
+    for m in missing:
+        if isinstance(m, dict):
+            what = _short(" ".join(str(m.get("what") or "").split()), 300) or "not named"
+            c.problems.append(f"the management list leaves out a required item of rubric line 8 ({m.get('item')}): {what}")
+
+
+def version_no(version: str | None) -> int | None:
+    """A prompt version's number ("v13" -> 13), or None for a name that isn't "v" and digits."""
+    m = re.fullmatch(r"v(\d+)", version or "")
+    return int(m.group(1)) if m else None
+
+
+def one_line_answer_problem(kind: str, turns: Sequence[Turn], passages: Sequence[str] = (), *, own_terms_pass: bool = False) -> str | None:
     """Check E (#178, the Opus round): why a management bullet rests on a one-line answer, or None. `turns`: the turns its quotes sit in.
     Every one of them is under `ONE_LINE` characters: a reply that only makes sense with the question before it, which a management
     bullet may not quote (1582/3: the exclusion was in the analyst's question; 1865/3)."""
     if kind != "management" or not turns:
+        return None
+    if own_terms_pass and any(own_terms(p) for p in passages):                  # v13 on: an answer that names its figure and period
         return None
     longest = max(t.char_end - t.char_start for t in turns)
     return f"a management bullet that rests only on turns under {ONE_LINE} characters (a one-line answer needs its question)" if longest < ONE_LINE else None
@@ -787,7 +1212,8 @@ def _short(s: str, n: int = 100) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping: Counter, *, strict: bool = False) -> Bullet:
+def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping: Counter, *, strict: bool = False,
+                 own_terms_pass: bool = False, words: WordIndex | None = None) -> Bullet:
     """One bullet of a structured reply: its quotes found in our copy of the transcript (each exactly once, in one place), then
     the rules every bullet gets: only figures its quoted passages hold, the role rules, and the copied-text rule on its text.
     `strict` (prompts from v11, `STRICT_FROM`): also one quote (G) from one turn (F) for a management or unknown bullet, checks A to E,
@@ -845,7 +1271,10 @@ def _json_bullet(raw, call: CallDoc, transcript: str, answers: set[int], mapping
     if b.problem is None and strict:
         b.problem = (scope_word_problem(text, passages) or timing_problem(text, passages) or cause_problem(text, passages)
                      or short_turn_extent_problem(text, [call.text[t.char_start:t.char_end] for t in hit])
-                     or one_line_answer_problem(kind, hit))
+                     or one_line_answer_problem(kind, hit, passages, own_terms_pass=own_terms_pass))
+    if b.problem is None and words is not None:                                 # the rubric's code lines (v14 on)
+        b.problem = (question_problem(kind, b.citations, call.turns, call.text) or copied_run_problem(text, words)
+                     or base_problem(kind, text) or hedge_problem(kind, text, passages))
     if b.problem is None:
         e = apply_echo(text, passages, transcript)
         problem = e.problem
@@ -862,12 +1291,15 @@ def check_json(answer, call: CallDoc, *, version: str | None = None) -> Checked:
     version, or none, is checked exactly as it was."""
     mapping: Counter = Counter()
     strict = version is not None and strict_of(version)
+    own_terms_pass = strict and (version_no(version) or 0) >= SHORT_ANSWER_FROM
+    words = WordIndex(call.text) if strict and (version_no(version) or 0) >= RUBRIC_FROM else None
     rows = answer.get("bullets") if isinstance(answer, dict) else None
     if not isinstance(rows, list):
         return Checked(TASK, [], ["the reply isn't the schema's JSON ({bullets: [...]})"], mapping)
     transcript = summaries.match_form(call.text)
     answers = answer_turns(call.turns)
-    bullets = [_json_bullet(raw, call, transcript, answers, mapping, strict=strict) for raw in rows]
+    bullets = [_json_bullet(raw, call, transcript, answers, mapping, strict=strict, own_terms_pass=own_terms_pass, words=words)
+               for raw in rows]
     bullets.sort(key=lambda b: LISTS.index(b.section) if b.section in LISTS else len(LISTS))   # the lists in order; stable
     problems = []
     if not bullets:
@@ -897,10 +1329,16 @@ REASON_PHRASES: dict[str, tuple[str, ...]] = {
                  r"a cause \(.+\) that none of its quotes gives",
                  r"an extent word \(.+\) in the short turn it rests on",
                  r"rests only on turns under \d+ characters",
-                 r"its quotes lie in \d+ turns"),
+                 r"its quotes lie in \d+ turns",
+                 r"quotes no question or request of the analyst's",
+                 r"a hedge \(.+\) in a quote that its text leaves out", r"a weaker word \(.+\) than its quotes say",
+                 r"a change \(.+\) given with a figure and no base", r"a check against the rubric found",
+                 r"the check against the rubric gave no verdict"),
     "format": (r"the lists aren't as asked", r"outside the lists", r"\d+ bullets under", r"has no bullets",
                r"isn't for this call", r"bullets in all, not at least", r"copies transcript text",
                r"the reply isn't the schema's JSON", r"isn't the schema's object", r"no bullets \(the reply lists none\)",
                r"\d+ bullets in the list", r"\d+ quotes, not 1 to",
-               r"\d+ quotes, and a (?:management|unknown) bullet rests on exactly one"),
+               r"\d+ quotes, and a (?:management|unknown) bullet rests on exactly one",
+               r"copies \d+ words in a row from the transcript", r"leaves out a required item of rubric line 8",
+               r"not checked against the rubric"),
 }

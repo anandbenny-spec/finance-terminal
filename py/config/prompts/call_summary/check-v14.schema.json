@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "bullet": {"type": "integer", "description": "The bullet's number, as the user's message numbers it"},
+          "verdict": {"type": "string", "enum": ["PASS", "FAIL"]},
+          "line": {"type": ["integer", "null"], "description": "For a FAIL, the lowest rubric line it breaks; null for a PASS"},
+          "reason": {"type": "string", "description": "For a FAIL, one sentence the writer can act on; empty for a PASS"}
+        },
+        "required": ["bullet", "verdict", "line", "reason"],
+        "additionalProperties": false
+      }
+    },
+    "missing": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": {"type": "string", "enum": ["a", "b", "c"]},
+          "what": {"type": "string", "description": "What the required item is and the turn it is in"}
+        },
+        "required": ["item", "what"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["verdicts", "missing"],
+  "additionalProperties": false
+}

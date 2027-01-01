@@ -328,6 +328,7 @@ cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run bui
 - **Second time, fix the cause (Anand, 26 Dec 2026; #677).** When a kind of fault comes back, search the issues for the
   earlier fix and name it on the card. The new fix includes a check that refuses the whole kind (a constraint, a lint
   rule, a test over all rows or a second source), or says why none is possible.
+- **Example text is made up (Anand, 27 Dec 2026; #692).** Before pushing a new example sentence in a prompt, test or comment, search each against dev's stored transcripts (counts only); push only those found nowhere.
 - **What becomes a job (Anand, 26 Dec 2026; #677).** A finding becomes a job only if it can show a visitor something
   wrong or out of date, break the site, expose data or lose data, or if it blocks the current job. Everything else goes
   on the small findings list (#678) as one line. That list is reviewed once a month, and an item is dropped if its code
