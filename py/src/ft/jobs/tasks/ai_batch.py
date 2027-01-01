@@ -74,8 +74,9 @@ both documents are published, so every citation points into published text.
 **Spend:** before each request, the month's spend (ops.task_run.ai_cost_usd), plus in batch mode the worst case of
 every request of this task still waiting in an open batch (from its document's length, whatever its target is now),
 plus the request's own worst case must stay under `ai_monthly_budget_usd`
-(alert `ai_budget:<month>`). A run whose estimate (each request and its retry at their worst, at the batch price in a
-batch) passes $5 sends nothing more (CLAUDE.md §7; alert `ai_run_estimate`).
+(alert `ai_budget:<month>`; none while the switch is 0, which is AI spending turned off). A run whose estimate (each
+request and its retry at their worst, at the batch price in a batch) passes $5 sends nothing more (CLAUDE.md §7; alert
+`ai_run_estimate`).
 
 **Prompt versions and the re-run** (#445, R05-2; decided by Claude under the standing delegation of 24 Oct 2026). A request's
 input hash holds its prompt's version and text, so a new version would make every target a new input, and the next scheduled
@@ -1408,7 +1409,7 @@ class AiBatch(BatchSteps, Task):
                         out.append(Alert(key, False))
         for doc_id in f.retired:                           # no projection target any more: nothing to alert about
             out += [Alert(f"{k}:projection_extraction:{doc_id}", False) for k in ("ai_rejected", "ai_held")]
-        out += spend_alerts(f, RUN_LIMIT_USD)
+        out += spend_alerts(f, RUN_LIMIT_USD, db=db)
         month = datetime.now(UTC).strftime("%Y-%m")
         reason = f.unavailable or f.embed_unavailable        # one alert a month, resolved by a run that finds AI again
         out.append(Alert(f"ai_unavailable:{month}", reason is not None, "warn",
