@@ -844,6 +844,7 @@ def _instants(out: Out, book: Book, na: str | None, lending: str | None) -> None
 # ---------------------------------------------------------------------------------------- banks (standalone)
 ROA_QUARTERLY = (Decimal("0.8"), Decimal("1.3"))
 ROA_ANNUALISED = (Decimal("3.2"), Decimal("5.2"))
+SEGMENT_OVER_TOTAL = Decimal("0.005")   # segment assets more than 0.5% above total assets aren't net of eliminations
 
 
 def _is_bank(f: Fin) -> bool:
@@ -879,6 +880,10 @@ def _segment_assets(c: Calc, book: Book, end: date) -> Decimal:
     sa = c.take(f, "segment_assets_total")
     if sa <= 0:
         raise Held("Total segment assets are filed as zero or less for the quarter end.")
+    total = f.values.get("total_assets")         # filed at half-year ends only
+    if total is not None and total > 0 and sa - total > total * SEGMENT_OVER_TOTAL:
+        c.take(f, "total_assets")                 # recorded as an input of the held value
+        raise Held("Total segment assets are filed above the bank's total assets for the quarter end.")
     return sa
 
 
