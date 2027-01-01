@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from urllib.parse import urljoin
 
+from lxml import etree
 from lxml import html as lxml_html
 
 from ft.engines.document.text import decode_html
@@ -135,13 +136,38 @@ def _date(text: str) -> date:
         raise PageError(f"not a group date: {text!r}") from None
 
 
+class Unreadable(PageError):
+    """The current page as served can't be read at all. Only this sends a task on to the feed: a page that reads but
+    contradicts itself (`calendar`) still fails the task."""
+
+
+def read_current(f) -> Page:
+    """The current Annual Policy page, through the task's fetcher `f`. A 200 that isn't the page (an error or
+    maintenance page served once: 1 Jan 2027) is downloaded once more, without validators. Still unreadable, the
+    error names the address and what came back, for the task's record."""
+    got = f.get(ANNUAL_POLICY, source="rbi")
+    try:
+        return parse_page(got.body if got.body is not None else f.read(got.raw_file_id))
+    except PageError:
+        body = f.get(ANNUAL_POLICY, source="rbi", conditional=False).body
+    try:
+        return parse_page(body)
+    except PageError as e:
+        found = re.search(rb"<title[^>]*>(.*?)</title>", body, re.IGNORECASE | re.DOTALL)
+        title = " ".join(found[1].decode("utf-8", "replace").split())[:80] if found else ""
+        raise Unreadable(f"{ANNUAL_POLICY}: {e}; got {len(body):,} bytes titled {title!r}, twice") from None
+
+
 def parse_page(content: bytes | str) -> Page:
     """The page's groups and year selector. Bytes are decoded as the extractor decodes a document (text.decode_html:
     BOM, meta charset, else UTF-8, else Windows-1252), never by lxml's guess, so "Governor’s Statement" keeps its
     apostrophe on a page that declares no charset."""
     if isinstance(content, bytes):
         content = decode_html(content)
-    doc = lxml_html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", content, count=1))
+    try:
+        doc = lxml_html.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", content, count=1))
+    except etree.ParserError:                                    # an empty answer
+        raise PageError("the answer holds no page at all") from None
     roots = doc.xpath('//div[@id="annualPolicy"]')
     if not roots:
         raise PageError("no div#annualPolicy: not the Annual Policy page, or its template changed")

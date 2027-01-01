@@ -11,6 +11,12 @@ The minutes are found the same way, by the meeting's last day in their title ("M
 Committee Meeting, October 5 to 7, 2026"), two weeks after the meeting (RBI Act s.45ZL), so possibly on the next
 fiscal year's page.
 
+**A page that can't be read** (1 Jan 2027: one answer without `div#annualPolicy` failed the task before the feed
+was read). It's downloaded once more. Still unreadable, a daily, watch or refresh run reads the feed anyway: if the
+feed lists a document that is awaited, the run loads it, checked as ever, and raises
+`rbi_annual_policy_unreadable` (error); if not, the task fails as before. A page that can't be fetched goes the same
+way. A page that reads but contradicts itself still fails the task. A backfill has no feed and fails.
+
 **When it runs:**
 - watch, on an MPC decision day until the resolution is stored: one look at the feed and the current Annual Policy
   page per poll (conditional requests), then the resolution once it appears; never the minutes;
@@ -139,6 +145,10 @@ WARN_CHECKS = ("stance_label", "between_meetings", "votes_wait", "voter_terms", 
                "minutes_resolution_copy")
 
 
+class CurrentPageDown(Exception):
+    """The current Annual Policy page couldn't be fetched (the FetchError is its cause): the feed is still tried."""
+
+
 class SiteUnreachable(Exception):
     """rbi.org.in didn't answer (a network error after the retries, 403, 418, 429 or 5xx): the run fails, and three
     days of it raise `rbi_site_unreachable` (Arch 02 §2)."""
@@ -218,6 +228,8 @@ class Fetched:
     posted: dict[tuple[str, str], date] = field(default_factory=dict)
     unlinked: list[str] = field(default_factory=list)
     doc_problems: list[str] = field(default_factory=list)
+    page_error: str | None = None        # the Annual Policy page couldn't be read: only the feed's links were used
+    page_read: bool = False              # the page was asked for and read
 
 
 class MeetingFailed(Exception):
@@ -348,8 +360,10 @@ class RbiDocuments(Task):
         years from policy.calendar's stored copies or by the page's form post."""
         if not years and not current_too:
             return rbi_calendar.Calendar((), {}, (), ())
-        got = f.get(rbi_calendar.ANNUAL_POLICY, source="rbi")
-        current = rbi_calendar.parse_page(got.body if got.body is not None else f.read(got.raw_file_id))
+        try:
+            current = rbi_calendar.read_current(f)
+        except FetchError as e:
+            raise CurrentPageDown(str(e)) from e
         pages = [current]
         offered = {int(v): label for label, v in rbi_calendar.fiscal_years(current, 2000)}
         latest = max(offered) if offered else fiscal_end(today)
@@ -434,8 +448,18 @@ class RbiDocuments(Task):
         years |= {fiscal_end(m.decision_date) for m in to_find["statement"]}       # the decision's own group
         years |= {y for m in to_find["transcript"] for y in (fiscal_end(m.decision_date), fiscal_end(
             m.decision_date + timedelta(days=rbi_calendar.TRANSCRIPT_WITHIN)))}  # its group, days later
-        cal = self._annual_pages(f, years, wf not in ("backfill", "watch") or bool(to_get) or bool(to_link)
-                                 or any(to_find.values()), today)
+        page_error = None
+        try:
+            cal = self._annual_pages(f, years, wf not in ("backfill", "watch") or bool(to_get) or bool(to_link)
+                                     or any(to_find.values()), today)
+        except (rbi_calendar.Unreadable, CurrentPageDown) as e:
+            page_error = e.__cause__ if isinstance(e, CurrentPageDown) else e
+            if wf == "backfill":                                      # no feed there: nothing else to go on
+                raise page_error
+            # The feed is the other route to what's awaited, so it's read before giving up.
+            cal = rbi_calendar.Calendar((), {}, (), ())
+        page_read = page_error is None and (wf not in ("backfill", "watch") or bool(to_get) or bool(to_link)
+                                            or any(to_find.values()) or bool(years))
         links = {r.decision_date: rbi_resolution.page_url(r.url) for r in cal.resolutions}
         minutes_links = {d: rbi_resolution.page_url(u) for d, u in cal.minutes_links.items()}
         doc_links: dict[str, dict[date, tuple[str, date]]] = {k: {} for k in KINDS}
@@ -468,6 +492,10 @@ class RbiDocuments(Task):
                     if d is not None:
                         rss_statements.setdefault(d, rbi_resolution.page_url(item.link))
 
+        if page_error is not None and not (any(m.decision_date in rss for m in to_get)
+                                           or any(m.decision_date in rss_minutes for m in to_link)
+                                           or any(m.decision_date in rss_statements for m in to_find["statement"])):
+            raise page_error                                          # the feed brings nothing: fail, as before
         out: dict[str, Page] = {}
         missing = []
         for m in needed + targets:
@@ -485,7 +513,8 @@ class RbiDocuments(Task):
                 missing.append(m.slug)
                 continue
             out[m.slug] = Page(url, how, got.raw_file_id, got.body if got.body is not None else f.read(got.raw_file_id))
-        fetched = Fetched(now, wf, allm, slugs, out, links, rss, missing, minutes_links=minutes_links)
+        fetched = Fetched(now, wf, allm, slugs, out, links, rss, missing, minutes_links=minutes_links,
+                          page_error=None if page_error is None else str(page_error), page_read=page_read)
 
         for m in docs:
             if m.minutes_id is not None:                              # backfill: read back
@@ -523,7 +552,7 @@ class RbiDocuments(Task):
                 elif kind == "statement" and m.decision_date in rss_statements:
                     url, how = rss_statements[m.decision_date], "rss"
                 if url is None:
-                    if kind == "statement":
+                    if kind == "statement" and page_error is None:   # a page not read links nothing to miss
                         fetched.unlinked.append(m.slug)               # (W) every decision since 2019 has had one
                     continue                                          # a transcript: none at some meetings (2020)
                 got = f.get(url, source="rbi", allow=(404,))
@@ -588,7 +617,8 @@ class RbiDocuments(Task):
                 companions.append(c)
                 written += c.written
         self.result = {"outcomes": outcomes, "docs": docs, "companions": companions, "gate": gate, "d4": self._d4,
-                       "today": _today(f.now), "roster": sum(m.bank == "RBI" for m in roster.members.values())}
+                       "today": _today(f.now), "roster": sum(m.bank == "RBI" for m in roster.members.values()),
+                       "page_error": f.page_error, "page_read": f.page_read}
         return written
 
     def _fail(self, name: str, detail: str, earlier: list[Check] = ()):
@@ -1275,9 +1305,11 @@ class RbiDocuments(Task):
                 if bad:
                     wrong.append(f"{c.slug} {kind}: {', '.join(bad)}")
             out.append(Check(f"{kind}s_stored", not wrong, "; ".join(wrong) if wrong else f"{len(loaded_kind)} {kind}s"))
-        out.append(Check("statement_link", not f.unlinked, "no Governor's statement in the decision's Annual Policy "
-                         "group (or the feed): " + ", ".join(f.unlinked), blocking=False))
-        out.append(Check("annual_policy_docs", not f.doc_problems, "; ".join(f.doc_problems), blocking=False))
+        read = f.page_error is None                  # a page not read passes none of its checks: they're left out
+        if read:
+            out.append(Check("statement_link", not f.unlinked, "no Governor's statement in the decision's Annual "
+                             "Policy group (or the feed): " + ", ".join(f.unlinked), blocking=False))
+            out.append(Check("annual_policy_docs", not f.doc_problems, "; ".join(f.doc_problems), blocking=False))
 
         # Warn checks from the documents that loaded, one per name.
         warn: dict[str, list[str]] = {}
@@ -1315,7 +1347,8 @@ class RbiDocuments(Task):
             m = next(x for x in f.meetings if x.slug == c.slug)
             if c.status == "loaded" and c.how == "rss" and m.decision_date not in f.doc_links[c.kind]:
                 odd.append(f"{c.slug}: {c.kind} taken from the RSS item; the Annual Policy page doesn't link it yet")
-        out.append(Check("annual_policy_link", not odd, "; ".join(odd), blocking=False))
+        if read:
+            out.append(Check("annual_policy_link", not odd, "; ".join(odd), blocking=False))
 
         if f.workflow not in ("watch", "backfill"):
             out.append(Check("resolution_missing", not f.missing, "no resolution link yet: " + ", ".join(f.missing),
@@ -1422,6 +1455,12 @@ class RbiDocuments(Task):
         out += [Alert(f"votes_changed:{s}", False) for s in sorted(old)]
 
         out.append(Alert("rbi_site_unreachable", False))          # this run reached the site
+        # A run that went on with the feed alone still tells the admin's phone; a run that reads the page closes it.
+        why = self.result.get("page_error")
+        if why is not None or self.result.get("page_read"):       # a run that didn't ask for the page says nothing
+            out.append(Alert("rbi_annual_policy_unreadable", why is not None, "error",
+                             f"RBI's Annual Policy page couldn't be read, so only what the press-release feed lists "
+                             f"was loaded: {why}"))
         return out
 
     def failure_alerts(self, db, status: str, error: str | None) -> list[Alert]:

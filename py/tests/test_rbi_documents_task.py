@@ -1080,6 +1080,22 @@ def test_an_unreadable_page_doesnt_block_the_feed_and_still_alerts(s3, roster):
     assert (code, r["status"]) == (0, "success") and alerts(UNREADABLE) == [], r["error"]
 
 
+@pytest.mark.db
+def test_a_page_that_reads_but_contradicts_itself_still_fails_with_the_resolution_in_the_feed(s3, roster):
+    d = date(2037, 8, 5)
+    slugs = [meeting(d)]
+    link = PR + "96101"
+    title = f"Resolution of the Monetary Policy Committee (MPC) {days_of(d)}"
+    page = annual_page(rbi_group(f"{d + timedelta(days=1):%b %d, %Y}", "Bi-monthly Monetary Policy Statement",
+                                 rbi_item(title, link, True)), years={"2037-2038": "2038"})
+    feed = rss((title, link, f"{d:%a, %d %b %Y} 10:00:00"))
+    sites = Sites({rbi_calendar.ANNUAL_POLICY: page, rbi_resolution.RSS: feed,
+                   link: resolution(d, hold_body("6.25", "6.00", "6.50", [UNANIMOUS]))})
+    code, r = go(sites, task(roster, slugs, date(2037, 9, 1)), "daily", datetime(2037, 8, 7, tzinfo=UTC))
+    assert (code, r["status"]) == (1, "failed") and "names meeting days ending" in r["error"], r["error"]
+    assert state(slugs[0])[0] == "scheduled" and alerts(UNREADABLE) == []
+
+
 # ---------------------------------------------------------------------------------------------- part 3, daily
 @pytest.mark.db
 def test_daily_takes_the_statement_from_the_feed_and_the_transcript_days_later_and_a_bad_one_waits_with_an_alert(
