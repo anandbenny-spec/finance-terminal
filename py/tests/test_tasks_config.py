@@ -17,7 +17,7 @@ JOB, ADMIN = dsn("job_writer"), dsn("postgres")
 def test_repo_config_loads():
     tasks = config.load()
     assert set(tasks) == {"policy.calendar", "policy.fed_documents", "policy.rbi_documents", "policy.market_series",
-                          "policy.reactions", "policy.rate_cycles", "policy.ai_batch", "policy.actuals", "site.quality_summary", "crypto.coingecko_markets", "equity.universe",
+                          "policy.reactions", "policy.rate_cycles", "policy.ai_batch", "policy.actuals", "budget.papers", "site.quality_summary", "crypto.coingecko_markets", "equity.universe",
                           "equity.valuation_inputs", "equity.prices", "equity.filings", "equity.corporate_actions",
                           "equity.statements", "equity.shareholding", "equity.brsr", "equity.related_parties", "equity.segment_changes", "equity.kpi_tables", "equity.metrics", "equity.beta",
                           "equity.call_transcripts", "equity.call_text", "equity.calls_ai", "equity.rate_reactions",
@@ -83,7 +83,7 @@ def test_a_task_the_schedule_never_runs_is_marked_hand_run():
                 refuses = not task.due(None, wf).due   # no database: only a refusal by rule answers without one
             if refuses:
                 refused.add(task.key)
-    assert refused == {k for k, t in configs.items() if t.hand_run} == {"equity.kpi_tables"}
+    assert refused == {k for k, t in configs.items() if t.hand_run} == {"equity.kpi_tables", "budget.papers"}
 
 
 def test_a_hand_run_task_needs_a_long_window(tmp_path):
@@ -148,7 +148,7 @@ def test_build_tasks_configures_registered_classes_and_names_the_rest(tmp_path):
     assert fed.workflows == ("daily", "watch") and fed.rules["watch"] == "fomc_decision_day"
     assert fed.run_after == ("policy.calendar",) and fed.min_interval == timedelta(hours=16)
     # cmdbar.examples is named since K-11a (#626) enabled it: a disabled task is neither built nor named
-    assert sorted(missing) == ["cmdbar.examples", "cmdbar.log_retention", "crypto.coingecko_markets", "equity.beta", "equity.brsr", "equity.call_scores", "equity.call_text", "equity.call_transcripts", "equity.calls_ai", "equity.corporate_actions",
+    assert sorted(missing) == ["budget.papers", "cmdbar.examples", "cmdbar.log_retention", "crypto.coingecko_markets", "equity.beta", "equity.brsr", "equity.call_scores", "equity.call_text", "equity.call_transcripts", "equity.calls_ai", "equity.corporate_actions",
                                "equity.filings", "equity.guidance_scores", "equity.kpi_tables",
                                "equity.metrics", "equity.prices", "equity.rate_reactions", "equity.related_parties", "equity.results_reactions", "equity.segment_changes",
                                "equity.shareholding", "equity.snapshot", "equity.statements", "equity.universe",

@@ -48,7 +48,9 @@ export type TaskKey =
   | "ipo.listing_prices"
   | "ipo.benchmark"
   | "ipo.performance"
-  | "ipo.pipeline";
+  | "ipo.pipeline"
+  // The Union Budget analyzer, hidden until site.budget is shown. Hand-run on Budget day.
+  | "budget.papers";
 
 /** Live surfaces and their feeding tasks. */
 export const FEEDS = {
@@ -148,6 +150,8 @@ export const PREVIEW_FEEDS = {
   ipos: ["ipo.issues", "ipo.subscription", "ipo.listing_prices", "ipo.benchmark", "ipo.performance"],
   ipoStats: ["ipo.issues", "ipo.performance"],
   ipoPipeline: ["ipo.pipeline"],
+  // /budget (hidden behind site.budget). Hand-run, once a year: it never counts in the status bar.
+  budget: ["budget.papers"],
 } as const satisfies Record<string, readonly TaskKey[]>;
 
 export type PreviewSurface = keyof typeof PREVIEW_FEEDS;

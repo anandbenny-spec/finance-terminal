@@ -28,6 +28,8 @@ import {
   formatCountdown,
   formatDate,
   formatCount,
+  formatCrore,
+  formatCroreChange,
   formatElapsed,
   formatMinutesUntil,
   formatIndexLevel,
@@ -476,5 +478,17 @@ describe("share counts", () => {
     expect(formatSharesMillion(3_200_000, true)).toBe("+3.2 mn");
     expect(formatSharesMillion(-45_100_000, true)).toBe("−45.1 mn");
     expect(formatSharesMillion(null)).toBe(NOT_AVAILABLE);
+  });
+});
+
+describe("amounts in rupees crore (the Union Budget's unit)", () => {
+  it("rounds to the crore with Indian grouping, and signs a change", () => {
+    expect(formatCrore(5347315)).toBe("53,47,315");
+    expect(formatCrore(140528.78)).toBe("1,40,529");
+    expect(formatCrore(null)).toBe(NOT_AVAILABLE);
+    expect(formatCroreChange(382473)).toBe("+3,82,473");
+    expect(formatCroreChange(-1434)).toBe(`${MINUS}1,434`);
+    expect(formatCroreChange(0.4)).toBe("0");
+    expect(formatCroreChange(undefined)).toBe(NOT_AVAILABLE);
   });
 });

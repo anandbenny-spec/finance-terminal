@@ -45,6 +45,14 @@ policy.actuals:
   description: India's first published CPI inflation and GDP growth (curated from MoSPI's releases), for RBI forecast accuracy
   workflows: {weekly: every 6 days}
   overdue_after: 20 days
+budget.papers:
+  # Not under policy.: the accuracy page counts every task of that module, and this page is hidden (quality.yaml).
+  # Hand-run only: the task's due() refuses the daily, weekly and watch workflows, so the `weekly` rule only satisfies
+  # config's "one every rule". Started with refresh --task budget.papers, on Budget day and until the papers agree.
+  description: The Union Budget's headline figures and each ministry's net total, from the four Budget papers (started by hand)
+  workflows: {weekly: every 6 days}
+  hand_run: true
+  overdue_after: 400 days   # the Budget is yearly
 site.quality_summary:
   description: The accuracy page's counts by module and period, projected from the site's own records (AI outputs, loads, freshness, drills, gates, held-back fields)
   workflows: {daily: every 16 hours}

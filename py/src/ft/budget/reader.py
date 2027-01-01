@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import re
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
@@ -80,6 +81,7 @@ class BudgetRead:
     figures: list[Figure] = field(default_factory=list)
     ministries: list[MinistryFigure] = field(default_factory=list)
     held: list[Held] = field(default_factory=list)
+    listed: list[str] = field(default_factory=list)      # every ministry, held or not, as the summary orders them
 
 
 def fiscal_year(start: int) -> str:
@@ -545,6 +547,10 @@ def _ministries(out: BudgetRead, year: int, glance: _Glance, profile: _Profile, 
     for name, left, right in checks:
         if abs(left - right) > SAME_FIGURE:
             raise BudgetError(f"ministry totals: the check '{name}' fails")
+    out.listed = [m.name for m in ministries]
+    twice = sorted(name for name, n in Counter(out.listed).items() if n > 1)
+    if twice:
+        raise BudgetError(f"{DEMANDS}: listed twice: {', '.join(twice)}")
     for m in ministries:
         reason = _doubt(m, profile)
         if reason:

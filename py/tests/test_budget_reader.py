@@ -175,6 +175,13 @@ def test_a_ministry_whose_demands_do_not_add_to_its_heading_is_held():
     only(read, BETA)
 
 
+def test_a_ministry_listed_twice_stops_the_read():
+    """One name is one stored line: the second part would overwrite the first and show as the whole ministry."""
+    pages = changed("ministries", "MINISTRY OF BETA 120 ... 120", "MINISTRY OF ALPHA AND 120 ... 120\nSMALL THINGS")
+    with pytest.raises(reader.BudgetError, match="listed twice"):
+        reader.read_budget(pages, 2026)
+
+
 def test_a_figure_carries_its_paper_its_pdf_page_and_whether_it_is_summed():
     read = reader.read_budget(made_up(), 2026)
     assert (figure(read, "revenue_receipts", "BE").paper, figure(read, "revenue_receipts", "BE").page) == (

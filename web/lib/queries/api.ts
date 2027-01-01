@@ -1287,6 +1287,28 @@ export type IndiaActualRow = {
   attribution: string;
 };
 
+/** api.budget (migration 0072): one line of one Union Budget. Amounts are rupees crore. A side that is held back is null
+ * throughout, and so is the change. `line` is a headline key, or a ministry's name as the papers print it. */
+export type BudgetRow = {
+  budget_year: string;
+  kind: "headline" | "ministry";
+  line: string;
+  position: number;
+  be_amount: number | null;
+  re_amount: number | null;
+  change: number | null;
+  change_fraction: number | null;
+  be_share_of_gdp: number | null;
+  re_share_of_gdp: number | null;
+  be_paper: string | null;
+  be_page: number | null;
+  be_last_page: number | null;
+  re_paper: string | null;
+  re_page: number | null;
+  re_last_page: number | null;
+  re_derived: boolean;
+};
+
 export type ApiDatabase = {
   api: {
     Tables: { [_ in never]: never };
@@ -1346,6 +1368,7 @@ export type ApiDatabase = {
       citation_pages: View<CitationPageRow>;
       call_guidance: View<CallGuidanceRow>;
       guidance_hit_rates: View<GuidanceHitRateRow>;
+      budget: View<BudgetRow>;
       ipos: View<IpoRow>;
       ipo: View<IpoDetailRow>;
       ipo_subscription: View<IpoSubscriptionRow>;

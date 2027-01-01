@@ -47,13 +47,16 @@ describe("module 2's surfaces (2A-26, #132)", () => {
   // Nothing else may sit there, and no preview task counts in the status bar.
   // US-06 (#405) adds the US slice's four page surfaces: unpublished until Anand's flip, and out of the status bar's count until
   // production's runs (US-07) have left a freshness row for each us.* task.
-  it("holds only the forecast accuracy, Earnings Calls, segment-changes and US slice previews in PREVIEW_FEEDS, out of the status bar's count", () => {
-    expect(Object.keys(PREVIEW_FEEDS)).toEqual(["policyAccuracy", "calls", "segmentChanges", "kpiChanges", "usScreener", "usScreenerImplied", "usCompany", "usValuation", "ipos", "ipoStats", "ipoPipeline"]);
+  it("holds only the forecast accuracy, Earnings Calls, segment-changes, US slice, IPO and Budget previews in PREVIEW_FEEDS, out of the status bar's count", () => {
+    expect(Object.keys(PREVIEW_FEEDS)).toEqual(["policyAccuracy", "calls", "segmentChanges", "kpiChanges", "usScreener", "usScreenerImplied", "usCompany", "usValuation", "ipos", "ipoStats", "ipoPipeline", "budget"]);
     for (const task of Object.values(PREVIEW_FEEDS).flat()) expect(liveTasks()).not.toContain(task);
     expect(PREVIEW_FEEDS.segmentChanges).toEqual(["equity.segment_changes"]);
     // DD-06 (#514): the KPI-table pilot's panel, fed by its one hand-run task.
     expect(PREVIEW_FEEDS.kpiChanges).toEqual(["equity.kpi_tables"]);
     expect(taskWorkflows().get("equity.kpi_tables")).toBeDefined();
+    // The Union Budget page (hidden behind site.budget), fed by its one hand-run task.
+    expect(PREVIEW_FEEDS.budget).toEqual(["budget.papers"]);
+    expect(taskWorkflows().get("budget.papers")).toBeDefined();
   });
 
   it("feeds the US pages from the US tasks only, each a task in tasks.yaml, never one of India's", () => {
