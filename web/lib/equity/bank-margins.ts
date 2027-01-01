@@ -94,10 +94,11 @@ export type RbiCycle = {
 };
 
 /**
- * The RBI's cycles that reach the quarters shown (ongoing, or with a move on or after `from`), oldest first. `held` is
+ * The RBI's cycles inside the quarters shown, oldest first: begun by `to`, and ongoing or with a move on or after `from`.
+ * A cycle that began after the last quarter shown has no margin beside it, so it is left out. `held` is
  * true when the view returns the cycles with their fields blank (`equity.rate_sensitivity` hidden).
  */
-export function rbiCycles(rows: readonly RateCycleRow[], from: string | null): { cycles: RbiCycle[]; held: boolean } {
+export function rbiCycles(rows: readonly RateCycleRow[], from: string | null, to: string | null): { cycles: RbiCycle[]; held: boolean } {
   const rbi = rows.filter((r) => r.bank === "rbi");
   const cycles = rbi
     .flatMap<RbiCycle>((r) =>
@@ -115,7 +116,7 @@ export function rbiCycles(rows: readonly RateCycleRow[], from: string | null): {
             },
           ],
     )
-    .filter((c) => from !== null && (c.ongoing || (c.lastOn ?? c.firstOn) >= from))
+    .filter((c) => from !== null && to !== null && c.firstOn <= to && (c.ongoing || (c.lastOn ?? c.firstOn) >= from))
     .sort((a, b) => a.firstOn.localeCompare(b.firstOn));
   return { cycles, held: rbi.length > 0 && rbi.every((r) => r.direction === null) };
 }

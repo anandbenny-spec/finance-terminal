@@ -34,17 +34,17 @@ export function chartSeries(rows: readonly MarginRow[]): ChartSeries[] {
 }
 
 const COLUMNS: Column<MarginRow>[] = [
-  { id: "quarter", header: "Quarter ended", cell: (r) => <span className="font-mono">{formatTableDate(r.quarterEnd)}</span>, sortValue: (r) => r.quarterEnd },
+  { id: "quarter", header: "Quarter ended", cell: (r) => <span className="font-mono whitespace-nowrap">{formatTableDate(r.quarterEnd)}</span>, sortValue: (r) => r.quarterEnd },
   {
     id: "margin",
-    header: "Net interest margin proxy (%)",
+    header: "Margin proxy (%)",
     align: "right",
     wrapHeader: true,
     cell: (r) => (r.margin === null ? <EmptyFigure state={r.marginState ?? "missing"} reason={r.marginReason} /> : formatAxisNumber(r.margin * 100)),
   },
   {
     id: "repo",
-    header: "RBI repo rate at quarter end (%)",
+    header: "Repo at quarter end (%)",
     align: "right",
     wrapHeader: true,
     cell: (r) => (r.repo === null ? <EmptyFigure state="missing" /> : formatAxisNumber(r.repo)),

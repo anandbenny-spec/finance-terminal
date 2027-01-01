@@ -128,12 +128,15 @@ describe("the figures", () => {
     expect(missingByReason(beta.rows)).toEqual([{ what: "Margin proxy", reason: NO_FIGURE, quarters: ["2025-06-30"] }]);
   });
 
-  it("keeps the cycles that reach the quarters shown, and says when they are held", () => {
+  it("keeps only the cycles inside the quarters shown, and says when they are held", () => {
     const old = cycle({ cycle_slug: "rbi-tightening-2022-05", direction: "tightening", first_decision_on: "2022-05-04", last_decision_on: "2023-02-08" });
     const now = cycle({ cycle_slug: "rbi-tightening-2026-10", direction: "tightening", first_decision_on: "2026-10-07", last_decision_on: null, status: "ongoing" });
     const fed = cycle({ bank: "fed", cycle_slug: "fed-easing-2025" });
-    expect(rbiCycles([old, now, cycle({}), fed], "2024-12-31").cycles.map((c) => c.slug)).toEqual(["rbi-easing-2025-02", "rbi-tightening-2026-10"]);
-    expect(rbiCycles([cycle({ direction: null })], "2024-12-31")).toEqual({ cycles: [], held: true });
+    const slugs = (to: string) => rbiCycles([old, now, cycle({}), fed], "2024-12-31", to).cycles.map((c) => c.slug);
+    // A cycle that began after the last quarter shown isn't "in these quarters" (seen in the 375 px check, 1 Jan 2027).
+    expect(slugs("2026-09-30")).toEqual(["rbi-easing-2025-02"]);
+    expect(slugs("2026-12-31")).toEqual(["rbi-easing-2025-02", "rbi-tightening-2026-10"]);
+    expect(rbiCycles([cycle({ direction: null })], "2024-12-31", "2026-09-30")).toEqual({ cycles: [], held: true });
   });
 
   it("draws the repo rate and the proxy in percent, leaving a missing quarter out", () => {
@@ -150,7 +153,7 @@ describe("the panel", () => {
     margins = { shown: false, ok: true, readAt: "2027-01-01T09:00:00.000Z" };
   });
   const panel = (cyclesHeld = false) =>
-    text(renderToStaticMarkup(<BankMarginsPanel banks={data()} cycles={rbiCycles([cycle({})], "2024-12-31").cycles} cyclesHeld={cyclesHeld} footer="Source: NSE · Source: Reserve Bank of India" />));
+    text(renderToStaticMarkup(<BankMarginsPanel banks={data()} cycles={rbiCycles([cycle({})], "2024-12-31", "2025-06-30").cycles} cyclesHeld={cyclesHeld} footer="Source: NSE · Source: Reserve Bank of India" />));
 
   it("labels the proxy, gives the held reason in words, lists the cycle and offers the table", () => {
     const out = panel();

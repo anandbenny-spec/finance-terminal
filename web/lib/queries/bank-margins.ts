@@ -55,7 +55,8 @@ export async function readBankMargins(db: EquityDb, readAt: string): Promise<Ban
       readRateCycles(db as unknown as RateDb),
     ]);
     const data = bankMargins(banks, metrics, settings);
-    const { cycles, held } = rbiCycles(cycleRows, data[0]?.rows[0]?.quarterEnd ?? null);
+    const quarters = data[0]?.rows ?? [];
+    const { cycles, held } = rbiCycles(cycleRows, quarters[0]?.quarterEnd ?? null, quarters.at(-1)?.quarterEnd ?? null);
     const sources = [...metrics.map((m) => sourceLineFor(m.source_key)), RBI_SOURCE];
     return { shown: true, ok: true, readAt, banks: data, cycles, cyclesHeld: held, sources: [...new Set(sources)] };
   } catch (error) {
