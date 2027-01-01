@@ -259,12 +259,22 @@ def spend_check(f: RunState, *, partial: bool = False):
     return Check("ai_spend", f.stopped is None, json.dumps(detail), blocking=False)
 
 
-def spend_alerts(f: RunState, limit: Decimal, *, partial: bool = False) -> list:
+def spend_alerts(f: RunState, limit: Decimal, *, partial: bool = False, db=None) -> list:
     """The monthly-budget and run-estimate alerts: raised by the stop, resolved by a run that finds room. `partial` (a task
     that sends what fits, #373): each message says how many requests went and how many targets wait, so the alert raised
-    names the stop that left them (both alerts, when both stops did)."""
+    names the stop that left them (both alerts, when both stops did).
+
+    A monthly switch at 0 is AI spending turned off, not a fault: neither stop is raised, and with `db` the monthly
+    alerts earlier runs left open are closed (each month has its own key, so nothing else would close last month's).
+    The `ai_spend` check still records the stop."""
     out = []
     month = datetime.now(UTC).strftime("%Y-%m")
+    if f.budget <= 0:
+        keys = {f"ai_budget:{month}"}
+        if db is not None:
+            keys |= {k for (k,) in db.execute("select dedupe_key from ops.alert where starts_with(dedupe_key, "
+                                              "'ai_budget:') and resolved_at is null").fetchall()}
+        return [Alert(k, False) for k in sorted(keys)] + [Alert("ai_run_estimate", False)]
     sent, by_limit, by_month = waiting(f) if partial else (0, 0, 0)
     if f.stopped == "budget":
         out.append(Alert(f"ai_budget:{month}", True, "error",

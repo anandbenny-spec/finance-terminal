@@ -1501,8 +1501,8 @@ class EquityCallsAi(BatchSteps, Task):
                     out.append(Alert(key, False))
                 elif w.document_id in bad:
                     out.append(Alert(key, True, "warn", f"{w.target} ({w.call.title}): {bad[w.document_id]}"))
-        if f.targets and f.budget > 0:                     # with no paid budget, the waiting-calls alert says it instead
-            out += spend_alerts(f, self.run_limit(), partial=self.partial_send)
+        if f.targets:                                      # with no paid budget this only closes (spend_alerts)
+            out += spend_alerts(f, self.run_limit(), partial=self.partial_send, db=db)
         if f.only is None and f.summaries == NEWEST and not (f.rerun or f.turns or f.reask):
             out += self._waiting_alerts(db, f)
         month = datetime.now(UTC).strftime("%Y-%m")

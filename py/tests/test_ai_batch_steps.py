@@ -271,6 +271,20 @@ def test_the_monthly_budget_stops_a_batch_before_it_is_sent():
     assert any(a.dedupe_key.startswith("ai_budget:") and a.active for a in batch.spend_alerts(f, Decimal(5)))
 
 
+@pytest.mark.parametrize("stopped", ["budget", "run_estimate"])
+def test_with_the_monthly_switch_at_0_neither_stop_is_an_error_and_old_months_are_closed(stopped):
+    """AI spending turned off isn't a fault (1 Jan 2027: "$0 monthly budget reached" rang the phone on 31 Dec, and again
+    as a new month's alert on 1 Jan). Nothing was spent and nothing passed, so nothing is raised; what earlier runs left
+    open closes."""
+    f = RunState("batch", budget=Decimal(0), stopped=stopped, run_estimate=Decimal("6.08"))
+    assert [a.dedupe_key for a in batch.spend_alerts(f, Decimal(5)) if a.active] == []
+    held = [("ai_budget:2026-12",), ("ai_budget:2027-01",)]
+    db = SimpleNamespace(execute=lambda sql: SimpleNamespace(fetchall=lambda: held))
+    alerts = batch.spend_alerts(f, Decimal(5), db=db)
+    assert [a for a in alerts if a.active] == []
+    assert {"ai_budget:2026-12", "ai_budget:2027-01", "ai_run_estimate"} <= {a.dedupe_key for a in alerts}
+
+
 # ---------------------------------------------------------------------------------------------- small parts
 def test_batches_are_split_under_the_request_and_size_limits():
     items = [(None, SimpleNamespace(params=lambda batch: {"x": "y" * 100}), f"c{i}", Decimal(1)) for i in range(5)]

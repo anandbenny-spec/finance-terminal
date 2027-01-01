@@ -209,7 +209,8 @@ new calls; likely mid-January to mid-February) drains over a few Sunday `weekly`
 (`ai_monthly_budget_usd`) is checked after the run limit, request by request: when it is lower than what is left of the $5, it is
 the switch that stops sending, and the `ai_budget:<month>` alert says so with its own count (the targets then wait for the next
 month, or for the switch to be raised). The Fed and RBI task (`policy.ai_batch`) keeps the old rule: a run over $5 sends nothing
-more.
+more. With the switch at 0, AI spending is off: nothing is sent, neither `ai_budget` nor `ai_run_estimate` is
+raised (so neither reaches the phone), and a run closes any that were open. The `ai_spend` warning still shows the stop.
 
 ### 5.4 What breaks first, and how it shows
 
