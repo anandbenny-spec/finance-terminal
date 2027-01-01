@@ -28,6 +28,7 @@ const ipo = await import("@/lib/queries/ipo");
 const overview = await import("@/lib/queries/overview");
 const vc = await import("@/lib/queries/valuechain");
 const timeline = await import("@/lib/queries/timeline");
+const margins = await import("@/lib/queries/bank-margins");
 
 /** A Data API where every view answers, empty unless given; the views named in `missing` answer 404. */
 function views(given: Store = {}, missing: string[] = []): Store {
@@ -73,6 +74,7 @@ const READS: [string, () => Promise<unknown>][] = [
   ["readForecastAccuracy", () => forecast.readForecastAccuracy()],
   ["readPolicyOverview", () => overview.readPolicyOverview()],
   ["readLanguageTimeline", () => timeline.readLanguageTimeline()],
+  ["readBankMarginsPanel", () => margins.readBankMarginsPanel()],
 ];
 
 const failedRead = () => state.profiles.filter((p) => p === "failedRead").length;
