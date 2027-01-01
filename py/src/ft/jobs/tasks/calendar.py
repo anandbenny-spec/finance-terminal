@@ -90,8 +90,7 @@ class PolicyCalendar(Task):
             got = f.get(url, source="fed")
             rows += fed_calendar.parse_page(got.body if got.body is not None else f.read(got.raw_file_id), url)
             pages.append(url)
-        got = f.get(rbi_calendar.ANNUAL_POLICY, source="rbi")
-        current = rbi_calendar.parse_page(got.body if got.body is not None else f.read(got.raw_file_id))
+        current = rbi_calendar.read_current(f)
         rbi_pages = [current]
         pages.append(rbi_calendar.ANNUAL_POLICY)
         if full:
