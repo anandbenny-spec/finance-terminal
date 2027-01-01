@@ -2,11 +2,14 @@
 // median excess move over the Nifty 50 on MPC and FOMC decision days, by bank and decision, with n, for one window
 // (?window=d1|d5). A group's move on a decision is the equal-weighted mean of its members' excess moves (stored by
 // the view); fewer than five decisions give no statistic. Descriptive only: "Moves on decision days, not a forecast."
+// "Bank margins through rate cycles" sits under the sector table and is on the page only when `site.bank_margins` has a
+// shown field-policy row (lib/queries/bank-margins.ts).
 // Not linked from /policy or the sidebar yet: 2A-26 adds both after its checks (decided by Claude, as in 2A-18). The
 // route works for review. Gated until 2A-26 flips `equity.rate_sensitivity`.
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { BankMarginsPanel } from "@/components/company/BankMarginsPanel";
 import { RateSectorTable, type SectorRow } from "@/components/company/RateDecisionTables";
 import { Freshness } from "@/components/data/Freshness";
 import { Gated } from "@/components/data/Gated";
@@ -15,9 +18,11 @@ import { Panel } from "@/components/data/Panel";
 import { SourceLine } from "@/components/data/SourceLine";
 import { PageLoading } from "@/components/data/PageLoading";
 import { StateNote } from "@/components/data/StateNote";
-import { Foot } from "@/components/policy/PanelFoot";
+import { ErrorPanel, Foot, latestOf } from "@/components/policy/PanelFoot";
+import { BANK_MARGINS_TASKS, PANEL_TITLE } from "@/lib/equity/bank-margins";
 import { NOT_A_FORECAST, RATE_GATE, WINDOWS, rateSources, statRows, windowOf, type WindowKey } from "@/lib/equity/rate";
 import { FEEDS } from "@/lib/feeds";
+import { readBankMarginsPanel } from "@/lib/queries/bank-margins";
 import { readSectorPage, type SectorPageData } from "@/lib/queries/rate";
 import { readFreshness } from "@/lib/queries/shell";
 import { panelFreshness } from "@/lib/shell/freshness";
@@ -67,7 +72,15 @@ export function sectorRows(data: Extract<SectorPageData, { ok: true }>, window: 
 
 async function Sectors({ searchParams }: { searchParams: Promise<{ window?: string | string[] }> }) {
   const window = windowOf((await searchParams).window);
-  const [data, fresh] = await Promise.all([readSectorPage(), readFreshness()]);
+  const [data, fresh, margins] = await Promise.all([
+    readSectorPage(),
+    readFreshness(),
+    // The hidden panel never takes the sector view down: anything thrown leaves it off the page.
+    readBankMarginsPanel().catch((error: unknown) => {
+      console.error(`[bank-margins] panel read failed: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }),
+  ]);
   const freshness = fresh.ok ? fresh.tasks : null;
   const now = data.readAt;
   const sources = rateSources(data.ok ? data.niftyAttribution : null);
@@ -121,6 +134,28 @@ async function Sectors({ searchParams }: { searchParams: Promise<{ window?: stri
           )}
         </Panel>
       </div>
+      {margins?.shown && (
+        <div className="mt-6">
+          {margins.ok ? (
+            <BankMarginsPanel
+              banks={margins.banks}
+              cycles={margins.cycles}
+              cyclesHeld={margins.cyclesHeld}
+              footer={
+                <Foot
+                  sources={margins.sources}
+                  tasks={BANK_MARGINS_TASKS}
+                  dataTo={latestOf(...margins.banks.flatMap((b) => b.rows.filter((r) => r.margin !== null).map((r) => r.quarterEnd)))}
+                  freshness={freshness}
+                  now={margins.readAt}
+                />
+              }
+            />
+          ) : (
+            <ErrorPanel title={PANEL_TITLE} id="panel-bank-margins" />
+          )}
+        </div>
+      )}
     </>
   );
 }
