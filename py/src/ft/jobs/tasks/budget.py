@@ -1,6 +1,8 @@
 """budget.papers: the Union Budget's headline figures and ministry net totals (ft/budget/reader.py) into
 policy.budget_figure (migration 0072). Hand-run only: `refresh` on Budget day, and again until the four papers agree.
 A past Budget is one `backfill` run per year: `--since 2025-02-01` reads 2025-26 from the site's archive folder.
+Only a 1 February is taken, with no `--until`, so a mistyped date can't load another year. Every year shares this
+task's alerts and checked time, so finish any backfill with a `refresh` of the latest Budget.
 
 The Budget read is the one presented in this calendar year from February (Asia/Kolkata), and last year's before that.
 A site still serving an earlier year's file means "not published yet": nothing is loaded and the run succeeds. A figure
@@ -122,6 +124,8 @@ class BudgetPapers(Task):
         return super().due(db, workflow, now)
 
     def fetch(self, ctx: Context) -> Harvest:
+        if ctx.since is not None and (ctx.until is not None or (ctx.since.month, ctx.since.day) != (2, 1)):
+            raise reader.BudgetError("a past year is --since <its first year>-02-01, with no --until")
         latest = budget_year(ctx.now)
         year = latest if ctx.since is None else year_of(ctx.since)     # --since names one Budget, never a range
         if year > latest:
@@ -158,7 +162,7 @@ class BudgetPapers(Task):
     def checks(self, tx, h: Harvest, task_run_id) -> list[Check]:
         # Details name lines and counts, never a figure.
         if h.read is None:
-            return [Check("published", False, h.why, blocking=False)]
+            return [Check("published", False, f"Budget {reader.fiscal_year(h.year)}: {h.why}", blocking=False)]
         stored = {(line, e): (state, amount) for line, e, state, amount in tx.execute(
             "select line, estimate, state, amount from policy.budget_figure where budget_year = %s and state <> 'gone'",
             (h.read.fiscal_year,)).fetchall()}
@@ -168,7 +172,7 @@ class BudgetPapers(Task):
         wrong = {k for k, (state, amount) in stored.items() if (state == "ok") != (k in read) or amount != read.get(k)}
         held = sum(state == "held" for state, _ in stored.values())
         return [
-            Check("published", True, blocking=False),
+            Check("published", True, f"Budget {h.read.fiscal_year}", blocking=False),
             Check("complete", set(stored) == wanted,
                   f"{len(wanted - set(stored))} lines missing, {len(set(stored) - wanted)} not in this read"),
             Check("stored", not wrong, f"{len(wrong)} stored figures differ from the read"),

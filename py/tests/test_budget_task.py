@@ -3,6 +3,7 @@ job_writer, with a made-up Budget (tests/test_budget_reader.py), a mock transpor
 the saved 2026-27 papers on this machine the task also runs on them, and every stored figure is looked up on the page
 it names. No figure from the real papers is written here."""
 import copy
+import dataclasses
 import itertools
 import json
 import re
@@ -139,14 +140,14 @@ def q(sql, *a):
         return c.execute(sql, a).fetchall()
 
 
-def go(site, now=NOW, since=None):
+def go(site, now=NOW, since=None, until=None):
     class T(BudgetPapers):
         key = KEY
     t = T()
     t.workflows = ("refresh",)
     http = HttpClient(transport=httpx.MockTransport(site), sleep=lambda s: None, clock=lambda: now)
     code = run(JOB, "backfill" if since else "refresh", [t], only=KEY, force=True, http=http, storage=storage,
-               clock=lambda: now, since=since)
+               clock=lambda: now, since=since, until=until)
     return code, q("""select status, rows_written, checks, error from ops.task_run where task_key = %s
                       order by id desc limit 1""", KEY)[0]
 
@@ -251,7 +252,11 @@ def test_a_past_year_is_read_from_its_archive_folder_and_leaves_the_current_one(
     def past(files, year):
         asked.append(year)
         read = reader.read_budget(copy.deepcopy(made_up()), 2026)
-        read.fiscal_year = reader.fiscal_year(year)          # the made-up papers are 2026-27's
+        # The made-up papers are 2026-27's: every figure is moved to the year asked for, as a real read labels it.
+        years = {"BE": reader.fiscal_year(year), "RE": reader.fiscal_year(year - 1)}
+        read.fiscal_year = years["BE"]
+        read.figures = [dataclasses.replace(f, fiscal_year=years[f.estimate]) for f in read.figures]
+        read.ministries = [dataclasses.replace(m, fiscal_year=years[m.estimate]) for m in read.ministries]
         return read
 
     monkeypatch.setattr(reader, "read_pdfs", past)
@@ -278,6 +283,15 @@ def test_a_year_not_yet_presented_is_refused_without_a_fetch(empty):
     site = Site()
     code, tr = go(site, since=date(2028, 2, 1))
     assert code == 1 and tr[0] == "failed" and site.seen == [] and "not been presented" in tr[3], tr
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("since, until", [(date(2025, 1, 1), None), (date(2019, 1, 1), None),
+                                          (date(2025, 2, 1), date(2026, 12, 31))])
+def test_a_date_that_could_mean_another_year_is_refused_without_a_fetch(empty, since, until):
+    site = Site()
+    code, tr = go(site, since=since, until=until)
+    assert code == 1 and tr[0] == "failed" and site.seen == [] and "-02-01" in tr[3], tr
 
 
 # ---------------------------------------------------------------------------------------------- the real papers

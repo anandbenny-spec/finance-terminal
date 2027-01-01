@@ -158,7 +158,7 @@ def _check_columns(lines: list[str], year: int, paper: str, provisional: bool = 
     if at is None:
         raise BudgetError(f"{paper}: the columns are not Actuals, Budget, Revised, Budget")
     wanted = [year - 2, year - 1, year - 1, year]
-    if provisional and "Provisional" in lines[at]:
+    if provisional and re.search(r"Revised.*Provisional.*Budget", lines[at]):
         wanted.insert(3, year - 1)
     starts = _column_years(lines, at, len(wanted))
     if starts is None:
