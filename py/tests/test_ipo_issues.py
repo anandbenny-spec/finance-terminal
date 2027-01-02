@@ -357,11 +357,11 @@ def test_an_issue_with_no_final_price_has_its_split_stored_unstated_and_named():
 # sale and total, each as (shares, rupees).
 NONE = (None, None)
 SHAPES = {
-    "both_in_shares": ("Fresh Issue of 1,000,000 Equity Shares aggregating up to Rs. 114 million and Offer for Sale of "
-                       "500,000 Equity Shares (including anchor portion)",
+    "both_in_shares": (("Fresh Issue of 1,000,000 Equity Shares aggregating up to Rs. 114 million and Offer for Sale "
+                        "of 500,000 Equity Shares (including anchor portion)"),
                        "both", (DEC("1000000"), DEC("114000000")), (DEC("500000"), None), NONE),
-    "both_in_rupees": ("Fresh Issue aggregating up to Rs. 500 million and Offer for Sale aggregating up to "
-                       "Rs. 300 million", "both", (None, DEC("500000000")), (None, DEC("300000000")), NONE),
+    "both_in_rupees": (("Fresh Issue aggregating up to Rs. 500 million and Offer for Sale aggregating up to "
+                        "Rs. 300 million"), "both", (None, DEC("500000000")), (None, DEC("300000000")), NONE),
     "fresh_only": ("Fresh Issue of 2,000,000 Equity Shares", "fresh_only", (DEC("2000000"), None), NONE, NONE),
     "ofs_only": ("Offer for Sale of 3,000,000 Equity Shares", "ofs_only", NONE, (DEC("3000000"), None), NONE),
     "not_stated": ("Initial public offer of 4,000,000 equity shares", "not_stated", NONE, NONE,
