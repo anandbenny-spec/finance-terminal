@@ -4,6 +4,7 @@ wiped. The config file is the shipped one's shape, written per test."""
 import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from itertools import permutations
 from urllib.parse import parse_qs, urlsplit
 
 import boto3
@@ -350,6 +351,75 @@ def test_an_issue_with_no_final_price_has_its_split_stored_unstated_and_named():
     assert task._resize(Tx()) == 1
     assert updates == [["not_stated", None, None, None, None, None, DEC("500000000"), None, 7]]
     assert task.result["held_sizes"] == ["ZQNEW: split not stated, its total can't be compared with its only part"]
+
+
+# One invented text for each shape a size reading can take, with what it must store: split_kind, then fresh, offer for
+# sale and total, each as (shares, rupees).
+NONE = (None, None)
+SHAPES = {
+    "both_in_shares": ("Fresh Issue of 1,000,000 Equity Shares aggregating up to Rs. 114 million and Offer for Sale of "
+                       "500,000 Equity Shares (including anchor portion)",
+                       "both", (DEC("1000000"), DEC("114000000")), (DEC("500000"), None), NONE),
+    "both_in_rupees": ("Fresh Issue aggregating up to Rs. 500 million and Offer for Sale aggregating up to "
+                       "Rs. 300 million", "both", (None, DEC("500000000")), (None, DEC("300000000")), NONE),
+    "fresh_only": ("Fresh Issue of 2,000,000 Equity Shares", "fresh_only", (DEC("2000000"), None), NONE, NONE),
+    "ofs_only": ("Offer for Sale of 3,000,000 Equity Shares", "ofs_only", NONE, (DEC("3000000"), None), NONE),
+    "not_stated": ("Initial public offer of 4,000,000 equity shares", "not_stated", NONE, NONE,
+                   (DEC("4000000"), None)),
+}
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(("first", "second"), list(permutations(SHAPES, 2)))
+def test_a_size_read_again_in_another_shape_is_saved_whole(s3, first, second):
+    """A figure the new reading didn't have was kept from the old one, so the split and its parts disagreed, the
+    database refused the row and the whole load rolled back (found after PR 760; the merge in load() is older).
+    Every shape to every other."""
+    src = Source()
+    src.past.append(past("Zq Waiting Limited", "ZQWAIT", "04-AUG-2025", "06-AUG-2025", "114", "Rs.108 to Rs.114", "-"))
+    stored = None
+    for text, kind, fresh, ofs, total in (SHAPES[first], SHAPES[second]):    # not listed, so read on every run
+        src.details["ZQWAIT"] = detail("ZQWAIT", "04-Aug-2025 to 06-Aug-2025", isin="INE9ZQW01016", size=text)
+        _, tr = go(src, **YEAR)
+        assert tr[0] == "success", tr[3] or tr[2]
+        stored = q("""select size_text, split_kind, fresh_shares, fresh_rupees, ofs_shares, ofs_rupees, total_shares,
+                             total_rupees from ipo.issue where symbol = 'ZQWAIT'""")[0]
+        assert stored == (text, kind, *fresh, *ofs, *total)
+
+
+def test_a_run_that_read_no_size_or_no_price_keeps_the_stored_one_whole():
+    have = dict.fromkeys(ii.COLUMNS) | {
+        "split_kind": "both", "size_text": "old", "fresh_shares": DEC("1"), "ofs_shares": DEC("2"),
+        "price_low": DEC("10"), "price_high": DEC("12"), "company": "Zq Old", "lot_size": 5, "exchanges": ["NSE"]}
+    want = dict.fromkeys(ii.COLUMNS) | {"split_kind": "no_text", "company": "Zq New", "exchanges": []}
+    ii.keep_unread(want, have)
+    assert want == have | {"company": "Zq New"}
+
+
+@pytest.mark.db
+def test_every_check_that_ties_columns_together_is_one_the_loader_respects():
+    """The whole kind: filling a stored row's blanks one column at a time can break any database check over two or more
+    columns. Each such check on ipo.issue is inside one of the loader's groups, or is listed here with why it can't
+    break. A new one fails this test until it is."""
+    safe = {
+        frozenset({"opened", "closed"}): "every reading has both",
+        frozenset({"closed", "listed_on"}): "a stored listing never goes back, and its row has both",
+        frozenset({"status", "listed_on"}): "a stored listing never goes back",
+        frozenset({"bse_first", "listed_on"}): "bse_first is never blank, and a stored listing never goes back",
+        frozenset({"last_traded", "listed_on"}): "the loader never writes last_traded",
+        frozenset({"now_symbol", "symbol"}): "a stored now_symbol already differs from its symbol",
+        frozenset({"allotment_on", "closed"}): "the T+3 dates are computed from this run's close",
+        frozenset({"allotment_on", "refund_on", "demat_on", "closed"}): "computed from this run's close",
+    }
+    tied = [(name, frozenset(cols)) for name, cols in q(
+        """select c.conname, array_agg(a.attname::text) from pg_constraint c
+             join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+            where c.conrelid = 'ipo.issue'::regclass and c.contype = 'c' group by c.oid, c.conname
+           having count(*) > 1""")]
+    assert tied, "no multi-column check read"
+    loose = [(name, sorted(cols)) for name, cols in tied
+             if cols not in safe and not any(cols <= set(group) for group in ii.TOGETHER)]
+    assert not loose
 
 
 def test_a_size_far_from_its_book_and_anchor_shares_is_held_either_way():
