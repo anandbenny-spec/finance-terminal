@@ -184,14 +184,27 @@ def rss(*items: tuple[str, str, str]) -> str:
     return f'﻿<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>RBI</title>{body}</channel></rss>'
 
 
+NEW_HOME = ("<html><head><title>Reserve Bank of India</title></head><body><app-root></app-root>"
+            "<a href=\"https://web.rbi.org.in/\">Classic Website</a></body></html>")
+
+
+def linked(request: httpx.Request) -> str:
+    """The address as RBI's pages link it: the old site's pages are asked at web.rbi.org.in."""
+    return str(request.url).replace("://web.rbi.org.in/", "://www.rbi.org.in/")
+
+
 class Sites:
-    """GET pages by URL (with ETags), and the Annual Policy page's year selector by form post. Records requests."""
+    """GET pages by URL (with ETags), and the Annual Policy page's year selector by form post. Records requests.
+    As since 1 Jan 2027, www.rbi.org.in answers an old page's address with the new site's home page."""
 
     def __init__(self, pages: dict[str, str], years: dict[str, str] | None = None):
         self.pages, self.years, self.seen = pages, years or {}, []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        u = str(request.url)
+        if request.url.host != "web.rbi.org.in" and request.url.path.lower().startswith("/scripts/"):
+            self.seen.append(str(request.url))
+            return httpx.Response(200, text=NEW_HOME, headers={"Content-Type": "text/html; charset=utf-8"})
+        u = linked(request)
         if request.method == "POST":
             year = parse_qs(request.content.decode())["hdnYear"][0]
             self.seen.append(f"POST {u} hdnYear={year}")
@@ -1027,9 +1040,9 @@ class Garbled(Sites):
     times = 1
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        if str(request.url) == rbi_calendar.ANNUAL_POLICY and request.method == "GET" and self.times:
+        if linked(request) == rbi_calendar.ANNUAL_POLICY and request.method == "GET" and self.times:
             self.times -= 1
-            self.seen.append(str(request.url))
+            self.seen.append(linked(request))
             return httpx.Response(200, text=NOT_THE_PAGE, headers={"Content-Type": "text/html; charset=utf-8"})
         return super().__call__(request)
 

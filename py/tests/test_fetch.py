@@ -230,6 +230,27 @@ def test_nse_redirects_to_any_other_unlisted_host_are_still_refused_before_conta
             fetch.site_for(url)
 
 
+def test_rbi_old_site_pages_are_asked_at_the_old_sites_host_and_recorded_as_rbi_links_them():
+    # 1 Jan 2027: RBI's new site took over www.rbi.org.in and answers an old page's address with its home page.
+    asked = ["https://www.rbi.org.in/Scripts/Annualpolicy.aspx", "https://rbi.org.in/scripts/BS_SpeechesView.aspx?Id=1596",
+             "https://rbi.org.in/pressreleases_rss.xml", "https://rbidocs.rbi.org.in/rdocs/Content/PDFs/X.PDF",
+             "https://website.rbi.org.in/x"]
+    h = replies(*[httpx.Response(200, text="ok") for _ in asked])
+    c, _ = client(h)
+    assert [c.get(u).url for u in asked] == asked                  # what stored files and cache rows are keyed by
+    assert [str(x.url) for x in h.seen] == [
+        "https://web.rbi.org.in/Scripts/Annualpolicy.aspx",
+        "https://web.rbi.org.in/scripts/BS_SpeechesView.aspx?Id=1596", *asked[2:]]
+
+
+def test_an_old_site_page_redirected_to_the_new_site_is_asked_at_the_old_site_again():
+    h = replies(httpx.Response(302, headers={"Location": "https://www.rbi.org.in/Scripts/moved.aspx"}),
+                httpx.Response(200, text="ok"))
+    c, _ = client(h)
+    assert c.get("https://www.rbi.org.in/Scripts/Annualpolicy.aspx").status == 200
+    assert str(h.seen[1].url) == "https://web.rbi.org.in/Scripts/moved.aspx"
+
+
 def test_subdomains_of_a_listed_site_are_allowed():
     c, _ = client(ok(2))
     assert c.get("https://rbidocs.rbi.org.in/rdocs/PressRelease/PDFs/X.PDF").status == 200

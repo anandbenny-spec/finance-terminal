@@ -4,6 +4,8 @@ here, and every body it downloads reaches the storage function and `core.raw_fil
 - **Per-site pacing** (`SITES`): a minimum gap between the end of one request to a site and the start of the next,
   plus random jitter where the docs give a range (Fed and RBI 1-2 s). A host that isn't listed is refused, and so is
   a redirect to one, before it's contacted: adding a data source is Anand's call (CLAUDE.md §7).
+- **A source that moved:** an RBI old-site page is asked of web.rbi.org.in and recorded under its usual address
+  (`served_at`, below).
 - **Retries:** up to 3, with exponential backoff and jitter, on 429, 5xx and network errors. `Retry-After` is honoured:
   the next attempt waits at least that long, and a wait longer than `MAX_WAIT` fails the fetch instead of stalling a
   watch poll. A 403 is a refusal, not a hiccup: counted, never retried.
@@ -224,6 +226,22 @@ def curl_transport(site: Site) -> httpx.BaseTransport:
     return CurlTransport(site.impersonate)
 
 
+# RBI moved its old site to web.rbi.org.in (seen 1 Jan 2027) and put a new one at www.rbi.org.in, which answers an old
+# page's address with its home page (200). So a page under /Scripts/ is asked of the old site, while the address
+# recorded stays the one RBI's own pages link: stored documents and cache rows keep their keys. The press-release feed
+# isn't under /Scripts/ and is asked where it always was.
+RBI_MOVED_FROM = frozenset({"rbi.org.in", "www.rbi.org.in"})
+RBI_OLD_SITE = "web.rbi.org.in"
+
+
+def served_at(url: str) -> str:
+    """The address to ask for `url`: an RBI old-site page at the old site's host, anything else as it is."""
+    u = httpx.URL(url)
+    if u.host in RBI_MOVED_FROM and u.path.lower().startswith("/scripts/"):
+        return str(u.copy_with(host=RBI_OLD_SITE))
+    return url
+
+
 class HttpClient:
     """One per job run: the pacing state lives here, so every task in the run, and every watch poll, shares it."""
 
@@ -285,7 +303,7 @@ class HttpClient:
         method = "POST" if data is not None else "GET"
         for _ in range(MAX_REDIRECTS + 1):
             body = {"content": data} if isinstance(data, bytes) else {"data": data}   # bytes: a raw body (a JSON post)
-            with self._client(chrome).stream(method, url, params=params, headers=headers, **body) as r:
+            with self._client(chrome).stream(method, served_at(url), params=params, headers=headers, **body) as r:
                 if follow and r.status_code in REDIRECT_STATUS and (location := r.headers.get("location")):
                     nxt = r.url.join(location)
                     if nxt.scheme not in ("http", "https") or not any(s.matches(nxt.host) for s in sites):
