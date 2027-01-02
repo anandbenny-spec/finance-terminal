@@ -59,7 +59,8 @@ from ft.engines.document.text import Block, Extracted, extract_html, normalize_i
 from ft.policy.members import strip_title
 
 BASE = "https://www.rbi.org.in/Scripts/"
-RSS = "https://rbi.org.in/pressreleases_rss.xml"
+# The old site's feed (`fetch.served_at` says why): it was current to 1 Jan 2027 when the new site launched.
+RSS = "https://web.rbi.org.in/pressreleases_rss.xml"
 PROFILE = "rbi_press_release"
 SDF_FROM = date(2022, 4, 8)          # the SDF replaced the fixed-rate reverse repo as the corridor floor (Spec 01 §2)
 MIN_CHARS = 2000                     # the shortest of the 49 saved resolutions is 5,466 characters (Feb 2025)

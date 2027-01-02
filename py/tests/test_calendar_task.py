@@ -72,7 +72,12 @@ class Sites:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
-        url = str(request.url)
+        # Since 1 Jan 2027 an RBI old-site page is served by web.rbi.org.in; www answers it with the new home page.
+        if (request.url.path.lower().startswith("/scripts/") and request.url.host.endswith("rbi.org.in")
+                and request.url.host != "web.rbi.org.in"):
+            return httpx.Response(200, text="<html><title>Reserve Bank of India</title></html>",
+                                  headers={"Content-Type": "text/html; charset=utf-8"})
+        url = str(request.url).replace("://web.rbi.org.in/", "://www.rbi.org.in/")
         if request.method == "POST":
             form = dict(httpx.QueryParams(request.content.decode()))
             assert form.get("UsrFontCntr$btn") == "" and form.get("__VIEWSTATE") == "vs"
