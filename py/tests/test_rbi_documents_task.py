@@ -190,6 +190,8 @@ NEW_HOME = ("<html><head><title>Reserve Bank of India</title></head><body><app-r
 
 def linked(request: httpx.Request) -> str:
     """The address as RBI's pages link it: the old site's pages are asked at web.rbi.org.in."""
+    if not request.url.path.lower().startswith("/scripts/"):
+        return str(request.url)
     return str(request.url).replace("://web.rbi.org.in/", "://www.rbi.org.in/")
 
 
@@ -201,7 +203,8 @@ class Sites:
         self.pages, self.years, self.seen = pages, years or {}, []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.url.host != "web.rbi.org.in" and request.url.path.lower().startswith("/scripts/"):
+        path = request.url.path.lower()
+        if request.url.host != "web.rbi.org.in" and (path.startswith("/scripts/") or path == "/pressreleases_rss.xml"):
             self.seen.append(str(request.url))
             return httpx.Response(200, text=NEW_HOME, headers={"Content-Type": "text/html; charset=utf-8"})
         u = linked(request)

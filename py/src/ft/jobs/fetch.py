@@ -229,7 +229,7 @@ def curl_transport(site: Site) -> httpx.BaseTransport:
 # RBI moved its old site to web.rbi.org.in (seen 1 Jan 2027) and put a new one at www.rbi.org.in, which answers an old
 # page's address with its home page (200). So a page under /Scripts/ is asked of the old site, while the address
 # recorded stays the one RBI's own pages link: stored documents and cache rows keep their keys. The press-release feed
-# isn't under /Scripts/ and is asked where it always was.
+# isn't a page RBI links a document by, so its own address names the old site (`rbi_resolution.RSS`).
 RBI_MOVED_FROM = frozenset({"rbi.org.in", "www.rbi.org.in"})
 RBI_OLD_SITE = "web.rbi.org.in"
 

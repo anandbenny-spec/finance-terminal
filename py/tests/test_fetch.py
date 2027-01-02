@@ -17,6 +17,7 @@ from moto.server import ThreadedMotoServer
 from ft.jobs import fetch
 from ft.jobs.fetch import Fetcher, FetchError, HttpClient, retry_after
 from ft.jobs.runner import Task, connect, run
+from ft.policy import rbi_resolution
 from ft.storage import Storage
 
 JOB, ADMIN = dsn("job_writer"), dsn("postgres")
@@ -233,7 +234,7 @@ def test_nse_redirects_to_any_other_unlisted_host_are_still_refused_before_conta
 def test_rbi_old_site_pages_are_asked_at_the_old_sites_host_and_recorded_as_rbi_links_them():
     # 1 Jan 2027: RBI's new site took over www.rbi.org.in and answers an old page's address with its home page.
     asked = ["https://www.rbi.org.in/Scripts/Annualpolicy.aspx", "https://rbi.org.in/scripts/BS_SpeechesView.aspx?Id=1596",
-             "https://rbi.org.in/pressreleases_rss.xml", "https://rbidocs.rbi.org.in/rdocs/Content/PDFs/X.PDF",
+             "https://rbi.org.in/rdocs/x.xml", "https://rbidocs.rbi.org.in/rdocs/Content/PDFs/X.PDF",
              "https://website.rbi.org.in/x"]
     h = replies(*[httpx.Response(200, text="ok") for _ in asked])
     c, _ = client(h)
@@ -241,6 +242,13 @@ def test_rbi_old_site_pages_are_asked_at_the_old_sites_host_and_recorded_as_rbi_
     assert [str(x.url) for x in h.seen] == [
         "https://web.rbi.org.in/Scripts/Annualpolicy.aspx",
         "https://web.rbi.org.in/scripts/BS_SpeechesView.aspx?Id=1596", *asked[2:]]
+
+
+def test_the_press_release_feed_is_read_from_the_old_site():
+    h = replies(httpx.Response(200, text="ok"))
+    c, _ = client(h)
+    c.get(rbi_resolution.RSS)
+    assert str(h.seen[0].url) == "https://web.rbi.org.in/pressreleases_rss.xml"
 
 
 def test_an_old_site_page_redirected_to_the_new_site_is_asked_at_the_old_site_again():
